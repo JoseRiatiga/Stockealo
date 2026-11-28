@@ -36,6 +36,27 @@ class VariantPreset {
   /// Los botones rápidos del editor de variantes, para cualquier negocio
   /// («Pantalón» va aparte, después de «Ropa», porque pregunta antes)
   static const all = [clothes, shoes, bottles, nicotine];
+
+  /// Tipos de negocio (businesses.icon) de ropa: Ropa, Pantalón y Calzado
+  static const _fashionKinds = {'ropa', 'sastreria', 'bebes', 'marroquineria', 'zapatos'};
+  static const _drinkKinds = {'licores', 'vinos', 'cerveza', 'bebidas', 'bar'};
+
+  /// Botones rápidos según el tipo de negocio (0.18.9). Antes salían todos para
+  /// todos, y una boutique veía «Nicotina · sabor». Sin tipo elegido (o de otro
+  /// rubro) salen todos menos Nicotina, que solo tiene sentido en vapers.
+  static ({List<VariantPreset> presets, bool pants}) quickFor(String? businessKind) {
+    if (businessKind == 'vapers') return (presets: const [nicotine], pants: false);
+    if (_fashionKinds.contains(businessKind)) return (presets: const [clothes, shoes], pants: true);
+    if (_drinkKinds.contains(businessKind)) return (presets: const [bottles], pants: false);
+    return (presets: const [clothes, shoes, bottles], pants: true);
+  }
+
+  /// El tipo del negocio («¿Para qué usarás Stockealo?»), guardado en este equipo
+  static Future<String?> businessKind(String businessId) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query('businesses', columns: ['icon'], where: 'id = ?', whereArgs: [businessId], limit: 1);
+    return rows.isEmpty ? null : rows.first['icon'] as String?;
+  }
 }
 
 /// Dónde va una talla nueva (0.18.7): si es conocida, en su lugar y no al final.

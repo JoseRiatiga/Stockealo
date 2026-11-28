@@ -4,22 +4,70 @@ import '../../../../core/app_version.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/theme/app_tokens.dart';
+import '../../data/app_functions.dart';
 import 'where_things_moved_sheet.dart';
 
 /// Una versión publicada y lo más importante que trajo
 typedef WhatsNewEntry = ({String version, String title, List<String> items});
 
-/// «Lo nuevo» (0.16.0, fase 7): sale UNA vez después de actualizar, con lo de esta
-/// versión, a quien ya usaba la app. La lista completa está en Ajustes › Acerca de.
+/// Lo que se le cuenta a la persona de una versión con algo nuevo para usar (0.18.9).
+/// [headline] va en el aviso de una línea del Inicio; [title] y [body] en la hoja de
+/// «Ver»; [functionId] (de `kAppFunctions`) es a dónde lleva «Probarlo ahora».
+typedef WhatsNewHighlight = ({String version, String headline, String title, String body, String? functionId});
+
+/// Novedades (0.16.0, fase 7; 0.18.9 sin ventana). Antes salía una ventana en cada
+/// versión, y con casi dos versiones por día se volvió una molestia. Ahora:
+/// - una versión con algo para usar está en [highlights]: sale un aviso de una línea
+///   arriba del Inicio ([WhatsNewBanner]), que se cierra con la × o se va solo a los
+///   [bannerDays] días;
+/// - una versión de solo arreglos no avisa: queda en Ajustes › Acerca de › Novedades.
 /// Va dentro de la app para que se vea también sin conexión y en la web.
 class WhatsNewSheet {
   WhatsNewSheet._();
 
-  /// Última versión cuyas novedades ya vio esta persona
+  /// Última versión con la que se abrió la app en este equipo
   static const seenKey = 'whats_new_version';
+
+  /// Última novedad que la persona ya vio o cerró (versión)
+  static const dismissedKey = 'whats_new_dismissed';
+
+  /// «versión|fecha» del primer día que se mostró el aviso, para que se vaya solo
+  static const bannerSinceKey = 'whats_new_banner_since';
+
+  static const bannerDays = 3;
+
+  /// Versiones con algo nuevo para usar, la más nueva primero. Al publicar una
+  /// versión así, se agrega aquí (además de en [entries]).
+  static const highlights = <WhatsNewHighlight>[
+    (
+      version: '0.18.7',
+      headline: 'Ya puedes ordenar las tallas arrastrándolas',
+      title: 'Ordena las tallas',
+      body: 'Al crear o editar un producto, mantén presionada una talla en «Existencias» y muévela. '
+          'También hay botón «Pantalón» y botones − y + para la cantidad.',
+      functionId: 'new_product',
+    ),
+    (
+      version: '0.18.5',
+      headline: 'Ya puedes enviar mercancía de una sede a otra',
+      title: 'Traslados entre sedes',
+      body: 'En Stock › Traslados envías productos a otra sede; quedan «En camino» hasta que los reciban contando lo que llegó.',
+      functionId: 'transfers',
+    ),
+  ];
 
   /// La más nueva primero. Al publicar, se agrega aquí la versión nueva.
   static const entries = <WhatsNewEntry>[
+    (
+      version: '0.18.9',
+      title: 'Más orden y menos ventanas',
+      items: [
+        'En el computador, Ajustes y Stockealo Pro se abren al lado, con el menú a la vista.',
+        'Las novedades ya no salen en una ventana: un aviso pequeño en Inicio, solo cuando hay algo nuevo.',
+        'La papelera de negocios se ve en todos tus equipos; a los 7 días el negocio se borra del todo.',
+        'Los botones de tallas cambian según tu tipo de negocio.',
+      ],
+    ),
     (
       version: '0.18.8',
       title: 'Tus cambios se respetan en todos tus equipos',
@@ -303,14 +351,95 @@ class WhatsNewSheet {
     return null;
   }
 
-  /// La primera vez con esta versión, solo si ya usaba la app antes
-  static Future<void> showOnce(BuildContext context, {String version = kAppVersion}) async {
+  /// La novedad de una versión, si trajo algo para usar
+  static WhatsNewHighlight? highlightFor(String version) {
+    for (final h in highlights) {
+      if (h.version == version) return h;
+    }
+    return null;
+  }
+
+  /// -1, 0 o 1 al comparar «0.18.7» con «0.18.10» por números
+  static int compareVersions(String a, String b) {
+    List<int> parts(String v) => [for (final p in v.split('.')) int.tryParse(p) ?? 0];
+    final x = parts(a), y = parts(b);
+    for (var i = 0; i < 3; i++) {
+      final d = (i < x.length ? x[i] : 0) - (i < y.length ? y[i] : 0);
+      if (d != 0) return d.sign;
+    }
+    return 0;
+  }
+
+  /// Al abrir la app (0.18.9: ya no muestra nada; solo anota la versión). A quien
+  /// recién se registra no se le muestran novedades viejas. A quien venía del aviso
+  /// en ventana (hasta la 0.18.8) se le dan por vistas las de su versión anterior.
+  static Future<void> prepare({String version = kAppVersion}) async {
     final db = AppDatabase.instance;
-    if (await db.getSetting(seenKey) == version) return;
+    final seen = await db.getSetting(seenKey);
+    if (seen == version) return;
     await db.setSetting(seenKey, version);
-    final current = entryFor(version);
-    if (current == null || !await WhereThingsMovedSheet.usedBefore(db)) return;
-    if (context.mounted) await show(context, only: current);
+    if (await db.getSetting(dismissedKey) != null) return;
+    final usedBefore = await WhereThingsMovedSheet.usedBefore(db);
+    await db.setSetting(dismissedKey, !usedBefore ? version : (seen ?? version));
+  }
+
+  /// La novedad que falta por ver, o null. Se va sola a los [bannerDays] días.
+  static Future<WhatsNewHighlight?> pending({String version = kAppVersion, DateTime? now}) async {
+    final db = AppDatabase.instance;
+    final dismissed = await db.getSetting(dismissedKey);
+    if (dismissed == null) return null;
+    WhatsNewHighlight? next;
+    for (final h in highlights) {
+      if (compareVersions(h.version, version) <= 0 && compareVersions(h.version, dismissed) > 0) {
+        next = h;
+        break;
+      }
+    }
+    if (next == null) return null;
+    final today = now ?? DateTime.now();
+    final since = (await db.getSetting(bannerSinceKey))?.split('|');
+    if (since == null || since.length != 2 || since.first != next.version) {
+      await db.setSetting(bannerSinceKey, '${next.version}|${today.toIso8601String()}');
+    } else {
+      final first = DateTime.tryParse(since.last);
+      if (first != null && today.difference(first).inDays >= bannerDays) {
+        await dismiss(next.version);
+        return null;
+      }
+    }
+    return next;
+  }
+
+  /// La persona cerró o vio la novedad: no vuelve a salir
+  static Future<void> dismiss(String version) => AppDatabase.instance.setSetting(dismissedKey, version);
+
+  /// La hoja de «Ver»: una sola novedad, en palabras simples. Devuelve true si tocó
+  /// «Probarlo ahora».
+  static Future<bool> showHighlight(BuildContext context, WhatsNewHighlight h) async {
+    final tried = await AppSheet.show<bool>(
+      context: context,
+      title: h.title,
+      builder: (ctx) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(h.body, style: AppText.body(ctx)),
+          const SizedBox(height: AppSpace.lg),
+          if (h.functionId != null) ...[
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Probarlo ahora')),
+            const SizedBox(height: AppSpace.sm),
+          ],
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx, false);
+              show(context);
+            },
+            child: const Text('Ver todas las novedades'),
+          ),
+        ],
+      ),
+    );
+    await dismiss(h.version);
+    return tried == true;
   }
 
   /// Todas las novedades, o solo las de una versión
@@ -325,7 +454,13 @@ class WhatsNewSheet {
               _Items(only)
             else
               for (final e in entries) ...[
-                Text('${e.version} · ${e.title}', style: AppText.body(ctx, weight: FontWeight.w600)),
+                Row(
+                  children: [
+                    Expanded(child: Text('${e.version} · ${e.title}', style: AppText.body(ctx, weight: FontWeight.w600))),
+                    // 0.18.9: lo que traía algo para usar, distinto de los arreglos
+                    _Tag(highlightFor(e.version) != null),
+                  ],
+                ),
                 const SizedBox(height: AppSpace.xs),
                 _Items(e),
                 const SizedBox(height: AppSpace.md),
@@ -335,6 +470,121 @@ class WhatsNewSheet {
           ],
         ),
       );
+}
+
+/// «Novedad» o «Arreglos» junto a cada versión en la lista completa
+class _Tag extends StatelessWidget {
+  final bool isNew;
+  const _Tag(this.isNew);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: isNew ? c.accent.withValues(alpha: .12) : c.surfaceMuted,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+      ),
+      child: Text(
+        isNew ? 'Novedad' : 'Arreglos',
+        style: AppText.caption(context, color: isNew ? c.accent : c.inkMuted).copyWith(fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+/// Aviso de una línea arriba del Inicio cuando hay una novedad sin ver (0.18.9).
+/// «Ver» abre la hoja; la × lo cierra. No sale para versiones de solo arreglos.
+class WhatsNewBanner extends StatefulWidget {
+  /// Lleva al lugar de la función de «Probarlo ahora» (número de `AppFunction.tab`)
+  final ValueChanged<int> onNavigateToTab;
+
+  const WhatsNewBanner({super.key, required this.onNavigateToTab});
+
+  @override
+  State<WhatsNewBanner> createState() => _WhatsNewBannerState();
+}
+
+class _WhatsNewBannerState extends State<WhatsNewBanner> {
+  WhatsNewHighlight? _item;
+
+  @override
+  void initState() {
+    super.initState();
+    // Prepara primero (anota la versión): si el Inicio abre antes que el resto de
+    // la app, el aviso no se pierde (revisión de Codex, 0.18.9)
+    WhatsNewSheet.prepare().then((_) => WhatsNewSheet.pending()).then((h) {
+      if (mounted) setState(() => _item = h);
+    }).catchError((_) {});
+  }
+
+  Future<void> _close() async {
+    final h = _item;
+    if (h == null) return;
+    setState(() => _item = null);
+    await WhatsNewSheet.dismiss(h.version);
+  }
+
+  Future<void> _open() async {
+    final h = _item;
+    if (h == null) return;
+    setState(() => _item = null);
+    final tried = await WhatsNewSheet.showHighlight(context, h);
+    if (!tried) return;
+    final f = kAppFunctions.where((f) => f.id == h.functionId).firstOrNull;
+    if (f != null) widget.onNavigateToTab(f.tab);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = _item;
+    if (h == null) return const SizedBox.shrink();
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.md),
+      child: Material(
+        color: c.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          side: BorderSide(color: c.accent.withValues(alpha: .35)),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          onTap: _open,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpace.md, AppSpace.sm, AppSpace.xs, AppSpace.sm),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(color: c.accent.withValues(alpha: .12), borderRadius: BorderRadius.circular(AppRadius.control)),
+                  child: Icon(Icons.auto_awesome_outlined, size: 18, color: c.accent),
+                ),
+                const SizedBox(width: AppSpace.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('NUEVO', style: AppText.caption(context, color: c.accent).copyWith(fontWeight: FontWeight.w700)),
+                      Text(h.headline, style: AppText.body(context, weight: FontWeight.w600)),
+                    ],
+                  ),
+                ),
+                TextButton(onPressed: _open, child: const Text('Ver')),
+                IconButton(
+                  tooltip: 'Cerrar aviso',
+                  onPressed: _close,
+                  icon: Icon(Icons.close_outlined, size: 18, color: c.inkMuted),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _Items extends StatelessWidget {

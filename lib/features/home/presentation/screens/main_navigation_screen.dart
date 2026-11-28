@@ -184,7 +184,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     // Después de actualizar: «Dónde quedó cada cosa» y «Lo nuevo», una sola vez cada uno
     Future.delayed(const Duration(seconds: 2), () async {
       if (mounted) await WhereThingsMovedSheet.showOnce(context);
-      if (mounted) await WhatsNewSheet.showOnce(context);
+      // 0.18.9: ya no abre ventana; el aviso de la novedad sale en el Inicio
+      await WhatsNewSheet.prepare();
     });
     _ordersTimer = Timer.periodic(const Duration(minutes: 2), (_) => _pullOrders());
     StoreOrdersRepository.instance.unseen.addListener(_onUnseenChanged);

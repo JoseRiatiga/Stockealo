@@ -1192,10 +1192,8 @@ actions: [
   }
 
   Future<void> _openBusinessInfo() async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => BusinessInfoScreen(business: _activeBusiness!, onLogout: widget.onLogout)),
-    );
+    // 0.18.9: en el panel, como las demás secciones de Ajustes
+    await AppPane.open(context, (_) => BusinessInfoScreen(business: _activeBusiness!, onLogout: widget.onLogout));
     _loadActiveBusiness();
   }
 

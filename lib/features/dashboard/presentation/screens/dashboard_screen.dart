@@ -19,6 +19,7 @@ import '../../../business/presentation/active_business_scope.dart';
 import '../../../cash/data/cash_register_repository.dart';
 import '../../../cash/models/cash_session.dart';
 import '../../../home/navigation/app_places.dart';
+import '../../../home/presentation/widgets/whats_new_sheet.dart';
 import '../../../services/data/services_repository.dart';
 import '../../../services/models/service_models.dart';
 import '../../../team/data/activity_repository.dart';
@@ -236,6 +237,8 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
               children: [
                 _greeting(wide),
                 SizedBox(height: gap),
+                // Novedad sin ver (0.18.9): una línea, en vez de la ventana de antes
+                WhatsNewBanner(onNavigateToTab: _go),
                 // Accesos rápidos arriba, en una fila (0.16.1): antes quedaban al final
                 if (_business != null) ...[
                   QuickActionsSection(

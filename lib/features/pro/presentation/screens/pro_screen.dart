@@ -9,6 +9,7 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../auth/data/auth_repository.dart';
 import '../../../business/models/business.dart';
+import '../../../home/navigation/app_pane.dart';
 import '../../data/pro_admin_service.dart';
 import '../../data/pro_service.dart';
 import '../widgets/plan_finder.dart';
@@ -63,8 +64,9 @@ class ProScreen extends StatefulWidget {
 
   const ProScreen({super.key, required this.business, this.focusCode = false});
 
-  static Future<void> open(BuildContext context, Business business, {bool focusCode = false}) => Navigator.push(
-      context, MaterialPageRoute(builder: (_) => ProScreen(business: business, focusCode: focusCode)));
+  /// 0.18.9: en el computador se abre en el panel, con el menú a la vista
+  static Future<void> open(BuildContext context, Business business, {bool focusCode = false}) =>
+      AppPane.open(context, (_) => ProScreen(business: business, focusCode: focusCode));
 
   @override
   State<ProScreen> createState() => _ProScreenState();

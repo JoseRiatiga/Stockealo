@@ -548,7 +548,11 @@ class VariantEditor extends StatefulWidget {
   final String? businessId;
   final String? productId;
 
-  const VariantEditor({super.key, required this.controller, this.photoPath, this.businessId, this.productId});
+  /// Tipo del negocio para los botones rápidos (0.18.9); null = se lee de [businessId]
+  final String? businessKind;
+
+  const VariantEditor(
+      {super.key, required this.controller, this.photoPath, this.businessId, this.productId, this.businessKind});
 
   @override
   State<VariantEditor> createState() => _VariantEditorState();
@@ -560,10 +564,19 @@ class _VariantEditorState extends State<VariantEditor> {
 
   VariantEditorController get ctrl => widget.controller;
 
+  /// Botones rápidos según el tipo de negocio (0.18.9)
+  late ({List<VariantPreset> presets, bool pants}) _quick = VariantPreset.quickFor(widget.businessKind);
+
   @override
   void initState() {
     super.initState();
     ctrl.addListener(_changed);
+    final id = widget.businessId;
+    if (widget.businessKind == null && id != null) {
+      VariantPreset.businessKind(id).then((kind) {
+        if (mounted && kind != null) setState(() => _quick = VariantPreset.quickFor(kind));
+      }).catchError((_) {});
+    }
   }
 
   @override
@@ -684,14 +697,14 @@ class _VariantEditorState extends State<VariantEditor> {
             spacing: 4,
             runSpacing: 4,
             children: [
-              for (final p in VariantPreset.all) ...[
+              for (final p in _quick.presets) ...[
                 ActionChip(
                   visualDensity: VisualDensity.compact,
                   label: Text(p.label, style: const TextStyle(fontSize: AppText.sizeCaption)),
                   onPressed: () => ctrl.applyPreset(p),
                 ),
                 // 0.18.7: pantalón por número, pregunta para quién es
-                if (identical(p, VariantPreset.clothes))
+                if (identical(p, VariantPreset.clothes) && _quick.pants)
                   ActionChip(
                     visualDensity: VisualDensity.compact,
                     label: const Text('Pantalón', style: TextStyle(fontSize: AppText.sizeCaption)),

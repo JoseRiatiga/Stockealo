@@ -5,7 +5,9 @@ import '../core/design/app_dialog.dart';
 import '../core/design/filter_tabs.dart';
 import '../core/design/status_pill.dart';
 import '../core/services/supabase_service.dart';
+import '../core/app_version.dart';
 import '../core/theme/app_tokens.dart';
+import '../core/widgets/app_toast.dart';
 import 'admin_widgets.dart';
 
 /// Un error agrupado: el mismo mensaje y el mismo lugar
@@ -19,6 +21,32 @@ class AppErrorGroup {
   final List<String> apps;
   final String? stack;
 
+  /// Estado (0.18.9): NUEVO, REVISAR, EN_PROCESO o CORREGIDO
+  final String status;
+
+  /// Versión en que se corrigió
+  final String? fixedIn;
+
+  /// Corregido, pero volvió a llegar desde esa versión o una más nueva
+  final bool reopened;
+
+  static const statuses = {
+    'NUEVO': 'Nuevo',
+    'REVISAR': 'Pendiente de revisar',
+    'EN_PROCESO': 'En proceso',
+    'CORREGIDO': 'Corregido',
+  };
+
+  /// Lo que dice la etiqueta
+  String get statusLabel {
+    if (reopened) return 'Volvió a pasar';
+    if (status == 'CORREGIDO' && fixedIn != null) return 'Corregido en $fixedIn';
+    return statuses[status] ?? 'Nuevo';
+  }
+
+  /// Ya no hace falta mirarlo (corregido y no volvió)
+  bool get done => status == 'CORREGIDO' && !reopened;
+
   const AppErrorGroup({
     required this.fingerprint,
     required this.message,
@@ -28,6 +56,9 @@ class AppErrorGroup {
     this.platforms = const [],
     this.apps = const [],
     this.stack,
+    this.status = 'NUEVO',
+    this.fixedIn,
+    this.reopened = false,
   });
 
   static List<String> _list(Object? v) => [for (final x in (v as List? ?? const [])) if (x != null) '$x'];
@@ -41,6 +72,9 @@ class AppErrorGroup {
         platforms: _list(j['platforms']),
         apps: _list(j['apps']),
         stack: j['stack'] as String?,
+        status: statuses.containsKey(j['status']) ? j['status'] as String : 'NUEVO',
+        fixedIn: j['fixed_in'] as String?,
+        reopened: j['reopened'] == true,
       );
 
   /// «hace 2 h», «ayer», «hace 5 días»
@@ -58,7 +92,11 @@ class AppErrorGroup {
 class AdminErrorsPage extends StatefulWidget {
   /// Para las pruebas: de dónde salen los errores (por defecto, la nube)
   final Future<List<AppErrorGroup>> Function(int days)? loader;
-  const AdminErrorsPage({super.key, this.loader});
+
+  /// Para las pruebas: cómo se guarda un estado (por defecto, la nube)
+  final Future<void> Function(String fingerprint, String status, String? fixedIn)? saver;
+
+  const AdminErrorsPage({super.key, this.loader, this.saver});
 
   @override
   State<AdminErrorsPage> createState() => _AdminErrorsPageState();
@@ -66,6 +104,9 @@ class AdminErrorsPage extends StatefulWidget {
 
 class _AdminErrorsPageState extends State<AdminErrorsPage> {
   int _days = 7;
+
+  /// Qué se ve (0.18.9): lo que falta revisar (por defecto), lo corregido o todo
+  String _show = 'open';
   List<AppErrorGroup> _items = const [];
   bool _loading = true;
   String? _error;
@@ -82,6 +123,50 @@ class _AdminErrorsPageState extends State<AdminErrorsPage> {
     final rows = await client.rpc('admin_error_groups', params: {'p_days': days});
     return [for (final r in rows as List) AppErrorGroup.fromJson(Map<String, dynamic>.from(r as Map))];
   }
+
+  Future<void> _save(String fingerprint, String status, String? fixedIn) async {
+    if (widget.saver != null) return widget.saver!(fingerprint, status, fixedIn);
+    final client = SupabaseService.instance.client;
+    if (client == null) throw Exception('Sin conexión');
+    await client.rpc('admin_set_error_status',
+        params: {'p_fingerprint': fingerprint, 'p_status': status, 'p_fixed_in': fixedIn});
+  }
+
+  /// Cambia el estado desde la hoja del error
+  Future<void> _setStatus(BuildContext sheet, AppErrorGroup g, String status) async {
+    try {
+      await _save(g.fingerprint, status, status == 'CORREGIDO' ? kAppVersion : null);
+      if (sheet.mounted) Navigator.pop(sheet);
+      if (mounted) {
+        AppToast.show(context, message: 'Marcado: ${AppErrorGroup.statuses[status]}', type: ToastType.success);
+      }
+      await _load();
+    } catch (e) {
+      final s = '$e';
+      if (mounted) {
+        AppToast.show(
+          context,
+          message: s.contains('admin_role_forbidden') ? 'Tu rol del panel no puede cambiar estados.' : 'No se pudo guardar. Revisa tu conexión.',
+          type: ToastType.warning,
+        );
+      }
+    }
+  }
+
+  List<AppErrorGroup> get _shown => switch (_show) {
+        'done' => [for (final g in _items) if (g.done) g],
+        'all' => _items,
+        _ => [for (final g in _items) if (!g.done) g],
+      };
+
+  static AppTone _tone(AppErrorGroup g) => g.reopened
+      ? AppTone.danger
+      : switch (g.status) {
+          'CORREGIDO' => AppTone.success,
+          'EN_PROCESO' => AppTone.info,
+          'REVISAR' => AppTone.warning,
+          _ => AppTone.neutral,
+        };
 
   Future<void> _load() async {
     setState(() {
@@ -114,6 +199,18 @@ class _AdminErrorsPageState extends State<AdminErrorsPage> {
           children: [
             SelectableText(g.message, style: AppText.body(ctx, weight: FontWeight.w600)),
             const SizedBox(height: AppSpace.sm),
+            // Estado (0.18.9): para no creer que sigue pasando algo ya arreglado
+            Text('Estado: ${g.statusLabel}', style: AppText.small(ctx, color: ctx.colors.inkMuted)),
+            const SizedBox(height: AppSpace.xs),
+            Wrap(spacing: AppSpace.xs, runSpacing: AppSpace.xs, children: [
+              for (final e in AppErrorGroup.statuses.entries)
+                ChoiceChip(
+                  label: Text(e.key == 'CORREGIDO' ? 'Corregido en $kAppVersion' : e.value),
+                  selected: g.status == e.key && !g.reopened,
+                  onSelected: (_) => _setStatus(ctx, g, e.key),
+                ),
+            ]),
+            const SizedBox(height: AppSpace.md),
             Wrap(spacing: AppSpace.xs, runSpacing: AppSpace.xs, children: [
               for (final a in g.apps) StatusPill(a, compact: true),
               for (final p in g.platforms) StatusPill(p, tone: AppTone.info, compact: true),
@@ -161,11 +258,26 @@ class _AdminErrorsPageState extends State<AdminErrorsPage> {
             _load();
           },
         ),
+        const SizedBox(height: AppSpace.sm),
+        FilterTabs<String>(
+          options: const {'open': 'Por revisar', 'done': 'Corregidos', 'all': 'Todos'},
+          value: _show,
+          onChanged: (v) => setState(() => _show = v),
+        ),
         const SizedBox(height: AppSpace.md),
         if (state.blocking)
           state
+        else if (_shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(AppSpace.lg),
+            child: Text(
+              _show == 'done' ? 'Ningún error marcado como corregido en estos días.' : 'Nada por revisar en estos días.',
+              textAlign: TextAlign.center,
+              style: AppText.body(context, color: c.inkMuted),
+            ),
+          )
         else
-          for (final g in _items)
+          for (final g in _shown)
             AdminCard(
               child: InkWell(
                 onTap: () => _open(g),
@@ -188,7 +300,14 @@ class _AdminErrorsPageState extends State<AdminErrorsPage> {
                       ),
                     ),
                     const SizedBox(width: AppSpace.sm),
-                    StatusPill('${g.count} ${g.count == 1 ? 'vez' : 'veces'}', tone: g.count >= 10 ? AppTone.danger : AppTone.warning, compact: true),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        StatusPill('${g.count} ${g.count == 1 ? 'vez' : 'veces'}', tone: g.count >= 10 ? AppTone.danger : AppTone.warning, compact: true),
+                        const SizedBox(height: 4),
+                        StatusPill(g.statusLabel, tone: _tone(g), compact: true),
+                      ],
+                    ),
                   ],
                 ),
               ),

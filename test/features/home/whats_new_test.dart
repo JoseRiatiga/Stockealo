@@ -57,20 +57,6 @@ void main() {
     expect(versions.toSet().length, versions.length, reason: 'sin versiones repetidas');
   });
 
-  Future<void> pumpHost(WidgetTester tester, String version) async {
-    tester.view.physicalSize = const Size(400, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(
-      theme: AppTheme.lightTheme,
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: TextButton(onPressed: () => WhatsNewSheet.showOnce(context, version: version), child: const Text('abrir')),
-        ),
-      ),
-    ));
-  }
-
   /// Deja que la base responda. Con [until], espera hasta verlo (máximo ~4 s): en la
   /// máquina de GitHub la base tarda más y 8 vueltas fijas a veces no alcanzaban
   Future<void> settle(WidgetTester tester, {Finder? until}) async {
@@ -81,26 +67,92 @@ void main() {
     }
   }
 
-  testWidgets('«Lo nuevo» sale una sola vez a quien ya usaba la app', (tester) async {
-    await tester.runAsync(() => appDb.setSetting(WhereThingsMovedSheet.pendingKey, '1'));
-    await pumpHost(tester, '0.16.0');
-    await tester.tap(find.text('abrir'));
-    await settle(tester, until: find.text('Lo nuevo en Stockealo 0.16.0'));
-    expect(find.text('Lo nuevo en Stockealo 0.16.0'), findsOneWidget);
-    expect(find.textContaining('PIN o huella'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.tap(find.text('Entendido'));
-    await settle(tester);
-    await tester.tap(find.text('abrir'));
-    await settle(tester);
-    expect(find.text('Lo nuevo en Stockealo 0.16.0'), findsNothing, reason: 'ya la vio');
+  Future<void> pumpBanner(WidgetTester tester, {ValueChanged<int>? onTab}) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.lightTheme,
+      home: Scaffold(body: Column(children: [WhatsNewBanner(onNavigateToTab: onTab ?? (_) {})])),
+    ));
+  }
+
+  // 0.18.9: sin ventana. Las versiones con algo para usar avisan con una línea en el
+  // Inicio; las de solo arreglos no avisan.
+  test('cada novedad destacada es de una versión publicada', () {
+    for (final h in WhatsNewSheet.highlights) {
+      expect(WhatsNewSheet.entryFor(h.version), isNotNull, reason: '${h.version} debe estar en entries');
+    }
+    expect(WhatsNewSheet.compareVersions('0.18.10', '0.18.9'), 1);
+    expect(WhatsNewSheet.compareVersions('0.18.7', '0.18.7'), 0);
   });
 
-  testWidgets('a quien recién se registra no le sale', (tester) async {
-    await pumpHost(tester, '0.16.0');
-    await tester.tap(find.text('abrir'));
+  test('a quien recién se registra no le sale ninguna novedad vieja', () async {
+    await WhatsNewSheet.prepare(version: '0.18.9');
+    expect(await WhatsNewSheet.pending(version: '0.18.9'), isNull);
+  });
+
+  test('a quien venía de la 0.18.6 le sale la novedad de la 0.18.7, una sola', () async {
+    await appDb.setSetting(WhereThingsMovedSheet.pendingKey, '1');
+    await appDb.setSetting(WhatsNewSheet.seenKey, '0.18.6');
+    await WhatsNewSheet.prepare(version: '0.18.9');
+    final h = await WhatsNewSheet.pending(version: '0.18.9');
+    expect(h?.version, '0.18.7');
+    await WhatsNewSheet.dismiss('0.18.7');
+    expect(await WhatsNewSheet.pending(version: '0.18.9'), isNull, reason: 'ya la cerró');
+  });
+
+  test('quien ya vio la de la 0.18.8 (ventana vieja) no ve otra vez la 0.18.7', () async {
+    await appDb.setSetting(WhereThingsMovedSheet.pendingKey, '1');
+    await appDb.setSetting(WhatsNewSheet.seenKey, '0.18.8');
+    await WhatsNewSheet.prepare(version: '0.18.9');
+    expect(await WhatsNewSheet.pending(version: '0.18.9'), isNull);
+  });
+
+  test('el aviso se va solo a los 3 días', () async {
+    await appDb.setSetting(WhereThingsMovedSheet.pendingKey, '1');
+    await appDb.setSetting(WhatsNewSheet.seenKey, '0.18.6');
+    await WhatsNewSheet.prepare(version: '0.18.9');
+    final day1 = DateTime(2026, 12, 1, 9);
+    expect((await WhatsNewSheet.pending(version: '0.18.9', now: day1))?.version, '0.18.7');
+    expect((await WhatsNewSheet.pending(version: '0.18.9', now: day1.add(const Duration(days: 2))))?.version, '0.18.7');
+    expect(await WhatsNewSheet.pending(version: '0.18.9', now: day1.add(const Duration(days: 3))), isNull);
+  });
+
+  testWidgets('el aviso de una línea: «Ver» abre la novedad y la × lo cierra', (tester) async {
+    await tester.runAsync(() async {
+      await appDb.setSetting(WhereThingsMovedSheet.pendingKey, '1');
+      await appDb.setSetting(WhatsNewSheet.seenKey, '0.18.6');
+      await WhatsNewSheet.prepare(version: kAppVersion);
+    });
+    await pumpBanner(tester);
+    final headline = WhatsNewSheet.highlights.first.headline;
+    await settle(tester, until: find.text(headline));
+    expect(find.text(headline), findsOneWidget);
+    expect(find.text('NUEVO'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byTooltip('Cerrar aviso'));
     await settle(tester);
-    expect(find.text('Lo nuevo en Stockealo 0.16.0'), findsNothing);
-    expect(await tester.runAsync(() => appDb.getSetting(WhatsNewSheet.seenKey)), '0.16.0');
+    expect(find.text(headline), findsNothing);
+    expect(await tester.runAsync(() => appDb.getSetting(WhatsNewSheet.dismissedKey)), WhatsNewSheet.highlights.first.version);
+  });
+
+  testWidgets('«Probarlo ahora» lleva al lugar de la función', (tester) async {
+    await tester.runAsync(() async {
+      await appDb.setSetting(WhereThingsMovedSheet.pendingKey, '1');
+      await appDb.setSetting(WhatsNewSheet.seenKey, '0.18.6');
+      await WhatsNewSheet.prepare(version: kAppVersion);
+    });
+    int? tab;
+    await pumpBanner(tester, onTab: (t) => tab = t);
+    await settle(tester, until: find.text('Ver'));
+    await tester.tap(find.text('Ver'));
+    await settle(tester, until: find.text('Probarlo ahora'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Probarlo ahora'));
+    await tester.pumpAndSettle();
+    await settle(tester);
+    await tester.pumpAndSettle();
+    expect(tab, 1, reason: 'la novedad de tallas lleva a Productos');
   });
 }

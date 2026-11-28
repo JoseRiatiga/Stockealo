@@ -3,6 +3,7 @@ import '../../../../core/design/content_width.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/theme/theme_controller.dart';
 import '../../../../core/widgets/app_toast.dart';
+import '../../../home/navigation/app_pane.dart';
 
 /// Sección de Ajustes: título pequeño en mayúscula y una tarjeta con sus filas
 class SettingsGroup extends StatelessWidget {
@@ -213,7 +214,9 @@ class SettingsSubpage extends StatelessWidget {
 
   static Future<void> open(BuildContext context,
       {required String title, required List<Widget> Function() children, Listenable? refresh}) {
-    return Navigator.of(context).push(MaterialPageRoute(
+    // 0.18.9: en el computador se abre en el panel de la derecha, con el menú a la
+    // vista (antes tapaba toda la app); en el celular, como siempre
+    return AppPane.push(context, MaterialPageRoute(
       builder: (_) => refresh == null
           ? SettingsSubpage(title: title, children: children())
           : ListenableBuilder(

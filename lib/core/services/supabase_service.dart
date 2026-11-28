@@ -670,6 +670,16 @@ class SupabaseService {
         debugPrint('Error descargando empresas de Supabase: $e');
       }
 
+      // 1.0.1 Papelera en todos los equipos (0.18.9): los negocios borrados en los
+      // últimos 7 días bajan marcados como borrados. Así desaparecen también de los
+      // otros equipos, y la papelera del DUEÑO los muestra en cualquier equipo. A los
+      // demás miembros no les salen en su papelera (no pueden recuperarlos).
+      try {
+        await _downloadTrashedBusinesses(db, userId, userEmail);
+      } catch (e) {
+        debugPrint('Error bajando la papelera de negocios: $e');
+      }
+
       // 1.1 Descargar Categorías
       try {
         final List<dynamic> cloudCategories = await client!.from('categories').select();
@@ -1590,6 +1600,73 @@ class SupabaseService {
       groups.putIfAbsent(key, () => []).add(r);
     }
     return groups.values.toList();
+  }
+
+  /// Días que un negocio borrado queda en la papelera (la nube lo borra después)
+  static const trashDays = 7;
+
+  /// Ver «Papelera en todos los equipos» en [_syncFromCloud]
+  Future<void> _downloadTrashedBusinesses(Database db, String userId, String? userEmail) async {
+    final since = DateTime.now().toUtc().subtract(const Duration(days: trashDays)).toIso8601String();
+    final List<dynamic> trashed =
+        await client!.from('businesses').select().eq('is_deleted', 1).gte('deleted_at', since);
+    if (trashed.isEmpty) return;
+    final email = (userEmail ?? '').trim().toLowerCase();
+    final ids = [for (final b in trashed) b['id'] as String];
+    final owned = <String>{};
+    if (email.isNotEmpty) {
+      // ilike sin comodines: el «_» de un correo no debe coincidir con otro carácter
+      final pattern = email.replaceAllMapped(RegExp(r'[\\%_]'), (m) => '\\${m[0]}');
+      final List<dynamic> owners = await client!
+          .from('business_members')
+          .select('business_id')
+          .inFilter('business_id', ids)
+          .eq('role', 'OWNER')
+          .ilike('user_email', pattern);
+      for (final o in owners) {
+        owned.add(o['business_id'] as String);
+      }
+    }
+    // Recuperado (o borrado) en este equipo y todavía sin subir: manda lo de aquí
+    final pendingHere = await SyncQueue.instance.pendingIds('update_business_deleted');
+    for (final b in trashed) {
+      final id = b['id'] as String;
+      if (pendingHere.contains(id)) continue;
+      final existing = await db.query('businesses', columns: ['id'], where: 'id = ?', whereArgs: [id], limit: 1);
+      final mine = owned.contains(id) && userId.trim().isNotEmpty;
+      if (existing.isNotEmpty) {
+        await db.update(
+          'businesses',
+          {
+            'is_deleted': 1,
+            'deleted_at': b['deleted_at'],
+            // La papelera muestra los de user_id = esta cuenta: solo si es el dueño
+            'user_id': mine ? userId.trim() : 'remote_owner',
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      } else if (mine) {
+        await db.insert(
+          'businesses',
+          {
+            'id': id,
+            'user_id': userId.trim(),
+            'name': b['name'],
+            'currency': b['currency'] ?? 'COP',
+            'country': b['country'] ?? 'CO',
+            'icon': b['icon'],
+            'color': b['color'],
+            'logo_url': b['logo_url'],
+            'is_deleted': 1,
+            'deleted_at': b['deleted_at'],
+            'created_at': b['created_at'] ?? DateTime.now().toIso8601String(),
+            'is_synced': 1,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    }
   }
 
   /// Cuáles de [ids] ya existen en [table] en la nube (0.18.8: la subida completa no

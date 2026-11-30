@@ -82,8 +82,19 @@ class PriceEditor extends StatefulWidget {
 class _PriceEditorState extends State<PriceEditor> {
   late _Tab _tab = widget.allowPrice && (widget.currentPrice != null || widget.currentDiscount <= 0) ? _Tab.price : _Tab.discount;
   late final _field = TextEditingController(text: _initialText());
+  final _focus = FocusNode();
   bool _percent = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    // El cursor queda listo en el campo. autofocus solo no bastaba en la web: el toque
+    // en «Precio» terminaba después y el foco se perdía (prueba del 30 nov)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
 
   String _initialText() {
     if (_tab == _Tab.price) return MoneyInput.text(widget.currentPrice ?? 0);
@@ -92,6 +103,7 @@ class _PriceEditorState extends State<PriceEditor> {
 
   @override
   void dispose() {
+    _focus.dispose();
     _field.dispose();
     super.dispose();
   }
@@ -201,6 +213,7 @@ class _PriceEditorState extends State<PriceEditor> {
               Expanded(
                 child: TextField(
                   controller: _field,
+                  focusNode: _focus,
                   autofocus: true,
                   keyboardType: TextInputType.number,
                   inputFormatters: MoneyInput.formatters,

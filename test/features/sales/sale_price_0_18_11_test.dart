@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:stockealo/core/permissions/permissions.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/features/products/models/product.dart';
@@ -10,6 +11,7 @@ import 'package:stockealo/features/sales/data/sell_cart.dart';
 import 'package:stockealo/features/sales/models/promotion.dart';
 import 'package:stockealo/features/sales/models/sale.dart';
 import 'package:stockealo/features/sales/presentation/widgets/sale_document.dart';
+import 'package:stockealo/features/sales/presentation/widgets/digital_ticket_modal.dart';
 import 'package:stockealo/features/sales/presentation/widgets/price_editor.dart';
 
 /// 0.18.11: «Precio en esta venta», «Cambiar total» y la tarjeta dentro de la cuenta
@@ -221,10 +223,32 @@ void main() {
     expect(sale.chargedUnitPrice, 80000);
   });
 
+  test('el recibo: las líneas suman el subtotal y el ajuste va aparte (también al verlo de nuevo)', () async {
+    await initializeDateFormatting('es_CO');
+    Sale line(String id, double unit, double lineDisc, double total) => Sale(
+          id: id, businessId: 'b', productId: id, productName: id, quantity: 1, unitPrice: unit, unitCost: 0,
+          totalAmount: total, netProfit: total, paymentMethod: 'EFECTIVO', date: at, lineDiscount: lineDisc,
+        );
+    // Aceite 35.000 → 30.000 a mano, Shampoo 9.000; total cambiado a 35.000 (ajuste 4.000 repartido)
+    final sales = [line('aceite', 35000, 5000, 26923), line('shampoo', 9000, 0, 8077)];
+    for (final doc in [
+      DigitalTicketModal.buildReceipt(sales, discount: 4000),
+      DigitalTicketModal.buildReceipt(sales),
+    ]) {
+      expect(doc.lines.map((l) => l.total), [30000, 9000]);
+      expect(doc.subtotal, 39000);
+      expect(doc.discount, 4000);
+      expect(doc.total, 35000);
+    }
+  });
+
   test('Vender: Esc no vacía la cuenta con la tarjeta abierta y no hay hoja de descuento', () {
     final src = File('lib/features/sales/presentation/screens/sell_screen.dart').readAsStringSync();
     expect(src, contains('if (_cart.isEmpty || _editing.value != null) return;'));
     expect(src, isNot(contains('_discountSheet')));
     expect(src, isNot(contains("'Descuento a toda la venta'")));
+    expect(src, isNot(contains('LogicalKeyboardKey.escape')), reason: 'Esc ya no vacía la cuenta');
+    expect(src, isNot(contains('LogicalKeyboardKey.f9')), reason: 'F9 ya no cobra');
+    expect(src, isNot(contains('Vaciar (Esc)')));
   });
 }

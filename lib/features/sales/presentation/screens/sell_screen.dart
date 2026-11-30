@@ -43,7 +43,7 @@ import '../../../team/presentation/widgets/authorization_gate.dart';
 import '../../../dashboard/data/sold_out_prefs.dart';
 
 /// Vender: el punto de venta. Buscar o escanear (también con lector USB: el código
-/// entra solo al carrito), tocar productos, cobrar con F9 y seguir con la
+/// entra solo al carrito), tocar productos, cobrar con el botón y seguir con la
 /// siguiente venta sin cerrar ni abrir ventanas. Diseño aprobado el 11 nov 2026.
 ///
 /// En el computador la cuenta va fija a la derecha; en el celular es una barra
@@ -508,7 +508,7 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   Future<void> _clear() async {
-    // Con la tarjeta de precio abierta, Esc no vacía la cuenta (0.18.11)
+    // 0.18.11: sin atajos Esc ni F9 (se tocaban sin querer); solo con los botones
     if (_cart.isEmpty || _editing.value != null) return;
     final ok = await AppDialog.confirm(
       context: context,
@@ -567,9 +567,7 @@ class _SellScreenState extends State<SellScreen> {
     final c = context.colors;
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.f9): () => _charge(),
         const SingleActivator(LogicalKeyboardKey.f2): () => _searchFocus.requestFocus(),
-        const SingleActivator(LogicalKeyboardKey.escape): _clear,
       },
       child: ColoredBox(
         color: c.paper,
@@ -984,7 +982,7 @@ class _SellScreenState extends State<SellScreen> {
               child: Row(
                 children: [
                   Expanded(child: Text('Cuenta', style: AppText.heading(context))),
-                  if (!_cart.isEmpty) TextButton(onPressed: _clear, child: const Text('Vaciar (Esc)')),
+                  if (!_cart.isEmpty) TextButton(onPressed: _clear, child: const Text('Vaciar')),
                 ],
               ),
             ),
@@ -1174,6 +1172,9 @@ class _SellScreenState extends State<SellScreen> {
         const SizedBox(height: AppSpace.md),
         _totalRow('Subtotal', CurrencyFormatter.format(_cart.subtotal)),
         if (_cart.promoDiscount > 0) _totalRow('Promociones', '− ${CurrencyFormatter.format(_cart.promoDiscount)}'),
+        // Lo rebajado en cada producto (precio de esta venta o descuento), para que
+        // Subtotal − rebajas − ajuste dé el Total (prueba del 30 nov)
+        if (_cart.lineDiscounts > 0) _totalRow('Rebajas en productos', '− ${CurrencyFormatter.format(_cart.lineDiscounts)}'),
         // «Cambiar total» (0.18.11): cuánto se cobra por todo; la rebaja se reparte
         if (_cart.discount > 0)
           Row(
@@ -1260,17 +1261,6 @@ class _SellScreenState extends State<SellScreen> {
               children: [
                 Text(_saving ? 'Cobrando…' : 'Cobrar ${CurrencyFormatter.format(total)}',
                     style: AppText.bodyLarge(context, weight: FontWeight.w700, color: c.onAccent)),
-                if (sheet == null) ...[
-                  const SizedBox(width: AppSpace.sm),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: c.onAccent.withValues(alpha: 0.5)),
-                      borderRadius: BorderRadius.circular(AppRadius.small - 2),
-                    ),
-                    child: Text('F9', style: AppText.caption(context, color: c.onAccent)),
-                  ),
-                ],
               ],
             ),
           ),

@@ -292,10 +292,14 @@ class TicketPaper extends StatelessWidget {
                         padding: const EdgeInsets.only(bottom: 2),
                         child: Text.rich(TextSpan(children: [
                           TextSpan(text: '${l.quantity} x '),
+                          // Raya gruesa: en la letra pequeña del tiquete una delgada no se ve
                           TextSpan(
                               text: NumberFormat.decimalPattern('es_CO').format(l.listPrice),
-                              style: const TextStyle(decoration: TextDecoration.lineThrough)),
-                          TextSpan(text: '  ${NumberFormat.decimalPattern('es_CO').format(l.unitPrice)}'),
+                              style: const TextStyle(
+                                  decoration: TextDecoration.lineThrough, decorationThickness: 2.5, decorationColor: muted)),
+                          TextSpan(
+                              text: '  ${NumberFormat.decimalPattern('es_CO').format(l.unitPrice)} c/u',
+                              style: const TextStyle(color: ink, fontWeight: FontWeight.w700)),
                         ]), style: mono.copyWith(color: muted)),
                       ),
                   ],

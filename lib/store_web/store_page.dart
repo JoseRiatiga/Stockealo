@@ -16,6 +16,7 @@ import '../core/utils/currency_formatter.dart';
 import '../core/widgets/maintenance_gate.dart';
 import '../features/sales/presentation/widgets/sale_document.dart';
 import '../features/store/data/online_store_service.dart';
+import '../features/store/presentation/widgets/store_map.dart';
 import '../features/store/data/booking_service.dart';
 import 'booking_panel.dart';
 import 'clean_url_stub.dart' if (dart.library.js_interop) 'clean_url_web.dart';
@@ -1288,8 +1289,13 @@ class _StorePageState extends State<StorePage> {
               Text('Al pedir recibes tu comprobante «Por confirmar»', style: AppText.small(context, color: c.inkFaint)),
             ],
           ),
+          // «Visítanos» con el mapa (0.18.10, OpenStreetMap): si el negocio ubicó su local
+          if (_store?.shownAddress != null && _store!.look.hasLocation) ...[
+            const SizedBox(height: AppSpace.lg),
+            _visitCard(context, _store!),
+          ]
           // Dónde queda el local, con «Cómo llegar» (0.16.9)
-          if (_store?.shownAddress != null) ...[
+          else if (_store?.shownAddress != null) ...[
             const SizedBox(height: AppSpace.md),
             Wrap(
               alignment: WrapAlignment.center,
@@ -1309,6 +1315,50 @@ class _StorePageState extends State<StorePage> {
           const SizedBox(height: AppSpace.md),
           Text('Tienda hecha con Stockealo', textAlign: TextAlign.center, style: AppText.caption(context, color: c.inkFaint)),
         ],
+      ),
+    );
+  }
+
+  /// «Visítanos»: el mapa con el pin, la dirección y «Cómo llegar» (Google Maps por
+  /// enlace, en el punto exacto que eligió el negocio)
+  Widget _visitCard(BuildContext context, PublicStore store) {
+    final c = context.colors;
+    final look = store.look;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 560),
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.surface,
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          border: Border.all(color: c.line),
+        ),
+        padding: const EdgeInsets.all(AppSpace.sm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            StoreMap(lat: look.lat!, lng: look.lng!, height: 160),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(AppSpace.sm, AppSpace.sm, 0, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Visítanos', style: AppText.body(context, weight: FontWeight.w700)),
+                        Text(store.shownAddress!, style: AppText.small(context, color: c.inkMuted)),
+                      ],
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: () => StoreMap.openDirections(look.lat!, look.lng!),
+                    child: const Text('Cómo llegar'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

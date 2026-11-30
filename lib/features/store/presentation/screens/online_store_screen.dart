@@ -30,6 +30,8 @@ import '../../../../core/design/app_time_picker.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../products/data/product_templates.dart';
 import '../widgets/store_qr_sheet.dart';
+import '../widgets/store_map.dart';
+import '../../../business/data/business_repository.dart';
 import 'store_stats_screen.dart';
 import 'store_coupons_screen.dart';
 import '../../../home/navigation/app_pane.dart';
@@ -86,6 +88,16 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
   bool _saving = false;
   String? _loadError;
 
+  /// Rediseño 0.18.10 (boceto aprobado): secciones que se abren y se cierran. Una
+  /// tienda sin publicar abre «Lo básico»; una publicada, todo cerrado.
+  Set<String> _open = {};
+
+  /// Dirección del local escrita aquí (la de «Datos del recibo»: una sola)
+  String? _addressOverride;
+  final _addressController = TextEditingController();
+  bool _savingAddress = false;
+  bool _locating = false;
+
   @override
   void initState() {
     super.initState();
@@ -103,6 +115,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
   void dispose() {
     ProService.instance.status.removeListener(_onProChanged);
     _slugController.dispose();
+    _addressController.dispose();
     _welcomeController.dispose();
     _heroController.dispose();
     _paymentController.dispose();
@@ -138,6 +151,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
             : (_template == StoreTemplate.fashion && _heroPhotos ? _coverProducts : _coverNone);
         _heroController.text = saved?.heroTitle ?? '';
         _look = saved?.look ?? StoreLook(adult: suggested?.adult ?? false);
+        _open = saved == null ? {'basics'} : {};
         _paymentController.text = _look.payment ?? '';
         _hashtagsController.text = _look.hashtags.join(' ');
         _cleanSignature = _signature;
@@ -380,16 +394,346 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
         },
       );
 
-  Widget _personalize(StockealoColors c) {
+  /// Las 5 secciones (0.18.10, boceto aprobado). Cada una dice en una línea cómo
+  /// está, sin abrirla.
+  Widget _formCard(StockealoColors c) {
     final fashion = _template == StoreTemplate.fashion;
     final schedule = _look.schedule;
+    final slug = _slugController.text.trim().toLowerCase();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: AppSpace.lg),
-        const SectionLabel('PERSONALIZAR', padding: EdgeInsets.only(bottom: AppSpace.sm)),
-        Text('Color de la tienda', style: AppText.body(context, weight: FontWeight.w600)),
+        _section(
+          c,
+          id: 'basics',
+          number: 1,
+          title: 'Lo básico',
+          summary: [
+            _saved == null ? 'Sin publicar' : (_enabled ? 'Encendida' : 'Apagada'),
+            if (slug.isNotEmpty) 'tienda/$slug',
+            _whatsapp == null ? 'falta el WhatsApp' : 'WhatsApp listo',
+            if (_paymentController.text.trim().isNotEmpty) 'datos de pago',
+          ].join(' · '),
+          children: _basics(c),
+        ),
+        _section(
+          c,
+          id: 'look',
+          number: 2,
+          title: 'Cómo se ve',
+          summary: [
+            StoreTemplate.label(_template),
+            if (_heroController.text.trim().isNotEmpty) 'portada con título',
+            fashion || _look.dark ? 'oscura' : 'clara',
+            _look.accent == null ? 'color del negocio' : 'color propio',
+          ].join(' · '),
+          children: _looks(c, fashion),
+        ),
+        _section(
+          c,
+          id: 'products',
+          number: 3,
+          title: 'Productos',
+          summary: [
+            _look.featured.isEmpty
+                ? 'sin destacados'
+                : '${_look.featured.length} ${_look.featured.length == 1 ? 'destacado' : 'destacados'}',
+            _showStock ? 'unidades visibles' : 'unidades ocultas',
+            _look.adult ? 'con aviso +18' : 'sin aviso +18',
+          ].join(' · '),
+          children: _productsSection(c),
+        ),
+        _section(
+          c,
+          id: 'hours',
+          number: 4,
+          title: 'Horario y pedidos',
+          summary: schedule?.text ?? 'Sin horario',
+          children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.schedule_outlined),
+              title: Text('Horario', style: AppText.body(context)),
+              subtitle: Text(
+                schedule == null ? 'Muestra «Abierto» o «Cerrado». Fuera del horario los pedidos llegan con aviso.' : schedule.text,
+                style: AppText.small(context),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _editSchedule,
+            ),
+          ],
+        ),
+        _section(
+          c,
+          id: 'instagram',
+          number: 5,
+          title: 'Instagram',
+          summary: _hashtagsController.text.trim().isEmpty ? 'Sin hashtags propios' : _hashtagsController.text.trim(),
+          last: true,
+          children: [
+            TextField(
+              controller: _hashtagsController,
+              maxLines: 2,
+              minLines: 1,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Tus hashtags (opcional)',
+                hintText: '${StoreLook.nameHashtag(widget.business.name) ?? '#MiNegocio'} #Domicilios',
+                helperText: 'Salen en el texto de Instagram, junto a los sugeridos para tu tipo de negocio.',
+                helperMaxLines: 2,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Una sección: número, título, resumen de una línea y lo de adentro al abrirla
+  Widget _section(StockealoColors c,
+      {required String id,
+      required int number,
+      required String title,
+      required String summary,
+      required List<Widget> children,
+      bool last = false}) {
+    final open = _open.contains(id);
+    return Container(
+      margin: EdgeInsets.only(bottom: last ? 0 : AppSpace.sm),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: true,
+            expanded: open,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.card),
+              onTap: () => setState(() => open ? _open.remove(id) : _open.add(id)),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpace.md),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 32,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: open ? c.accent : c.surfaceMuted,
+                        borderRadius: BorderRadius.circular(AppRadius.tile),
+                      ),
+                      child: Text('$number',
+                          style: AppText.body(context, weight: FontWeight.w800, color: open ? c.onAccent : c.inkMuted)),
+                    ),
+                    const SizedBox(width: AppSpace.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title, style: AppText.body(context, weight: FontWeight.w700)),
+                          if (!open)
+                            Text(summary,
+                                maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.small(context, color: c.inkMuted)),
+                        ],
+                      ),
+                    ),
+                    Icon(open ? Icons.expand_less : Icons.expand_more, color: c.inkMuted),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(AppSpace.md, 0, AppSpace.md, AppSpace.md),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 1. Lo básico: encendida, dirección de la tienda, WhatsApp, dirección del local
+  /// con su mapa y datos de pago
+  List<Widget> _basics(StockealoColors c) {
+    final address = _address;
+    return [
+      // Sin guardar nunca, no hay nada encendido (0.18.1): «Publicar mi tienda» la enciende
+      if (_saved == null)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.storefront_outlined, color: c.inkMuted),
+          title: Text('Tu tienda todavía no está publicada', style: AppText.body(context, weight: FontWeight.w600)),
+          subtitle: Text('Elige la dirección y toca «Publicar mi tienda» abajo.', style: AppText.small(context, color: c.inkMuted)),
+        )
+      else
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text('Tienda encendida', style: AppText.body(context, weight: FontWeight.w600)),
+          subtitle: Text('Apágala cuando no quieras recibir pedidos', style: AppText.small(context, color: c.inkMuted)),
+          value: _enabled,
+          onChanged: (v) => setState(() => _enabled = v),
+        ),
+      const SizedBox(height: AppSpace.sm),
+      TextField(
+        controller: _slugController,
+        autocorrect: false,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          labelText: 'Dirección de tu tienda',
+          prefixText: 'tienda/',
+          helperText: '$storeBaseUrl/${_slugController.text.trim().toLowerCase()}',
+          helperMaxLines: 2,
+        ),
+      ),
+      const SizedBox(height: AppSpace.md),
+      PhoneField(
+        initialValue: _initialWhatsapp,
+        defaultCountry: countryByCode(widget.business.country),
+        label: 'WhatsApp de pedidos',
+        required: true,
+        onChanged: (v) => setState(() => _whatsapp = v.isValid ? v.e164 : null),
+      ),
+      const SizedBox(height: AppSpace.sm),
+      // La dirección del local (0.16.9): la de «Datos del recibo», sin escribirla dos veces
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('Mostrar la dirección del local', style: AppText.body(context)),
+        subtitle: Text(
+          address == null ? 'Sale en la tienda y al reservar, con «Cómo llegar».' : '$address. Sale en la tienda y al reservar.',
+          style: AppText.small(context),
+        ),
+        value: _look.address,
+        onChanged: (v) => setState(() => _look = _look.copyWith(address: v)),
+      ),
+      // 0.18.10: si falta, se escribe aquí mismo (se guarda en «Datos del recibo»)
+      if (_look.address && address == null) ...[
+        Text('Todavía no tienes dirección. Escríbela aquí:', style: AppText.small(context, color: c.warning)),
+        const SizedBox(height: AppSpace.xs),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _addressController,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Dirección del local',
+                  hintText: 'Ej.: Cra. 7 # 12-34, Centro, Bogotá',
+                  helperText: 'Es la misma de «Datos del recibo»: se guarda una sola vez.',
+                  helperMaxLines: 2,
+                ),
+                onSubmitted: (_) => _saveAddress(),
+              ),
+            ),
+            const SizedBox(width: AppSpace.sm),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: OutlinedButton(
+                onPressed: _savingAddress ? null : _saveAddress,
+                child: Text(_savingAddress ? 'Guardando…' : 'Guardar'),
+              ),
+            ),
+          ],
+        ),
+      ],
+      // El mapa (OpenStreetMap, gratis): el pin se mueve tocando el mapa
+      if (_look.address && address != null) ...[
         const SizedBox(height: AppSpace.sm),
+        Text('Ubicación en el mapa', style: AppText.body(context, weight: FontWeight.w600)),
+        const SizedBox(height: AppSpace.xs),
+        if (_look.hasLocation) ...[
+          StoreMap(
+            lat: _look.lat!,
+            lng: _look.lng!,
+            height: 170,
+            interactive: true,
+            onMoved: (p) => setState(() => _look = _look.copyWith(lat: p.latitude, lng: p.longitude)),
+          ),
+          const SizedBox(height: AppSpace.xs),
+          Text('Toca el mapa donde está tu local para mover el pin.', style: AppText.caption(context, color: c.inkMuted)),
+        ] else
+          Text('Ubica tu local para que en la tienda salga el mapa con «Cómo llegar».',
+              style: AppText.small(context, color: c.inkMuted)),
+        const SizedBox(height: AppSpace.sm),
+        Wrap(
+          spacing: AppSpace.sm,
+          runSpacing: AppSpace.sm,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _locating ? null : _findOnMap,
+              icon: const Icon(Icons.search, size: 18),
+              label: Text(_locating ? 'Buscando…' : 'Buscar en el mapa'),
+            ),
+            if (StoreMap.canUseDeviceLocation)
+              OutlinedButton.icon(
+                onPressed: _locating ? null : _useMyLocation,
+                icon: const Icon(Icons.my_location, size: 18),
+                label: const Text('Usar mi ubicación'),
+              ),
+            if (_look.hasLocation)
+              TextButton(
+                onPressed: () => setState(() => _look = _look.copyWith(clearLocation: true)),
+                child: const Text('Quitar el mapa'),
+              ),
+          ],
+        ),
+      ],
+      const SizedBox(height: AppSpace.md),
+      TextField(
+        controller: _paymentController,
+        maxLength: 300,
+        maxLines: 3,
+        minLines: 1,
+        textCapitalization: TextCapitalization.sentences,
+        onChanged: (_) => setState(() {}),
+        decoration: const InputDecoration(
+          labelText: 'Datos de pago (opcional)',
+          hintText: 'Ej.: Nequi 300 123 4567 a nombre de Rosa',
+          helperText: 'Salen al final del pedido, para que el cliente sepa cómo pagarte.',
+        ),
+      ),
+    ];
+  }
+
+  /// 2. Cómo se ve: plantilla, portada, bienvenida, color, modo oscuro e íconos
+  List<Widget> _looks(StockealoColors c, bool fashion) => [
+        // Cómo se ve la tienda: Clásica, Moda, Mercado, Menú o Boutique (0.16.0)
+        const SectionLabel('PLANTILLA', padding: EdgeInsets.only(bottom: AppSpace.sm)),
+        _templatePicker(c),
+        if (fashion) ...[
+          const SizedBox(height: AppSpace.md),
+          TextField(
+            controller: _heroController,
+            maxLength: 80,
+            textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Título de la portada (opcional)',
+              hintText: 'Ej.: Chaquetas y abrigos para el frío',
+            ),
+          ),
+        ],
+        const SizedBox(height: AppSpace.md),
+        TextField(
+          controller: _welcomeController,
+          onChanged: (_) => setState(() {}),
+          maxLength: 280,
+          maxLines: 3,
+          minLines: 1,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'Mensaje de bienvenida (opcional)',
+            hintText: 'Ej.: Domicilios gratis en el barrio',
+          ),
+        ),
+        _coverPicker(c),
+        const SizedBox(height: AppSpace.md),
+        const SectionLabel('COLOR Y ESTILO', padding: EdgeInsets.only(bottom: AppSpace.sm)),
         Wrap(
           spacing: AppSpace.sm,
           runSpacing: AppSpace.sm,
@@ -425,42 +769,23 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
+          title: Text('Modo oscuro', style: AppText.body(context)),
+          subtitle: Text(fashion ? 'Moda siempre es oscura.' : 'Fondo oscuro con tu color.', style: AppText.small(context)),
+          value: fashion || _look.dark,
+          onChanged: fashion ? null : (v) => setState(() => _look = _look.copyWith(dark: v)),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
           title: Text('Mostrar íconos de categoría', style: AppText.body(context)),
           subtitle: Text('Cada categoría con su dibujo. Apagado: solo el nombre. Se cambian en Productos › Categorías.',
               style: AppText.small(context)),
           value: _look.icons,
           onChanged: (v) => setState(() => _look = _look.copyWith(icons: v)),
         ),
-        // La dirección del local (0.16.9): la de «Datos del recibo», sin escribirla dos veces
-        Builder(builder: (context) {
-          final address = TicketInfo.of(widget.business).address;
-          return SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('Mostrar la dirección', style: AppText.body(context)),
-            subtitle: Text(
-              address == null
-                  ? 'Agrega la dirección de tu local en Ajustes › Tu negocio › Datos del recibo.'
-                  : '$address. Sale en la tienda y al reservar, con «Cómo llegar».',
-              style: AppText.small(context, color: address == null ? c.warning : null),
-            ),
-            value: _look.address,
-            onChanged: (v) => setState(() => _look = _look.copyWith(address: v)),
-          );
-        }),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text('Aviso +18', style: AppText.body(context)),
-          subtitle: Text('Al entrar pregunta «¿Tienes 18 años o más?». Para licores y vapers.', style: AppText.small(context)),
-          value: _look.adult,
-          onChanged: (v) => setState(() => _look = _look.copyWith(adult: v)),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text('Modo oscuro', style: AppText.body(context)),
-          subtitle: Text(fashion ? 'Moda siempre es oscura.' : 'Fondo oscuro con tu color.', style: AppText.small(context)),
-          value: fashion || _look.dark,
-          onChanged: fashion ? null : (v) => setState(() => _look = _look.copyWith(dark: v)),
-        ),
+      ];
+
+  /// 3. Productos: destacados, unidades disponibles y aviso +18
+  List<Widget> _productsSection(StockealoColors c) => [
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.star_outline),
@@ -474,58 +799,62 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
           trailing: const Icon(Icons.chevron_right),
           onTap: _pickFeatured,
         ),
-        ListTile(
+        SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.schedule_outlined),
-          title: Text('Horario', style: AppText.body(context)),
+          title: Text('Mostrar unidades disponibles', style: AppText.body(context)),
           subtitle: Text(
-            schedule == null ? 'Muestra «Abierto» o «Cerrado». Fuera del horario los pedidos llegan con aviso.' : schedule.text,
+            'Si lo apagas, la tienda solo avisa «Quedan pocas, pide pronto» cuando quedan 3 o menos.',
             style: AppText.small(context),
           ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _editSchedule,
+          value: _showStock,
+          onChanged: (v) => setState(() => _showStock = v),
         ),
-        const SizedBox(height: AppSpace.sm),
-        TextField(
-          controller: _paymentController,
-          maxLength: 300,
-          maxLines: 3,
-          minLines: 1,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(
-            labelText: 'Datos de pago (opcional)',
-            hintText: 'Ej.: Nequi 300 123 4567 a nombre de Rosa',
-            helperText: 'Salen al final del pedido, para que el cliente sepa cómo pagarte.',
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text('Aviso +18', style: AppText.body(context)),
+          subtitle: Text('Al entrar pregunta «¿Tienes 18 años o más?». Para licores y vapers.', style: AppText.small(context)),
+          value: _look.adult,
+          onChanged: (v) => setState(() => _look = _look.copyWith(adult: v)),
+        ),
+      ];
+
+  /// Barra fija de abajo (0.18.10): «Vista previa» y «Guardar cambios», siempre a la vista
+  Widget _bottomBar(StockealoColors c) => Container(
+        decoration: BoxDecoration(color: c.surface, border: Border(top: BorderSide(color: c.line))),
+        padding: EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg, AppSpace.sm + MediaQuery.paddingOf(context).bottom),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: ContentWidth.max),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _preview,
+                    icon: const Icon(Icons.visibility_outlined, size: 18),
+                    label: const Text('Vista previa'),
+                  ),
+                ),
+                const SizedBox(width: AppSpace.sm),
+                Expanded(
+                  flex: 3,
+                  child: PrimaryActionButton(
+                    label: _saving ? 'Guardando…' : (_saved == null ? 'Publicar mi tienda' : 'Guardar cambios'),
+                    icon: Icons.storefront_outlined,
+                    onPressed: _saving ? null : _save,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: AppSpace.sm),
-        TextField(
-          controller: _hashtagsController,
-          maxLines: 2,
-          minLines: 1,
-          decoration: InputDecoration(
-            labelText: 'Tus hashtags (opcional)',
-            hintText: '${StoreLook.nameHashtag(widget.business.name) ?? '#MiNegocio'} #Domicilios',
-            helperText: 'Salen en el texto de Instagram, junto a los sugeridos para tu tipo de negocio.',
-            helperMaxLines: 2,
-          ),
-        ),
-        const SizedBox(height: AppSpace.sm),
-        OutlinedButton.icon(
-          onPressed: _preview,
-          icon: const Icon(Icons.visibility_outlined, size: 18),
-          label: const Text('Vista previa'),
-        ),
-      ],
-    );
-  }
+      );
 
   /// Lo que se ve en la vista previa, para saber si hay cambios sin guardar
   String get _signature {
     final l = _lookToSave;
     return [
       _template, _heroController.text.trim(), _welcomeController.text.trim(), _cover, _coverUrl, _heroPhotos,
-      l.accent, l.dark, l.featured.join(','), l.payment, l.adult, l.hashtags.join(','),
+      l.accent, l.dark, l.featured.join(','), l.payment, l.adult, l.hashtags.join(','), l.lat, l.lng, l.icons, l.address,
     ].join('|');
   }
 
@@ -701,11 +1030,67 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
     );
   }
 
+  /// La dirección del local: la escrita aquí o la de «Datos del recibo»
+  String? get _address => _addressOverride ?? TicketInfo.of(widget.business).address;
+
+  /// Guarda la dirección en «Datos del recibo» (0.18.10): se escribe aquí mismo si
+  /// faltaba, sin ir a Ajustes, y sigue siendo una sola
+  Future<void> _saveAddress() async {
+    final text = _addressController.text.trim();
+    if (text.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _savingAddress = true);
+    final now = TicketInfo.of(widget.business);
+    final next = TicketInfo(taxId: now.taxId, address: text, phone: now.phone, footer: now.footer);
+    final saved = await BusinessRepository.instance.updateBusiness(id: widget.business.id, ticketInfo: next.encode() ?? '');
+    if (!mounted) return;
+    setState(() {
+      _savingAddress = false;
+      if (saved != null) _addressOverride = text;
+    });
+    if (saved == null) {
+      AppToast.showError(context, 'No se pudo guardar la dirección.');
+      return;
+    }
+    AppToast.showSuccess(context, 'Dirección guardada. También sale en tus recibos.');
+    if (!_look.hasLocation) await _findOnMap();
+  }
+
+  /// «Buscar en el mapa»: ubica la dirección escrita (OpenStreetMap)
+  Future<void> _findOnMap() async {
+    final address = _address;
+    if (address == null) return;
+    setState(() => _locating = true);
+    final city = widget.business.country;
+    final point = await StoreMap.search(address, countryCode: city);
+    if (!mounted) return;
+    setState(() {
+      _locating = false;
+      if (point != null) _look = _look.copyWith(lat: point.latitude, lng: point.longitude);
+    });
+    if (point == null) {
+      AppToast.show(context,
+          message: 'No encontramos esa dirección en el mapa. Toca el mapa donde está tu local.', type: ToastType.info);
+    }
+  }
+
+  /// «Usar mi ubicación» (solo en la web: el navegador pide el permiso)
+  Future<void> _useMyLocation() async {
+    setState(() => _locating = true);
+    final point = await StoreMap.deviceLocation();
+    if (!mounted) return;
+    setState(() {
+      _locating = false;
+      if (point != null) _look = _look.copyWith(lat: point.latitude, lng: point.longitude);
+    });
+    if (point == null) AppToast.show(context, message: 'No se pudo leer tu ubicación.', type: ToastType.info);
+  }
+
   Future<PublicStore> _localStore(String slug) async {
     final products = await ProductRepository.instance.getAllProducts(widget.business.id);
     final categories = await ProductRepository.instance.getCategories(widget.business.id);
     return PublicStore(
-      address: TicketInfo.of(widget.business).address,
+      address: _address,
       timeZone: widget.business.zone,
       // Los íconos de las categorías, como los trae la tienda publicada (0.16.8)
       categoryIcons: {
@@ -746,11 +1131,100 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
     return Scaffold(
       backgroundColor: c.paper,
       appBar: widget.embedded ? null : AppBar(title: const Text('Tienda en línea')),
+      bottomNavigationBar: _loading || _loadError != null ? null : _bottomBar(c),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _loadError != null
               ? _errorView(c)
-              : ContentListView(
+              : LayoutBuilder(builder: (context, box) {
+                  final options = _options(c);
+                  // Computador ancho (0.18.10): las opciones a la izquierda y la tienda al lado
+                  if (box.maxWidth < _previewFrom) return options;
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: options),
+                      SizedBox(width: _previewWidth + AppSpace.lg * 2, child: _sidePreview(c)),
+                    ],
+                  );
+                }),
+    );
+  }
+
+  /// Desde este ancho la vista previa va al lado de las opciones
+  static const _previewFrom = 1100.0;
+  static const _previewWidth = 380.0;
+
+  /// La tienda sin los cambios (publicada o armada con los productos), para la
+  /// vista previa del lado. Se arma una vez; los cambios se le ponen encima.
+  Future<PublicStore>? _previewBase;
+
+  Future<PublicStore> _loadPreviewBase() async {
+    PublicStore? base;
+    try {
+      if (_saved?.enabled == true) base = await _service.getPublic(_saved!.slug);
+    } catch (_) {}
+    return base ?? await _localStore(_slugController.text.trim().toLowerCase());
+  }
+
+  /// Lo que se está editando, sobre la tienda de base
+  PublicStore _withChanges(PublicStore base) => base.copyWith(
+        template: _template,
+        heroTitle: _heroController.text.trim().isEmpty ? null : _heroController.text.trim(),
+        heroPhotos: _template == StoreTemplate.fashion ? _cover == _coverProducts : _heroPhotos,
+        heroImageUrl: _cover == _coverOwn ? _coverUrl : null,
+        welcome: _welcomeController.text.trim(),
+        look: _lookToSave,
+      );
+
+  Widget _sidePreview(StockealoColors c) {
+    _previewBase ??= _loadPreviewBase();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg, AppSpace.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Vista previa', style: AppText.body(context, weight: FontWeight.w700))),
+              Text('Cambia mientras editas', style: AppText.caption(context, color: c.inkMuted)),
+            ],
+          ),
+          const SizedBox(height: AppSpace.sm),
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: c.ink,
+                borderRadius: BorderRadius.circular(32),
+              ),
+              padding: const EdgeInsets.all(10),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(24),
+                child: FutureBuilder<PublicStore>(
+                  future: _previewBase,
+                  builder: (context, snap) {
+                    final base = snap.data;
+                    if (base == null) return Container(color: c.paper, child: const Center(child: CircularProgressIndicator()));
+                    final store = _withChanges(base);
+                    return StorePage(
+                      // Se vuelve a armar cuando cambia algo de lo que se ve
+                      key: ValueKey(_signature),
+                      slug: store.slug,
+                      loader: (_) async => store,
+                      maintenanceLoader: () async => MaintenanceState.none,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Las opciones de la tienda (las 5 secciones y lo de arriba)
+  Widget _options(StockealoColors c) => ContentListView(
                   // Abajo, espacio para que «Publicar mi tienda» suba por encima de Stocky
                   padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg, StockyFloatingButton.clearance),
                   children: [
@@ -767,9 +1241,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
                     ],
                     _formCard(c),
                   ],
-                ),
-    );
-  }
+                );
 
   Widget _errorView(StockealoColors c) => Center(
         child: Padding(
@@ -926,94 +1398,5 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
         ),
       );
 
-  Widget _formCard(StockealoColors c) => _card(
-        c,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Sin guardar nunca, no hay nada encendido (0.18.1): «Publicar mi tienda» la enciende
-            if (_saved == null)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.storefront_outlined, color: c.inkMuted),
-                title: Text('Tu tienda todavía no está publicada', style: AppText.body(context, weight: FontWeight.w600)),
-                subtitle: Text('Elige la dirección y toca «Publicar mi tienda» abajo.', style: AppText.small(context, color: c.inkMuted)),
-              )
-            else
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text('Tienda encendida', style: AppText.body(context, weight: FontWeight.w600)),
-                subtitle: Text('Apágala cuando no quieras recibir pedidos', style: AppText.small(context, color: c.inkMuted)),
-                value: _enabled,
-                onChanged: (v) => setState(() => _enabled = v),
-              ),
-            const SizedBox(height: AppSpace.md),
-            TextField(
-              controller: _slugController,
-              autocorrect: false,
-              onChanged: (_) => setState(() {}),
-              decoration: InputDecoration(
-                labelText: 'Dirección de tu tienda',
-                prefixText: 'tienda/',
-                helperText: '$storeBaseUrl/${_slugController.text.trim().toLowerCase()}',
-                helperMaxLines: 2,
-              ),
-            ),
-            const SizedBox(height: AppSpace.md),
-            PhoneField(
-              initialValue: _initialWhatsapp,
-              defaultCountry: countryByCode(widget.business.country),
-              label: 'WhatsApp de pedidos',
-              required: true,
-              onChanged: (v) => _whatsapp = v.isValid ? v.e164 : null,
-            ),
-            const SizedBox(height: AppSpace.lg),
-            // Cómo se ve la tienda: Clásica, Moda, Mercado, Menú o Boutique (0.16.0)
-            const SectionLabel('PLANTILLA', padding: EdgeInsets.only(bottom: AppSpace.sm)),
-            _templatePicker(c),
-            if (_template == StoreTemplate.fashion) ...[
-              const SizedBox(height: AppSpace.md),
-              TextField(
-                controller: _heroController,
-                maxLength: 80,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Título de la portada (opcional)',
-                  hintText: 'Ej.: Chaquetas y abrigos para el frío',
-                ),
-              ),
-            ],
-            const SizedBox(height: AppSpace.md),
-            TextField(
-              controller: _welcomeController,
-              maxLength: 280,
-              maxLines: 3,
-              minLines: 1,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Mensaje de bienvenida (opcional)',
-                hintText: 'Ej.: Domicilios gratis en el barrio',
-              ),
-            ),
-            _coverPicker(c),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text('Mostrar unidades disponibles', style: AppText.body(context)),
-              subtitle: Text(
-                'Si lo apagas, la tienda solo avisa «Quedan pocas, pide pronto» cuando quedan 3 o menos.',
-                style: AppText.small(context),
-              ),
-              value: _showStock,
-              onChanged: (v) => setState(() => _showStock = v),
-            ),
-            _personalize(c),
-            const SizedBox(height: AppSpace.md),
-            PrimaryActionButton(
-              label: _saving ? 'Guardando…' : (_saved == null ? 'Publicar mi tienda' : 'Guardar cambios'),
-              icon: Icons.storefront_outlined,
-              onPressed: _saving ? null : _save,
-            ),
-          ],
-        ),
-      );
+
 }

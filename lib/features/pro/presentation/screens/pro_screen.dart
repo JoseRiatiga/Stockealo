@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/utils/app_clipboard.dart';
+import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/pro_crown.dart';
 import '../../../../core/design/content_width.dart';
 import '../../../../core/theme/app_tokens.dart';
@@ -117,6 +118,28 @@ class _ProScreenState extends State<ProScreen> {
   bool _isAdmin = false;
   String? _codeError;
 
+  /// Rediseño 0.18.10 (boceto aprobado): «¿Ya tienes un código?» es un enlace que
+  /// abre el canje. Con «Ya tengo un código» abre ya desplegado.
+  late bool _showRedeem = widget.focusCode;
+
+  /// En el celular el pago va en una hoja: se vuelve a dibujar con cada cambio de
+  /// esta pantalla (sedes, cupón, «Pagando…»)
+  final _paymentTick = ValueNotifier<int>(0);
+  bool _paymentSheetOpen = false;
+
+  /// Ancho máximo en el computador: los tres planes lado a lado (antes 720 y
+  /// quedaban uno debajo de otro, «estirado»)
+  static const _wideMax = 1040.0;
+
+  /// Desde aquí los planes van lado a lado y el pago queda debajo; antes, carrusel y hoja
+  static const _sideBySide = 720.0;
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _paymentTick.value++;
+  }
+
   /// Precio de las sedes extra por plan (0.18.7), para la comparación
   Map<String, SlotPrice> _slotPrices = const {};
 
@@ -154,6 +177,7 @@ class _ProScreenState extends State<ProScreen> {
   void dispose() {
     _codeFocus.dispose();
     _scroll.dispose();
+    _paymentTick.dispose();
     _codeController.dispose();
     _couponController.dispose();
     super.dispose();
@@ -225,24 +249,26 @@ class _ProScreenState extends State<ProScreen> {
           final showPricing = ProService.pricingVisible(settings);
           final plans = showPricing ? (snapshot.data?.$1 ?? const <ProPlan>[]) : const <ProPlan>[];
           final loading = snapshot.connectionState != ConnectionState.done;
+          if (snapshot.hasData) _loaded = (plans, settings);
           return ContentListView(
             controller: _scroll,
+            maxWidth: _wideMax,
             padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg, AppSpace.xxl),
             children: [
+              // Rediseño 0.18.10 (boceto aprobado): franja corta con el plan actual
               _statusCard(c),
-              const SizedBox(height: AppSpace.xl),
-              // Elegir el plan por lo que se necesita (0.15.0, punto 9)
-              _section(c, '¿Qué necesitas para tu negocio?'),
-              _card(
-                c,
-                PlanFinder(
-                  pricingVisible: showPricing && plans.isNotEmpty,
-                  onChoose: (kind, needs) => _choose(kind, needs, showPricing: showPricing, plans: plans, settings: settings),
+              const SizedBox(height: AppSpace.lg),
+              Text('Elige tu plan', style: AppText.page(context)),
+              // «¿Qué necesitas?» (0.15.0) pasa a ser un enlace que abre las preguntas
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                  onPressed: () => _openFinder(showPricing: showPricing, plans: plans, settings: settings),
+                  child: const Text('¿No sabes cuál elegir? Te ayudamos'),
                 ),
               ),
-              const SizedBox(height: AppSpace.xl),
-              // Los tres planes lado a lado (0.17.0, boceto aprobado)
-              _section(c, 'Compara los planes'),
+              const SizedBox(height: AppSpace.sm),
               _comparePlans(c, showPricing: showPricing, plans: plans, settings: settings),
               const SizedBox(height: AppSpace.xl),
               if (loading)
@@ -275,10 +301,27 @@ class _ProScreenState extends State<ProScreen> {
                   ),
                 )
               else
-                _payment(c, plans, settings),
+                // En el computador el pago queda debajo de los planes; en el celular
+                // sale en una hoja al tocar «Elegir»
+                LayoutBuilder(
+                  builder: (context, box) => box.maxWidth >= _sideBySide || _selectedPlanId == null
+                      ? _payment(c, plans, settings)
+                      : _paymentSummary(c, plans, settings),
+                ),
               const SizedBox(height: AppSpace.xl),
-              _section(c, '¿Ya tienes un código?'),
-              _card(c, _redeemForm(c)),
+              // «¿Ya tienes un código?»: enlace que abre el canje
+              Center(
+                child: TextButton(
+                  onPressed: () {
+                    setState(() => _showRedeem = !_showRedeem);
+                    if (_showRedeem) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) => _codeFocus.requestFocus());
+                    }
+                  },
+                  child: Text(_showRedeem ? 'Ocultar el canje de código' : '¿Ya tienes un código? Canjéalo aquí'),
+                ),
+              ),
+              if (_showRedeem) _card(c, _redeemForm(c)),
               if (settings['legal_notice'] != null && plans.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(AppSpace.xs, AppSpace.lg, AppSpace.xs, 0),
@@ -315,11 +358,68 @@ class _ProScreenState extends State<ProScreen> {
     setState(() => _selectedPlanId = plan.id);
     if (_slotsFor(plan)) _quoteSlots(plan.id, preload: true);
     if (plan.kind == 'services') _quoteUpgrade(plan.id);
+    // Celular (0.18.10): el pago sube en una hoja. Computador: baja hasta el pago.
+    if (MediaQuery.sizeOf(context).width < _sideBySide) {
+      _openPaymentSheet();
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
       }
     });
+  }
+
+  /// Planes y ajustes de la última carga, para la hoja de pago
+  (List<ProPlan>, Map<String, String>)? _loaded;
+
+  Future<void> _openPaymentSheet() async {
+    final loaded = _loaded;
+    if (loaded == null || _paymentSheetOpen) return;
+    _paymentSheetOpen = true;
+    await AppSheet.show<void>(
+      context: context,
+      builder: (ctx) => ValueListenableBuilder<int>(
+        valueListenable: _paymentTick,
+        builder: (_, __, ___) => _payment(context.colors, loaded.$1, loaded.$2),
+      ),
+    );
+    _paymentSheetOpen = false;
+  }
+
+  /// En el celular, debajo de los planes: el plan elegido y «Ver el pago» (por si
+  /// cerró la hoja)
+  Widget _paymentSummary(StockealoColors c, List<ProPlan> plans, Map<String, String> settings) {
+    final plan = plans.where((p) => p.id == _selectedPlanId).firstOrNull;
+    if (plan == null) return const SizedBox.shrink();
+    return _card(
+      c,
+      Row(
+        children: [
+          Expanded(
+            child: Text('${plan.kindLabel} · ${plan.periodLabel.toLowerCase()}',
+                style: AppText.body(context, weight: FontWeight.w700)),
+          ),
+          FilledButton(onPressed: _openPaymentSheet, child: const Text('Ver el pago')),
+        ],
+      ),
+    );
+  }
+
+  /// «¿No sabes cuál elegir?»: las preguntas de siempre (PlanFinder) en una hoja
+  Future<void> _openFinder(
+      {required bool showPricing, required List<ProPlan> plans, required Map<String, String> settings}) {
+    return AppSheet.show<void>(
+      context: context,
+      title: '¿Qué necesitas para tu negocio?',
+      builder: (ctx) => PlanFinder(
+        pricingVisible: showPricing && plans.isNotEmpty,
+        onChoose: (kind, needs) {
+          Navigator.pop(ctx);
+          _choose(kind, needs, showPricing: showPricing, plans: plans, settings: settings);
+        },
+      ),
+    );
   }
 
   /// Precio de la tarjeta: con Anual, lo que sale por mes y debajo el total y el ahorro
@@ -373,6 +473,7 @@ class _ProScreenState extends State<ProScreen> {
     VoidCallback? onChoose,
     Widget? price,
     bool included = false,
+    bool crown = false,
   }) {
     final featured = badge != null;
     return Container(
@@ -388,6 +489,8 @@ class _ProScreenState extends State<ProScreen> {
         children: [
           Row(
             children: [
+              // 0.18.10: la corona dorada en los planes de pago
+              if (crown) ...[const ProCrown(size: 20), const SizedBox(width: 6)],
               Expanded(child: Text(title, style: AppText.title(context))),
               if (badge != null)
                 Container(
@@ -485,6 +588,7 @@ class _ProScreenState extends State<ProScreen> {
             current: current == 'business',
             included: current == 'services',
             title: 'Pro',
+            crown: true,
             lead: 'Todo lo gratis, más:',
             tint: c.accent,
             badge: 'Recomendado',
@@ -497,6 +601,7 @@ class _ProScreenState extends State<ProScreen> {
             c,
             current: current == 'services',
             title: 'Pro Servicios',
+            crown: true,
             lead: 'Todo Pro, más:',
             tint: c.accent,
             note: 'Para lavaderos, barberías, talleres y otros servicios',
@@ -508,11 +613,11 @@ class _ProScreenState extends State<ProScreen> {
         ];
         final hasYear = plans.any((p) => p.period == 'year');
         final grid = LayoutBuilder(builder: (context, box) {
-          if (box.maxWidth < 720) {
-            return Column(children: [
-              for (final card in cards)
-                Padding(padding: const EdgeInsets.only(bottom: AppSpace.md), child: IntrinsicHeight(child: card)),
-            ]);
+          if (box.maxWidth < _sideBySide) {
+            // 0.18.10: carrusel, como en la portada; abre en el plan que tiene (o Pro)
+            final width = box.maxWidth * 0.86;
+            final start = current == 'services' ? 2 : 1;
+            return _PlanCarousel(width: width, start: start, cards: cards);
           }
           return IntrinsicHeight(
             child: Row(
@@ -594,26 +699,28 @@ class _ProScreenState extends State<ProScreen> {
             : status.lifetime && !status.services
                 ? '${status.kindLabel} permanente. ¡Gracias por apoyar a Stockealo!'
                 : '${proUntilText(status)}.';
+        // 0.18.10 (boceto aprobado): una franja corta en vez de la tarjeta grande
         return Container(
-          padding: const EdgeInsets.all(AppSpace.lg),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm + 2),
           decoration: BoxDecoration(
-            color: status.active ? c.accent : c.surface,
-            borderRadius: BorderRadius.circular(AppRadius.card),
-            border: Border.all(color: status.active ? c.accent : c.line),
+            color: c.surface,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(color: c.line),
           ),
           child: Row(
             children: [
-              const ProCrown(size: 36),
-              const SizedBox(width: AppSpace.md),
+              const ProCrown(size: 24),
+              const SizedBox(width: AppSpace.sm + 2),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(status.active ? 'Tienes ${status.kindLabel}' : 'Stockealo Pro',
-                        style: TextStyle(fontSize: AppText.sizeHeading, fontWeight: FontWeight.w800, color: status.active ? c.onAccent : c.ink)),
-                    const SizedBox(height: 2),
-                    Text(text, style: TextStyle(fontSize: AppText.sizeBody, color: status.active ? c.onAccent.withValues(alpha: 0.9) : c.inkMuted)),
-                  ],
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                      text: status.active ? 'Tienes ${status.kindLabel}' : 'Stockealo Pro',
+                      style: TextStyle(fontWeight: FontWeight.w700, color: c.ink),
+                    ),
+                    TextSpan(text: '  ·  $text', style: TextStyle(color: c.inkMuted)),
+                  ]),
+                  style: const TextStyle(fontSize: AppText.sizeBody),
                 ),
               ),
             ],
@@ -1296,6 +1403,49 @@ class _PaymentWaitSheetState extends State<PaymentWaitSheet> with WidgetsBinding
                 onPressed: () => Navigator.pop(context, _state == ProPaymentState.approved),
                 child: Text(_state == ProPaymentState.approved ? 'Listo' : 'Cerrar'),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Los planes en el celular (0.18.10): uno a la vez, deslizando de lado, y abre en el
+/// plan que tiene la persona (o en Pro)
+class _PlanCarousel extends StatefulWidget {
+  final double width;
+  final int start;
+  final List<Widget> cards;
+
+  const _PlanCarousel({required this.width, required this.start, required this.cards});
+
+  @override
+  State<_PlanCarousel> createState() => _PlanCarouselState();
+}
+
+class _PlanCarouselState extends State<_PlanCarousel> {
+  late final _controller = ScrollController(initialScrollOffset: widget.start * (widget.width + AppSpace.md));
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      controller: _controller,
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < widget.cards.length; i++) ...[
+              if (i > 0) const SizedBox(width: AppSpace.md),
+              SizedBox(width: widget.width, child: widget.cards[i]),
+            ],
           ],
         ),
       ),

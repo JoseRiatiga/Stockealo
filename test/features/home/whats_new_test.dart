@@ -9,6 +9,7 @@ import 'package:stockealo/core/app_version.dart';
 import 'package:stockealo/core/database/app_database.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/features/home/presentation/widgets/where_things_moved_sheet.dart';
+import 'package:stockealo/features/home/data/app_functions.dart';
 import 'package:stockealo/features/home/presentation/widgets/whats_new_sheet.dart';
 
 /// 0.16.0, fase 7: «Novedades» y «Lo nuevo»
@@ -153,6 +154,7 @@ void main() {
     await tester.pumpAndSettle();
     await settle(tester);
     await tester.pumpAndSettle();
-    expect(tab, 1, reason: 'la novedad de tallas lleva a Productos');
+    final f = kAppFunctions.firstWhere((f) => f.id == WhatsNewSheet.highlights.first.functionId);
+    expect(tab, f.tab, reason: 'lleva al lugar de la función de la novedad');
   });
 }

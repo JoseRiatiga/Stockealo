@@ -40,6 +40,14 @@ class WhatsNewSheet {
   /// versión así, se agrega aquí (además de en [entries]).
   static const highlights = <WhatsNewHighlight>[
     (
+      version: '0.18.10',
+      headline: 'Tu tienda ya puede mostrar un mapa con tu local',
+      title: 'Mapa y «Cómo llegar» en tu tienda',
+      body: 'En Tienda en línea › Lo básico, ubica tu local en el mapa: tus clientes lo ven con un botón «Cómo llegar». '
+          'Además, las opciones de la tienda quedaron ordenadas en 5 secciones.',
+      functionId: 'online_store',
+    ),
+    (
       version: '0.18.7',
       headline: 'Ya puedes ordenar las tallas arrastrándolas',
       title: 'Ordena las tallas',
@@ -58,6 +66,16 @@ class WhatsNewSheet {
 
   /// La más nueva primero. Al publicar, se agrega aquí la versión nueva.
   static const entries = <WhatsNewEntry>[
+    (
+      version: '0.18.10',
+      title: 'Tu tienda, más ordenada y con mapa',
+      items: [
+        'Tienda en línea en 5 secciones que se abren y se cierran, con «Guardar» siempre a la vista.',
+        'Tus clientes ven un mapa con tu local y «Cómo llegar» (OpenStreetMap, gratis).',
+        'Si no tenías dirección, ahora se escribe ahí mismo.',
+        'La pantalla de Stockealo Pro, más clara: los planes lado a lado y el pago al elegir.',
+      ],
+    ),
     (
       version: '0.18.9',
       title: 'Más orden y menos ventanas',

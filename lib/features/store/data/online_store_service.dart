@@ -287,6 +287,17 @@ class StoreLook {
   /// La dirección del local en la tienda y las reservas (0.16.9); la de «Datos del recibo»
   final bool address;
 
+  /// Punto exacto del local en el mapa (0.18.10, OpenStreetMap). null = sin mapa: la
+  /// tienda muestra solo la dirección y «Cómo llegar»
+  final double? lat;
+  final double? lng;
+
+  bool get hasLocation => lat != null && lng != null;
+
+  /// Latitud y longitud con sentido (no 0,0 ni fuera del mundo)
+  static bool validLocation(double? lat, double? lng) =>
+      lat != null && lng != null && lat.abs() <= 90 && lng.abs() <= 180 && !(lat == 0 && lng == 0);
+
   const StoreLook({
     this.accent,
     this.dark = false,
@@ -297,6 +308,8 @@ class StoreLook {
     this.hashtags = const [],
     this.icons = true,
     this.address = true,
+    this.lat,
+    this.lng,
   });
 
   static const maxHashtags = 10;
@@ -344,12 +357,16 @@ class StoreLook {
       adult: raw['adult'] == true,
       icons: raw['icons'] != false,
       address: raw['address'] != false,
+      lat: validLocation(_num(raw['lat']), _num(raw['lng'])) ? _num(raw['lat']) : null,
+      lng: validLocation(_num(raw['lat']), _num(raw['lng'])) ? _num(raw['lng']) : null,
       hashtags: [
         for (final h in (raw['hashtags'] as List? ?? const []))
           if (h is String && cleanHashtag(h) != null) cleanHashtag(h)!,
       ].take(maxHashtags).toList(),
     );
   }
+
+  static double? _num(Object? v) => v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
 
   Map<String, dynamic> toJson() => {
         if (accent != null) 'accent': accent,
@@ -361,10 +378,15 @@ class StoreLook {
         'icons': icons,
         'address': address,
         if (hashtags.isNotEmpty) 'hashtags': hashtags.take(maxHashtags).toList(),
+        // Siempre van (null = sin mapa): así la nube sabe que esta versión conoce el
+        // mapa. Una app vieja no los manda y la nube conserva la ubicación que había.
+        'lat': hasLocation ? lat : null,
+        'lng': hasLocation ? lng : null,
       };
 
   StoreLook copyWith({String? accent, bool clearAccent = false, bool? dark, List<String>? featured, StoreSchedule? schedule,
-          bool clearSchedule = false, String? payment, bool clearPayment = false, bool? adult, List<String>? hashtags, bool? icons, bool? address}) =>
+          bool clearSchedule = false, String? payment, bool clearPayment = false, bool? adult, List<String>? hashtags, bool? icons, bool? address,
+          double? lat, double? lng, bool clearLocation = false}) =>
       StoreLook(
         accent: clearAccent ? null : accent ?? this.accent,
         dark: dark ?? this.dark,
@@ -375,6 +397,8 @@ class StoreLook {
         hashtags: hashtags ?? this.hashtags,
         icons: icons ?? this.icons,
         address: address ?? this.address,
+        lat: clearLocation ? null : lat ?? this.lat,
+        lng: clearLocation ? null : lng ?? this.lng,
       );
 }
 

@@ -23,7 +23,12 @@ class SaleDocumentLine {
   final double unitPrice;
   final double total;
 
-  const SaleDocumentLine({required this.quantity, required this.name, required this.unitPrice, required this.total});
+  /// Precio de lista cuando se cobró otro a mano (0.18.11): sale tachado
+  final double? listPrice;
+
+  const SaleDocumentLine({required this.quantity, required this.name, required this.unitPrice, required this.total, this.listPrice});
+
+  bool get changedPrice => listPrice != null && listPrice! > unitPrice + 0.5;
 }
 
 /// Un renglón «ETIQUETA ...... valor» del tiquete (pago, recibido, vuelto, saldo…)
@@ -133,7 +138,11 @@ class SaleDocument {
     }
     for (final l in lines) {
       b.writeln('• ${l.quantity} x ${l.name}  ${money(l.total)}');
-      if (l.quantity > 1) b.writeln('   ${money(l.unitPrice)} c/u');
+      if (l.changedPrice) {
+        b.writeln('   ~${money(l.listPrice!)}~ ${money(l.unitPrice)} c/u');
+      } else if (l.quantity > 1) {
+        b.writeln('   ${money(l.unitPrice)} c/u');
+      }
     }
     b.writeln('--------------------------------');
     if (discount > 0) {
@@ -270,11 +279,26 @@ class TicketPaper extends StatelessWidget {
                   if (doc.sellerName?.isNotEmpty == true) pair('ATENDIÓ', doc.sellerName!),
                   const _Dashes(),
                   for (final r in doc.before) pair(r.label, r.value, bold: r.bold),
-                  for (final l in doc.lines)
+                  for (final l in doc.lines) ...[
                     pair(
-                      l.quantity > 1 ? '${l.name}  ${l.quantity} x ${NumberFormat.decimalPattern('es_CO').format(l.unitPrice)}' : l.name,
+                      l.quantity > 1 && !l.changedPrice
+                          ? '${l.name}  ${l.quantity} x ${NumberFormat.decimalPattern('es_CO').format(l.unitPrice)}'
+                          : l.name,
                       money(l.total),
                     ),
+                    // Precio cambiado en la venta (0.18.11): el de lista tachado y el cobrado
+                    if (l.changedPrice)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text.rich(TextSpan(children: [
+                          TextSpan(text: '${l.quantity} x '),
+                          TextSpan(
+                              text: NumberFormat.decimalPattern('es_CO').format(l.listPrice),
+                              style: const TextStyle(decoration: TextDecoration.lineThrough)),
+                          TextSpan(text: '  ${NumberFormat.decimalPattern('es_CO').format(l.unitPrice)}'),
+                        ]), style: mono.copyWith(color: muted)),
+                      ),
+                  ],
                   if (doc.before.isNotEmpty || doc.lines.isNotEmpty) const _Dashes(),
                   totals,
                   if (doc.notice != null)

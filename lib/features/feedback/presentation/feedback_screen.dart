@@ -6,6 +6,7 @@ import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../business/models/business.dart';
 import '../data/feedback_service.dart';
+import '../../home/navigation/app_pane.dart';
 
 /// Ajustes › Ayuda › Sugerencias y fallos: contarle al equipo de Stockealo algo
 /// que no funciona, una idea o una pregunta, y ver la respuesta.
@@ -15,7 +16,7 @@ class FeedbackScreen extends StatefulWidget {
   const FeedbackScreen({super.key, this.business});
 
   static Future<void> open(BuildContext context, {Business? business}) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => FeedbackScreen(business: business)));
+      AppPane.push(context, MaterialPageRoute(builder: (_) => FeedbackScreen(business: business)));
 
   @override
   State<FeedbackScreen> createState() => _FeedbackScreenState();

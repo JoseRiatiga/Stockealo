@@ -26,6 +26,7 @@ enum Perm {
   sell(PermGroup.sales, 'Vender', 'Hacer ventas y cobrar'),
   discount(PermGroup.sales, 'Dar descuento', 'Bajar el precio de una venta'),
   sellBelowCost(PermGroup.sales, 'Vender por debajo del costo', 'Autorizar un descuento que deja pérdida'),
+  changePrice(PermGroup.sales, 'Cambiar precio en la venta', 'Poner otro precio solo para esa venta, sin cambiar el producto'),
   credit(PermGroup.sales, 'Fiar', 'Vender para que el cliente pague después'),
   voidSale(PermGroup.sales, 'Anular venta', 'Deshacer una venta y devolver el stock'),
   refund(PermGroup.sales, 'Devolver', 'Recibir productos de vuelta y devolver el dinero'),
@@ -152,6 +153,8 @@ class Permissions {
   static const dependsOn = <Perm, Set<Perm>>{
     Perm.discount: {Perm.sell},
     Perm.sellBelowCost: {Perm.sell, Perm.discount, Perm.costs},
+    // Bajar el precio cuenta como descuento: la nube lo revisa con «Dar descuento»
+    Perm.changePrice: {Perm.sell, Perm.discount},
     Perm.credit: {Perm.sell},
     Perm.voidSale: {Perm.sell},
     Perm.refund: {Perm.sell},

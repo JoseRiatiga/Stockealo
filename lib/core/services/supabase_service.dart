@@ -969,7 +969,7 @@ class SupabaseService {
             'id', 'variant_id', 'variant_name', 'seller_name', 'invoice_number', 'product_photo_path', 'discount_amount',
             'service_id', 'work_order_id', 'staff_ids', 'voided_at', 'void_reason', 'voided_by', 'payment_split',
             'promotion_id', 'promotion_name', 'promotion_discount', 'delivery_status', 'delivery_note', 'delivered_at',
-            'return_of',
+            'return_of', 'line_discount',
           ]))
             r['id'] as String: r,
         };
@@ -1082,6 +1082,10 @@ class SupabaseService {
               'branch_id': s['branch_id'] ?? local?['branch_id'],
               'discount_amount': (((s['discount_amount'] as num?) ?? 0) > 0 ? s['discount_amount'] : null) ??
                   local?['discount_amount'] ??
+                  0.0,
+              // 0.18.11: lo bajado a mano en la línea; si la nube no lo tiene, el del equipo
+              'line_discount': (((s['line_discount'] as num?) ?? 0) > 0 ? s['line_discount'] : null) ??
+                  local?['line_discount'] ??
                   0.0,
               'is_synced': 1,
             },
@@ -1877,6 +1881,19 @@ class SupabaseService {
       if (local.isNotEmpty) receipt['discount_amount'] = local.first['discount_amount'];
     }
     payload.addAll(receiptCloudFields(receipt));
+    // «Precio en esta venta» (0.18.11): lo bajado a mano en la línea, para el recibo
+    final lineDiscount = (s['line_discount'] as num?)?.toDouble() ?? 0;
+    if (lineDiscount > 0) {
+      payload['line_discount'] = lineDiscount;
+      try {
+        await db.from('sales').upsert(payload, onConflict: 'id');
+        return;
+      } catch (e) {
+        // La nube sin la columna (migración sin aplicar): se sube sin ella, como antes.
+        // Otro error: lo resuelven los intentos de abajo
+        if (e.toString().contains('line_discount')) payload.remove('line_discount');
+      }
+    }
 
     // La nube sin las columnas de la 0.16.6 (migración sin aplicar o esquema sin
     // recargar): se reintenta quitando SOLO esas tres. El camino viejo de abajo quita
@@ -1910,6 +1927,7 @@ class SupabaseService {
         payload.remove('service_id');
         payload.remove('work_order_id');
         payload.remove('staff_ids');
+        payload.remove('line_discount');
         await db.from('sales').upsert(payload, onConflict: 'id');
       } else {
         rethrow;

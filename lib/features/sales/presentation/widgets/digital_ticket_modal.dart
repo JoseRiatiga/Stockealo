@@ -113,7 +113,9 @@ class DigitalTicketModal {
             name: s.promotionName == null || s.promotionDiscount <= 0
                 ? s.productName
                 : '${s.productName} · Promo ${s.promotionName} −${CurrencyFormatter.format(s.promotionDiscount)}',
-            unitPrice: s.unitPrice,
+            // Precio cambiado en la venta (0.18.11): el de lista sale tachado
+            unitPrice: s.lineDiscount > 0 ? s.chargedUnitPrice : s.unitPrice,
+            listPrice: s.lineDiscount > 0 ? s.unitPrice : null,
             total: s.totalAmount,
           ),
       ],

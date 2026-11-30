@@ -13,6 +13,7 @@ import '../../data/invoice_photo_service.dart';
 import '../../data/supplier_repository.dart';
 import '../../models/purchase.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../home/navigation/app_pane.dart';
 
 String purchaseDateLabel(DateTime d) {
   const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -26,7 +27,7 @@ class PurchaseDetailScreen extends StatefulWidget {
 
   /// true si cambió algo (abono, pago o foto)
   static Future<bool?> open(BuildContext context, Purchase purchase) =>
-      Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => PurchaseDetailScreen(purchase: purchase)));
+      AppPane.push<bool>(context, MaterialPageRoute(builder: (_) => PurchaseDetailScreen(purchase: purchase)));
 
   @override
   State<PurchaseDetailScreen> createState() => _PurchaseDetailScreenState();
@@ -359,7 +360,7 @@ class PayablesScreen extends StatefulWidget {
   const PayablesScreen({super.key, required this.businessId});
 
   static Future<void> open(BuildContext context, {required String businessId}) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => PayablesScreen(businessId: businessId)));
+      AppPane.push(context, MaterialPageRoute(builder: (_) => PayablesScreen(businessId: businessId)));
 
   @override
   State<PayablesScreen> createState() => _PayablesScreenState();

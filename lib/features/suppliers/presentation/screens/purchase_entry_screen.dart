@@ -412,7 +412,7 @@ actions: [
 
   Future<void> _createProduct() async {
     Product? created;
-    await Navigator.of(context).push<bool>(MaterialPageRoute(
+    await AppPane.push<bool>(context, MaterialPageRoute(
       builder: (_) => ProductFormScreen(
         businessId: widget.business.id,
         initialSupplierId: _supplier?.id,

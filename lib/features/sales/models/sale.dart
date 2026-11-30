@@ -41,6 +41,13 @@ class Sale {
   final String? promotionName;
   final double promotionDiscount;
 
+  /// Lo que se bajó a mano en esta línea (0.18.11): «Precio en esta venta» o el
+  /// descuento de la línea. No incluye promoción ni la parte del ajuste del total.
+  final double lineDiscount;
+
+  /// Precio por unidad que se cobró en la línea, sin contar el ajuste del total
+  double get chargedUnitPrice => quantity == 0 ? unitPrice : unitPrice - lineDiscount / quantity;
+
   /// «Por entregar» (0.13.4): null = se lo llevó; 'PENDIENTE' o 'ENTREGADO'
   final String? deliveryStatus;
 
@@ -100,6 +107,7 @@ class Sale {
     this.promotionId,
     this.promotionName,
     this.promotionDiscount = 0,
+    this.lineDiscount = 0,
     this.deliveryStatus,
     this.deliveryNote,
     this.deliveredAt,
@@ -138,6 +146,7 @@ class Sale {
       'promotion_id': promotionId,
       'promotion_name': promotionName,
       'promotion_discount': promotionDiscount,
+      if (lineDiscount > 0) 'line_discount': lineDiscount,
       'delivery_status': deliveryStatus,
       'delivery_note': deliveryNote,
       'delivered_at': deliveredAt?.toIso8601String(),
@@ -176,6 +185,7 @@ class Sale {
       promotionId: map['promotion_id'] as String?,
       promotionName: map['promotion_name'] as String?,
       promotionDiscount: (map['promotion_discount'] as num?)?.toDouble() ?? 0,
+      lineDiscount: (map['line_discount'] as num?)?.toDouble() ?? 0,
       deliveryStatus: map['delivery_status'] as String?,
       deliveryNote: map['delivery_note'] as String?,
       deliveredAt: DateTime.tryParse('${map['delivered_at'] ?? ''}'),

@@ -3,11 +3,12 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../business/models/business.dart';
 import '../../data/activity_repository.dart';
+import '../../../home/navigation/app_pane.dart';
 
 /// Grupos de acciones para filtrar el registro
 enum _ActivityFilter {
   all('Todo', {}),
-  sales('Ventas', {ActivityAction.sale, ActivityAction.saleCancel, ActivityAction.serviceSale}),
+  sales('Ventas', {ActivityAction.sale, ActivityAction.saleCancel, ActivityAction.serviceSale, ActivityAction.salePrice}),
   inventory('Inventario', {
     ActivityAction.productCreate,
     ActivityAction.productUpdate,
@@ -53,7 +54,7 @@ class ActivityScreen extends StatefulWidget {
   const ActivityScreen({super.key, required this.business});
 
   static Future<void> open(BuildContext context, Business business) =>
-      Navigator.push(context, MaterialPageRoute(builder: (_) => ActivityScreen(business: business)));
+      AppPane.push(context, MaterialPageRoute(builder: (_) => ActivityScreen(business: business)));
 
   @override
   State<ActivityScreen> createState() => _ActivityScreenState();
@@ -73,7 +74,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
   static (IconData, Color Function(StockealoColors)) _style(String action) => switch (action) {
         ActivityAction.sale => (Icons.point_of_sale_outlined, (c) => c.success),
         ActivityAction.saleCancel => (Icons.undo_outlined, (c) => c.danger),
-        ActivityAction.priceChange => (Icons.sell_outlined, (c) => c.warning),
+        ActivityAction.priceChange || ActivityAction.salePrice => (Icons.sell_outlined, (c) => c.warning),
         ActivityAction.productCreate => (Icons.add_box_outlined, (c) => c.accent),
         ActivityAction.productUpdate => (Icons.edit_outlined, (c) => c.inkMuted),
         ActivityAction.productDelete => (Icons.delete_outline_outlined, (c) => c.danger),

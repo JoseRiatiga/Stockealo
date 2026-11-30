@@ -18,7 +18,7 @@ const String _ownerAuthIdKey = 'db_owner_auth_id';
 const String _ownerEmailKey = 'db_owner_email';
 
 class AppDatabase {
-  static const int _schemaVersion = 34;
+  static const int _schemaVersion = 35;
 
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -592,6 +592,13 @@ class AppDatabase {
     if (oldVersion < 32 && newVersion >= 32) await priceTiersV32(db);
     if (oldVersion < 33 && newVersion >= 33) await branchesV33(db);
     if (oldVersion < 34 && newVersion >= 34) await variantOrderV34(db);
+    if (oldVersion < 35 && newVersion >= 35) await saleLineDiscountV35(db);
+  }
+
+  /// 0.18.11: lo que se bajó a mano en esa línea («Precio en esta venta» o su
+  /// descuento). El recibo muestra el precio de lista tachado y el que se cobró.
+  static Future<void> saleLineDiscountV35(Database db) async {
+    await _addColumnIfMissing(db, 'sales', 'line_discount', 'REAL NOT NULL DEFAULT 0');
   }
 
   /// 0.18.0, sedes (docs/plan-sedes.md): las columnas de hoy siguen siendo de la sede
@@ -1166,6 +1173,7 @@ class AppDatabase {
     await priceTiersV32(db);
     await branchesV33(db);
     await variantOrderV34(db);
+    await saleLineDiscountV35(db);
 
     // NOTA: NO se inserta ninguna empresa ni categoría por defecto.
     // El usuario crea todo desde cero.

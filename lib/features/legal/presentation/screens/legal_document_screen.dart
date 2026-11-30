@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/design/content_width.dart';
 import '../../../../core/theme/app_tokens.dart';
+import '../../../home/navigation/app_pane.dart';
 
 class LegalDocumentScreen extends StatelessWidget {
   final int initialTabIndex;
@@ -13,8 +14,7 @@ class LegalDocumentScreen extends StatelessWidget {
   });
 
   static Future<void> show(BuildContext context, {int initialTabIndex = 0}) {
-    return Navigator.push(
-      context,
+    return AppPane.push(context,
       MaterialPageRoute(
         builder: (_) => LegalDocumentScreen(initialTabIndex: initialTabIndex),
       ),

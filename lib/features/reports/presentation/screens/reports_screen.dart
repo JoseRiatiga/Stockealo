@@ -35,17 +35,6 @@ class ReportsScreen extends StatefulWidget {
     this.embedded = false,
   });
 
-  static Future<void> open(
-    BuildContext context, {
-    required Business business,
-    required String userId,
-    required String userEmail,
-    Set<ReportSection> initial = const {...ReportSection.values},
-  }) =>
-      Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => ReportsScreen(business: business, userId: userId, userEmail: userEmail, initial: initial),
-      ));
-
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
 }

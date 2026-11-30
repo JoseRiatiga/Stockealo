@@ -134,7 +134,7 @@ class ActivityLine {
         ActivityAction.shrinkage => (Icons.remove_circle_outline, AppTone.warning),
         ActivityAction.purchase || ActivityAction.supplierChange || ActivityAction.supplierPayment =>
           (Icons.local_shipping_outlined, AppTone.info),
-        ActivityAction.priceChange => (Icons.sell_outlined, AppTone.info),
+        ActivityAction.priceChange || ActivityAction.salePrice => (Icons.sell_outlined, AppTone.info),
         ActivityAction.cashOpen || ActivityAction.cashClose => (Icons.point_of_sale_outlined, AppTone.accent),
         ActivityAction.staffChange ||
         ActivityAction.memberJoin ||

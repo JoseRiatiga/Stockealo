@@ -14,6 +14,7 @@ import '../../../../core/widgets/app_toast.dart';
 import '../../../business/models/business.dart';
 import '../../../pro/data/pro_service.dart';
 import '../../data/online_store_service.dart';
+import '../../../home/navigation/app_pane.dart';
 
 /// Cupones de la tienda (0.16.0, fase 7): el negocio crea los suyos («BIENVENIDA10»),
 /// el comprador los escribe en el carrito y la nube revisa y descuenta. Una vez por
@@ -27,8 +28,7 @@ class StoreCouponsScreen extends StatefulWidget {
 
   const StoreCouponsScreen({super.key, required this.business, required this.storeUrl, this.loader});
 
-  static Future<void> open(BuildContext context, Business business, String storeUrl) => Navigator.push(
-      context, MaterialPageRoute(builder: (_) => StoreCouponsScreen(business: business, storeUrl: storeUrl)));
+  static Future<void> open(BuildContext context, Business business, String storeUrl) => AppPane.push(context, MaterialPageRoute(builder: (_) => StoreCouponsScreen(business: business, storeUrl: storeUrl)));
 
   @override
   State<StoreCouponsScreen> createState() => _StoreCouponsScreenState();

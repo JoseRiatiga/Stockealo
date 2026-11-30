@@ -29,6 +29,8 @@ import '../../data/sell_cart.dart';
 import '../../models/payment_method.dart';
 import '../../models/sale.dart';
 import '../widgets/digital_ticket_modal.dart';
+import '../widgets/price_editor.dart';
+import '../../models/cart_item.dart';
 import '../../../pro/data/pro_service.dart';
 import '../widgets/quotations_list_modal.dart';
 import '../widgets/variant_picker.dart';
@@ -157,6 +159,11 @@ class _SellScreenState extends State<SellScreen> {
   final _searchFocus = FocusNode();
   final _customer = TextEditingController();
 
+  /// Tarjeta de precio abierta (0.18.11): la línea ([CartItem]), [_totalKey] o null.
+  /// Va en un notificador: en el celular la cuenta es una hoja que se redibuja con él.
+  final _editing = ValueNotifier<Object?>(null);
+  static const _totalKey = 'total';
+
   List<Product> _products = const [];
   List<String> _customers = const [];
   String? _category;
@@ -209,6 +216,7 @@ class _SellScreenState extends State<SellScreen> {
     ProService.instance.status.removeListener(_onPro);
     BranchRepository.instance.removeListener(_onBranch);
     _pay.dispose();
+    _editing.dispose();
     _search.dispose();
     _searchFocus.dispose();
     _customer.dispose();
@@ -221,6 +229,9 @@ class _SellScreenState extends State<SellScreen> {
     if (_last != null && !_cart.isEmpty) setState(() => _last = null);
     // Cuenta vacía («Nueva venta», Para después, retomar): el pago vuelve a efectivo
     if (_cart.isEmpty && (_pay.method != PaymentMethod.cash || _pay.received != null || _pay.mixedPaid > 0)) _pay.reset();
+    // La tarjeta de precio se cierra si su línea ya no está o la cuenta quedó vacía
+    final open = _editing.value;
+    if (open != null && (_cart.isEmpty || (open is CartItem && !_cart.lines.contains(open)))) _editing.value = null;
   }
 
   Future<void> _load() async {
@@ -318,6 +329,11 @@ class _SellScreenState extends State<SellScreen> {
 
   Future<void> _charge({BuildContext? sheet}) async {
     if (_cart.isEmpty || _saving) return;
+    // Con la tarjeta de precio abierta no se cobra: lo escrito aún no se aplicó (0.18.11)
+    if (_editing.value != null) {
+      AppToast.showWarning(context, 'Primero toca «Aplicar» o «Cancelar» en el precio.');
+      return;
+    }
     // Sedes (0.18.0): con «Todas las sedes» solo se mira; para vender hay una sede elegida
     if (BranchRepository.instance.viewAll.value) {
       AppToast.showWarning(context, 'Estás viendo todas las sedes. Para vender, elige una sede en el menú.');
@@ -492,7 +508,8 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   Future<void> _clear() async {
-    if (_cart.isEmpty) return;
+    // Con la tarjeta de precio abierta, Esc no vacía la cuenta (0.18.11)
+    if (_cart.isEmpty || _editing.value != null) return;
     final ok = await AppDialog.confirm(
       context: context,
       title: 'Vaciar la cuenta',
@@ -504,82 +521,6 @@ class _SellScreenState extends State<SellScreen> {
       _cart.clear();
       _pay.reset();
     }
-  }
-
-  Future<void> _editDiscount() async {
-    if (!PermissionGuard.check(context, Perm.discount)) return;
-    final base = _cart.subtotal - _cart.promoDiscount - _cart.lineDiscounts;
-    final value = await _discountSheet(
-      title: 'Descuento a toda la venta',
-      subtitle: 'Subtotal ${CurrencyFormatter.format(base)}',
-      base: base,
-      current: _cart.discount,
-      maxSafe: _cart.maxSafeDiscount,
-    );
-    if (value == null || !mounted) return;
-    _cart.setDiscount(value);
-    if (value > _cart.discount + 0.5) {
-      AppToast.showWarning(context, 'El descuento no puede pasar el valor de la venta. Quedó en ${CurrencyFormatter.format(_cart.discount)}.');
-    }
-  }
-
-  /// La misma ventana para el descuento de una línea y el de toda la venta (0.16.6,
-  /// hallazgo 8): porcentajes rápidos, «Máximo sin perder» y el valor en pesos.
-  Future<double?> _discountSheet({
-    required String title,
-    required String subtitle,
-    required double base,
-    required double current,
-    required double maxSafe,
-  }) async {
-    final field = TextEditingController(text: MoneyInput.text(current));
-    final value = await AppSheet.show<double>(
-      context: context,
-      title: title,
-      subtitle: subtitle,
-      builder: (ctx) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            controller: field,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            inputFormatters: MoneyInput.formatters,
-            decoration: const InputDecoration(labelText: 'Descuento en pesos', prefixText: '\$ '),
-            onSubmitted: (t) => Navigator.pop(ctx, MoneyInput.parse(t)),
-          ),
-          const SizedBox(height: AppSpace.md),
-          Wrap(
-            spacing: AppSpace.sm,
-            runSpacing: AppSpace.sm,
-            children: [
-              for (final pct in const [5, 10, 15, 20])
-                ActionChip(label: Text('$pct %'), onPressed: () => Navigator.pop(ctx, (base * pct / 100).roundToDouble())),
-              if (maxSafe > 0)
-                ActionChip(
-                  label: Text('Máximo sin perder (${CurrencyFormatter.format(maxSafe.floorToDouble())})'),
-                  onPressed: () => Navigator.pop(ctx, maxSafe.floorToDouble()),
-                ),
-            ],
-          ),
-          const SizedBox(height: AppSpace.lg),
-          Row(
-            children: [
-              Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(ctx, 0.0), child: const Text('Sin descuento'))),
-              const SizedBox(width: AppSpace.sm),
-              Expanded(
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(ctx, MoneyInput.parse(field.text)),
-                  child: const Text('Aplicar'),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-    field.dispose();
-    return value;
   }
 
   Future<void> _showHeld() async {
@@ -1011,7 +952,7 @@ class _SellScreenState extends State<SellScreen> {
 
   Widget _account({required bool inSheet, BuildContext? sheet}) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_cart, _pay]),
+      listenable: Listenable.merge([_cart, _pay, _editing]),
       builder: (context, _) {
         final c = context.colors;
         final lines = Column(
@@ -1078,90 +1019,143 @@ class _SellScreenState extends State<SellScreen> {
       if (problem != null) AppToast.showWarning(context, problem);
     }
 
+    final manual = l.manualPrice;
+    final editing = identical(_editing.value, l);
+    final caption = AppText.caption(context);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: AppSpace.sm + 2),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(l.displayName, maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.body(context, weight: FontWeight.w600)),
-                Text('${CurrencyFormatter.format(l.unitPrice)} c/u', style: AppText.caption(context)),
-                // Descuento de la línea (0.15.0): se toca para ponerlo o quitarlo
-                InkWell(
-                  onTap: () => _editLineDiscount(i),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text(
-                      l.lineDiscount > 0 ? 'Descuento −${CurrencyFormatter.format(l.lineDiscount)}' : 'Descuento',
-                      style: AppText.caption(context, weight: FontWeight.w700, color: l.lineDiscount > 0 ? c.accent : c.inkFaint),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(l.displayName, maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.body(context, weight: FontWeight.w600)),
+                    // «Precio en esta venta» (0.18.11): el de siempre tachado y el nuevo
+                    if (manual != null && manual < l.unitPrice)
+                      Text.rich(TextSpan(children: [
+                        TextSpan(
+                            text: CurrencyFormatter.format(l.unitPrice),
+                            style: caption.copyWith(decoration: TextDecoration.lineThrough, color: c.inkFaint)),
+                        TextSpan(text: '  ${CurrencyFormatter.format(manual)} c/u', style: caption),
+                      ]))
+                    else
+                      Text('${CurrencyFormatter.format(l.unitPrice)} c/u', style: caption),
+                    // Se toca para poner otro precio o un descuento; ya puesto, dice «Cambiar»
+                    InkWell(
+                      onTap: () => _openPrice(l),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text(
+                          manual != null
+                              ? 'Precio de esta venta · Cambiar'
+                              : (l.lineDiscount > 0 ? 'Descuento −${CurrencyFormatter.format(l.lineDiscount)} · Cambiar' : 'Precio'),
+                          style: AppText.caption(context,
+                              weight: FontWeight.w700, color: manual != null || l.lineDiscount > 0 ? c.accent : c.inkFaint),
+                        ),
+                      ),
                     ),
-                  ),
+                    // La pérdida se avisa en la línea que la causa (0.16.6, hallazgo 8)
+                    if (l.lineDiscount > 0 && l.netSubtotal < l.totalCost - 0.5)
+                      Text(
+                          '${manual != null ? 'Con este precio' : 'Con este descuento'} pierdes '
+                          '${CurrencyFormatter.format(l.totalCost - l.netSubtotal)}.',
+                          style: AppText.caption(context, weight: FontWeight.w600, color: c.danger)),
+                    // Sin Pro, solo el dueño ve lo que ahorraría con el precio por mayor (0.17.1)
+                    if (!l.wholesale && manual == null && l.wholesalePreview != null && widget.role == Permissions.owner)
+                      Text(
+                        'Con Pro: ${CurrencyFormatter.format(l.wholesalePreview!)} c/u por mayor '
+                        '(ahorra ${CurrencyFormatter.format((l.basePrice - l.wholesalePreview!) * l.quantity)})',
+                        style: AppText.caption(context, color: c.inkFaint),
+                      ),
+                    if (l.wholesale)
+                      Text(
+                        'Precio por mayor: ${CurrencyFormatter.format(l.unitPrice)} c/u (antes ${CurrencyFormatter.format(l.basePrice)})',
+                        style: AppText.caption(context, weight: FontWeight.w700, color: c.success),
+                      ),
+                    if (l.promotion != null)
+                      Text(
+                        l.promoDiscount > 0
+                            ? '${l.promotion!.name} (${l.promotion!.badge}) −${CurrencyFormatter.format(l.promoDiscount)}'
+                            : '${l.promotion!.name}: lleva ${l.promotion!.buyQty} y paga ${l.promotion!.payQty}',
+                        style: AppText.caption(context, weight: FontWeight.w700, color: c.accent),
+                      ),
+                  ],
                 ),
-                // La pérdida se avisa en la línea que la causa (0.16.6, hallazgo 8)
-                if (l.lineDiscount > 0 && l.netSubtotal < l.totalCost - 0.5)
-                  Text('Con este descuento pierdes ${CurrencyFormatter.format(l.totalCost - l.netSubtotal)}.',
-                      style: AppText.caption(context, weight: FontWeight.w600, color: c.danger)),
-                // Sin Pro, solo el dueño ve lo que ahorraría con el precio por mayor (0.17.1)
-                if (!l.wholesale && l.wholesalePreview != null && widget.role == Permissions.owner)
-                  Text(
-                    'Con Pro: ${CurrencyFormatter.format(l.wholesalePreview!)} c/u por mayor '
-                    '(ahorra ${CurrencyFormatter.format((l.basePrice - l.wholesalePreview!) * l.quantity)})',
-                    style: AppText.caption(context, color: c.inkFaint),
-                  ),
-                if (l.wholesale)
-                  Text(
-                    'Precio por mayor: ${CurrencyFormatter.format(l.unitPrice)} c/u (antes ${CurrencyFormatter.format(l.basePrice)})',
-                    style: AppText.caption(context, weight: FontWeight.w700, color: c.success),
-                  ),
-                if (l.promotion != null)
-                  Text(
-                    l.promoDiscount > 0
-                        ? '${l.promotion!.name} (${l.promotion!.badge}) −${CurrencyFormatter.format(l.promoDiscount)}'
-                        : '${l.promotion!.name}: lleva ${l.promotion!.buyQty} y paga ${l.promotion!.payQty}',
-                    style: AppText.caption(context, weight: FontWeight.w700, color: c.accent),
-                  ),
-              ],
+              ),
+              const SizedBox(width: AppSpace.sm),
+              QtyStepper(
+                value: l.quantity,
+                removeDeletes: l.quantity == 1,
+                onRemove: () => set(l.quantity - 1),
+                onAdd: () => set(l.quantity + 1),
+              ),
+              const SizedBox(width: AppSpace.sm),
+              SizedBox(
+                width: 84,
+                child: Text(CurrencyFormatter.format(l.netSubtotal),
+                    textAlign: TextAlign.right, style: AppText.amount(context, size: AppText.sizeBody)),
+              ),
+            ],
+          ),
+          if (editing)
+            PriceEditor(
+              key: ObjectKey(l),
+              priceLabel: 'Nuevo precio',
+              base: (l.subtotal - l.promoDiscount).clamp(0, double.infinity).toDouble(),
+              quantity: l.quantity,
+              allowPrice: Permissions.can(widget.role, Perm.changePrice),
+              maxSafe: l.unitCost > 0 ? (l.subtotal - l.promoDiscount - l.totalCost).clamp(0, double.infinity).toDouble() : null,
+              currentPrice: manual,
+              currentDiscount: manual == null ? l.lineDiscount : 0,
+              onCancel: _closePrice,
+              onApply: (edit) => _applyLine(l, edit),
             ),
-          ),
-          const SizedBox(width: AppSpace.sm),
-          QtyStepper(
-            value: l.quantity,
-            removeDeletes: l.quantity == 1,
-            onRemove: () => set(l.quantity - 1),
-            onAdd: () => set(l.quantity + 1),
-          ),
-          const SizedBox(width: AppSpace.sm),
-          SizedBox(
-            width: 84,
-            child: Text(CurrencyFormatter.format(l.netSubtotal),
-                textAlign: TextAlign.right, style: AppText.amount(context, size: AppText.sizeBody)),
-          ),
         ],
       ),
     );
   }
 
-  /// Descuento de una sola línea: en pesos o con un porcentaje rápido
-  Future<void> _editLineDiscount(int i) async {
-    if (i >= _cart.lines.length) return;
-    final l = _cart.lines[i];
-    final base = (l.subtotal - l.promoDiscount).clamp(0, double.infinity).toDouble();
-    final value = await _discountSheet(
-      title: 'Descuento de esta línea',
-      subtitle: '${l.displayName} · ${CurrencyFormatter.format(base)}',
-      base: base,
-      current: l.lineDiscount,
-      maxSafe: (base - l.totalCost).clamp(0, double.infinity).toDouble(),
-    );
-    if (value == null || !mounted || i >= _cart.lines.length) return;
-    _cart.setLineDiscount(i, value);
-    // Antes se bajaba al valor de la línea sin avisar y quedaba «Cobrar \$ 0»
-    if (value > base + 0.5) {
-      AppToast.showWarning(context, 'El descuento no puede pasar el valor de la línea. Quedó en ${CurrencyFormatter.format(base)}.');
+  /// Abre la tarjeta de precio de una línea o de toda la venta; una a la vez (0.18.11)
+  void _openPrice(Object what) {
+    if (what == _totalKey && !PermissionGuard.check(context, Perm.discount)) return;
+    _editing.value = identical(_editing.value, what) ? null : what;
+  }
+
+  void _closePrice() {
+    _editing.value = null;
+    if (MediaQuery.sizeOf(context).width >= SellScreen.wideFrom) _searchFocus.requestFocus();
+  }
+
+  void _applyLine(CartItem l, PriceEdit edit) {
+    final i = _cart.lines.indexOf(l);
+    if (i < 0) return _closePrice();
+    switch (edit) {
+      case PriceSet(:final value):
+        _cart.setLinePrice(i, value);
+      case DiscountSet(:final amount):
+        _cart.setLineDiscount(i, amount);
+      case PriceCleared():
+        _cart.setLinePrice(i, null);
     }
+    _closePrice();
+  }
+
+  void _applyTotal(PriceEdit edit) {
+    final base = _cart.subtotal - _cart.promoDiscount - _cart.lineDiscounts;
+    switch (edit) {
+      case PriceSet(:final value):
+        _cart.setDiscount(base - value);
+      case DiscountSet(:final amount):
+        _cart.setDiscount(amount);
+      case PriceCleared():
+        _cart.setDiscount(0);
+    }
+    _closePrice();
   }
 
   /// Alguna línea ya muestra su propia pérdida
@@ -1180,16 +1174,46 @@ class _SellScreenState extends State<SellScreen> {
         const SizedBox(height: AppSpace.md),
         _totalRow('Subtotal', CurrencyFormatter.format(_cart.subtotal)),
         if (_cart.promoDiscount > 0) _totalRow('Promociones', '− ${CurrencyFormatter.format(_cart.promoDiscount)}'),
-        InkWell(
-          onTap: _editDiscount,
-          borderRadius: BorderRadius.circular(AppRadius.small),
-          child: _totalRow(
-            'Descuento a toda la venta',
-            _cart.discount > 0 ? '− ${CurrencyFormatter.format(_cart.discount)}' : 'Agregar',
-            link: _cart.discount <= 0,
-            danger: _cart.hasLoss && _cart.discount > 0,
+        // «Cambiar total» (0.18.11): cuánto se cobra por todo; la rebaja se reparte
+        if (_cart.discount > 0)
+          Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => _openPrice(_totalKey),
+                  borderRadius: BorderRadius.circular(AppRadius.small),
+                  child: _totalRow('Ajuste · Cambiar', '− ${CurrencyFormatter.format(_cart.discount)}', danger: _cart.hasLoss),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Quitar el ajuste',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () {
+                  _cart.setDiscount(0);
+                  if (identical(_editing.value, _totalKey)) _closePrice();
+                },
+              ),
+            ],
+          )
+        else
+          InkWell(
+            onTap: () => _openPrice(_totalKey),
+            borderRadius: BorderRadius.circular(AppRadius.small),
+            child: _totalRow('¿Cobras otro valor?', 'Cambiar total', link: true),
           ),
-        ),
+        if (identical(_editing.value, _totalKey))
+          PriceEditor(
+            key: const ValueKey('total-price'),
+            priceLabel: 'Total a cobrar',
+            base: _cart.subtotal - _cart.promoDiscount - _cart.lineDiscounts,
+            allowPrice: true,
+            onlyLower: true,
+            maxSafe: _cart.knowsCost ? _cart.maxSafeDiscount : null,
+            currentDiscount: _cart.discount,
+            onCancel: _closePrice,
+            onApply: _applyTotal,
+          ),
         if (_cart.hasLoss && (_cart.discount > 0 || !_lineShowsLoss))
           Text(
               _cart.discount > 0

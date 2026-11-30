@@ -10,6 +10,7 @@ import '../../models/supplier_order.dart';
 import 'purchase_detail_screen.dart';
 import 'purchase_entry_screen.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../home/navigation/app_pane.dart';
 
 /// Mensaje para pedir de nuevo lo que no llegó
 String missingItemsText({required String businessName, required SupplierOrder order}) {
@@ -33,7 +34,7 @@ class SupplierOrdersScreen extends StatefulWidget {
   const SupplierOrdersScreen({super.key, required this.business, this.supplierId});
 
   static Future<void> open(BuildContext context, {required Business business, String? supplierId}) =>
-      Navigator.of(context).push(MaterialPageRoute(
+      AppPane.push(context, MaterialPageRoute(
         builder: (_) => SupplierOrdersScreen(business: business, supplierId: supplierId),
       ));
 

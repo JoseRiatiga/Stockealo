@@ -22,6 +22,7 @@ import '../data/goals_repository.dart';
 import '../models/sales_goal.dart';
 import '../../reports/presentation/screens/reports_screen.dart';
 import '../../home/navigation/app_places.dart';
+import '../../home/navigation/app_pane.dart';
 
 /// Metas de ventas (0.16.0, fase 0): tarjeta de Inicio, hoja para ponerlas y la vista
 /// de Reportes › Metas con la gráfica, el equipo (Pro) y el historial (Pro).
@@ -480,8 +481,7 @@ class GoalsView extends StatefulWidget {
     await _openAlone(context, business: business, role: role);
   }
 
-  static Future<void> _openAlone(BuildContext context, {required Business business, required String role}) => Navigator.push(
-        context,
+  static Future<void> _openAlone(BuildContext context, {required Business business, required String role}) => AppPane.push(context,
         MaterialPageRoute(
           builder: (_) => Scaffold(
             appBar: AppBar(title: const Text('Metas de ventas')),

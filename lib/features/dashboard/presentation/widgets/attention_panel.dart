@@ -16,6 +16,8 @@ import '../../data/home_data.dart';
 import '../../../sales/presentation/widgets/quotations_list_modal.dart';
 import '../../../sales/presentation/widgets/deliveries.dart';
 import '../../data/sold_out_prefs.dart';
+import '../../../products/data/product_repository.dart';
+import '../../../../core/widgets/app_toast.dart';
 
 /// Cómo se ve cada aviso: ícono, tono, título, detalle y pastilla. Lo usan la fila
 /// del Inicio y su panel, para que digan siempre lo mismo.
@@ -49,7 +51,8 @@ extension AttentionLook on AttentionItem {
   String get detail => switch (kind) {
         AttentionKind.outOfStock => waitingDays != null
             ? 'Lo pediste hace $waitingDays días y no ha llegado'
-            : (soldThisWeek > 0 ? 'Esta semana vendiste $soldThisWeek' : 'Sin unidades para vender'),
+            : '${soldThisWeek > 0 ? 'Esta semana vendiste $soldThisWeek' : 'Sin unidades'}'
+                '${reminded ? ' · te avisamos si no llega' : ' · ¿Lo vas a volver a pedir?'}',
         AttentionKind.lowStock => 'Mínimo $minStock${soldThisWeek > 0 ? ' · vendiste $soldThisWeek esta semana' : ''}',
         AttentionKind.overdueDebt => neverPaid ? 'Hace $days días · no ha abonado' : 'Último abono hace $days días',
         AttentionKind.cashLeftOpen => 'Desde el ${DateFormat("d MMM, h:mm a", 'es_CO').format(since!)}',
@@ -166,6 +169,8 @@ class _PanelBody extends StatelessWidget {
         StatusPill(out ? 'Alta' : 'Media', tone: out ? AppTone.danger : AppTone.warning),
         if (item.soldThisWeek > 0) StatusPill('Lo vendes ${item.soldThisWeek} veces por semana', tone: AppTone.warning),
       ]),
+      // Al agotarse, la pregunta (0.18.12). «No lo voy a reponer» apaga sus avisos
+      if (out && !item.reminded) _RestockQuestion(item: item, business: business),
       _Reason(icon: '?', tone: AppTone.info, title: 'Por qué pasó', text: why),
       if (out && item.soldThisWeek > 0)
         _Reason(
@@ -289,6 +294,62 @@ class _PanelBody extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: AppSpace.lg),
         child: Wrap(spacing: AppSpace.sm, runSpacing: AppSpace.sm, children: pills),
       );
+}
+
+/// «¿Lo vas a volver a pedir?» (0.18.12): «Sí, avísame» deja el aviso y recuerda si
+/// no llega; «No lo voy a reponer» apaga «Avisar cuando quede poco» del producto.
+class _RestockQuestion extends StatelessWidget {
+  final AttentionItem item;
+  final Business business;
+  const _RestockQuestion({required this.item, required this.business});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      key: const ValueKey('restock-question'),
+      margin: const EdgeInsets.only(bottom: AppSpace.lg),
+      padding: const EdgeInsets.all(AppSpace.md),
+      decoration: BoxDecoration(
+        color: c.paper,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('¿Lo vas a volver a pedir?', style: AppText.body(context, weight: FontWeight.w700)),
+          const SizedBox(height: AppSpace.sm),
+          Wrap(
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.sm,
+            children: [
+              FilledButton(
+                onPressed: () async {
+                  await SoldOutPrefs.setReminder(business.id, item.refId, true);
+                  if (!context.mounted) return;
+                  AppToast.showInfo(context,
+                      'Listo. Si en ${SoldOutPrefs.remindAfterDays} días sigue agotado, te lo recordamos en Inicio.');
+                  Navigator.of(context).maybePop();
+                },
+                child: const Text('Sí, avísame'),
+              ),
+              OutlinedButton(
+                onPressed: () async {
+                  await ProductRepository.instance.setProductStockAlert(item.refId, business.id, false);
+                  if (!context.mounted) return;
+                  AppToast.showInfo(
+                      context, 'Listo, no te avisaremos más de ${item.name}. Puedes encenderlo en el producto.');
+                  Navigator.of(context).maybePop();
+                },
+                child: const Text('No lo voy a reponer'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// «Recordarme si no llega» y «Ocultarlo en Vender»

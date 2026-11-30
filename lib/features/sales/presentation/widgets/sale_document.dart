@@ -203,9 +203,13 @@ class TicketPaper extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: Text(a, style: mono.copyWith(color: color, fontWeight: bold ? FontWeight.w700 : null))),
+              Text(a, style: mono.copyWith(color: color, fontWeight: bold ? FontWeight.w700 : null)),
               const SizedBox(width: AppSpace.sm),
-              Text(b, textAlign: TextAlign.right, style: mono.copyWith(color: color, fontWeight: bold ? FontWeight.w700 : null)),
+              // El valor se parte en dos líneas si es largo (0.18.12: «Transferencia ·
+              // Bancolombia · Ref. 4821»); la etiqueta nunca se aprieta
+              Expanded(
+                child: Text(b, textAlign: TextAlign.right, style: mono.copyWith(color: color, fontWeight: bold ? FontWeight.w700 : null)),
+              ),
             ],
           ),
         );

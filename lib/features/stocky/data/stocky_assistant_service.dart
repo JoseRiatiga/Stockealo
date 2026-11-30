@@ -10,6 +10,7 @@ import '../../../core/utils/countries.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/business_clock.dart';
+import '../../products/data/stock_alerts.dart';
 
 /// Lo que el usuario quiso preguntar, según las reglas de Stocky
 enum StockyIntent {
@@ -626,8 +627,10 @@ class StockyAssistantService {
       SELECT 
         COUNT(*) as total,
         COALESCE(SUM(CASE WHEN stock <= 0 THEN 1 ELSE 0 END), 0) as out_of_stock,
-        COALESCE(SUM(CASE WHEN stock > 0 AND stock <= min_stock THEN 1 ELSE 0 END), 0) as low_stock,
-        COALESCE(SUM(CASE WHEN stock > min_stock THEN 1 ELSE 0 END), 0) as healthy_stock,
+        COALESCE(SUM(CASE WHEN ${StockAlerts.sqlLow('products')} THEN 1 ELSE 0 END), 0) as low_stock,
+        -- «Agotados» es un dato (se cuenta siempre); «stock bajo» respeta los avisos (0.18.12) y lo
+        -- demás cuenta como normal, así las tres cifras suman el total
+        COALESCE(SUM(CASE WHEN stock > 0 AND NOT (${StockAlerts.sqlLow('products')}) THEN 1 ELSE 0 END), 0) as healthy_stock,
         COALESCE(SUM(stock), 0) as total_units
       FROM products
       WHERE business_id = ? AND is_active = 1
@@ -974,8 +977,9 @@ class StockyAssistantService {
 
   Future<StockyAssistantMessage> _buildLowStockResponse(String businessId) async {
     final products = await ProductRepository.instance.getAllProducts(businessId);
-    final outOfStock = products.where((p) => p.stock <= 0).toList();
-    final lowStock = products.where((p) => p.stock > 0 && p.stock <= p.minStock).toList();
+    // Lo que hay que reponer (con el aviso encendido, 0.18.12)
+    final outOfStock = products.where((p) => p.isOutOfStock && p.needsRestock).toList();
+    final lowStock = products.where((p) => p.isLowStock).toList();
     final totalCritical = outOfStock.length + lowStock.length;
 
     if (totalCritical == 0) {
@@ -1412,7 +1416,7 @@ class StockyAssistantService {
     final p = matches.first;
     final status = p.stock <= 0
         ? '🔴 **AGOTADO (0 unidades)**'
-        : (p.stock <= p.minStock ? '🟠 **STOCK BAJO (${p.stock} un. restantes)**' : '🟢 **EN STOCK (${p.stock} un. disponibles)**');
+        : (p.isLowStock ? '🟠 **STOCK BAJO (${p.stock} un. restantes)**' : '🟢 **EN STOCK (${p.stock} un. disponibles)**');
 
     final margin = p.salePrice > 0
         ? (((p.salePrice - p.purchasePrice) / p.salePrice) * 100).toStringAsFixed(0)

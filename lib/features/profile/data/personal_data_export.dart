@@ -48,6 +48,9 @@ class PersonalDataExport {
     // Sedes (0.18.0)
     'branches': 'Sedes',
     'branch_stock': 'Stock por sede',
+    // Fiados y precios por sede (0.18.12)
+    'customer_branch_debts': 'Fiados por sede',
+    'branch_prices': 'Precios por sede',
     'activity_log': 'Actividad',
   };
 

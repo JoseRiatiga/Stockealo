@@ -24,6 +24,8 @@ import '../../../../core/design/filter_tabs.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
+import '../../data/branch_debts.dart';
+import '../../../business/data/branch_repository.dart';
 
 class CustomersScreen extends StatefulWidget {
   final String businessId;
@@ -106,9 +108,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
     setState(() => _isLoading = true);
     final list = await _customerRepo.getCustomers(widget.businessId);
     final reminders = await DebtReminderStore.instance.load();
+    final extras = await BranchDebts.extrasOf(widget.businessId);
     if (mounted) {
       setState(() {
         _customers = list;
+        _extras = extras;
         _reminders = reminders;
         _isLoading = false;
       });
@@ -123,14 +127,34 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
       if (!matchesQuery) return false;
 
-      if (_filter == 'DEUDA') return c.hasDebt;
-      if (_filter == 'AL_DIA') return !c.hasDebt;
+      if (_filter == 'DEUDA') return _owes(c);
+      if (_filter == 'AL_DIA') return !_owes(c);
       return true;
     }).toList();
   }
 
-  double get _totalDebt => _customers.fold(0.0, (sum, c) => sum + c.debtBalance);
-  int get _debtorsCount => _customers.where((c) => c.hasDebt).length;
+  // Fiados por sede (0.18.12): lo de la sede elegida; con «Todas las sedes» (o sin
+  // sedes extra), el total
+  Map<String, Map<String, double>> _extras = const {};
+  Map<String?, double> _byBranch(Customer c) => BranchDebts.split(c.debtBalance, _extras[c.id] ?? const {});
+  bool get _allView => !BranchRepository.instance.hasBranches || BranchRepository.instance.viewAll.value;
+  double _debtOf(Customer c) => _allView ? c.debtBalance : BranchDebts.inBranch(_byBranch(c), BranchRepository.active);
+  bool _owes(Customer c) => _debtOf(c) > 0.5;
+
+  /// «Principal $20.000 · Norte $15.000» si debe en más de una sede, o lo de las otras
+  String? _branchLine(Customer c) {
+    if (!BranchRepository.instance.hasBranches) return null;
+    final by = _byBranch(c);
+    final repo = BranchRepository.instance;
+    if (_allView) {
+      return by.length < 2 ? null : [for (final e in by.entries) '${repo.nameOf(e.key)} ${CurrencyFormatter.format(e.value)}'].join(' · ');
+    }
+    final other = BranchDebts.elsewhere(by, BranchRepository.active);
+    return other <= 0.5 ? null : 'Debe ${CurrencyFormatter.format(other)} en otra sede';
+  }
+
+  double get _totalDebt => _customers.fold(0.0, (sum, c) => sum + _debtOf(c));
+  int get _debtorsCount => _customers.where(_owes).length;
 
   Future<void> _openCreateCustomerDialog() async {
     if (!PermissionGuard.check(context, Perm.customersEdit)) return;
@@ -518,11 +542,16 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      CurrencyFormatter.formatCOP(customer.debtBalance),
-                      style: AppText.amount(context, size: AppText.sizeBodyLarge, color: customer.hasDebt ? context.colors.warning : context.colors.ink),
+                      CurrencyFormatter.formatCOP(_debtOf(customer)),
+                      style: AppText.amount(context, size: AppText.sizeBodyLarge, color: _owes(customer) ? context.colors.warning : context.colors.ink),
                     ),
                     const SizedBox(height: 2),
-                    StatusPill(customer.hasDebt ? 'Debe' : 'Al día', tone: customer.hasDebt ? AppTone.warning : AppTone.success, compact: true),
+                    StatusPill(_owes(customer) ? 'Debe' : 'Al día', tone: _owes(customer) ? AppTone.warning : AppTone.success, compact: true),
+                    if (_branchLine(customer) != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(_branchLine(customer)!, style: AppText.caption(context)),
+                      ),
                   ],
                 ),
               ],

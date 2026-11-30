@@ -37,6 +37,19 @@ class Product {
   /// Precio por cantidad (0.17.0, Pro): hasta 3 escalones, de menor a mayor cantidad
   final List<PriceTier> priceTiers;
 
+  /// «Avisar cuando quede poco» del producto (0.18.12). Encendido por defecto
+  final bool stockAlert;
+
+  /// El mismo interruptor en su categoría; solo se lee (viene de la consulta)
+  final bool categoryAlert;
+
+  /// Precios por sede (0.18.12): el precio del negocio cuando la sede elegida tiene
+  /// precio propio (que queda en [salePrice]); null = sin precio propio. No se guarda
+  final double? businessPrice;
+
+  /// Se avisa si los dos están encendidos (regla en [StockAlerts])
+  bool get alertsOn => stockAlert && categoryAlert;
+
   Product({
     required this.id,
     required this.businessId,
@@ -47,7 +60,7 @@ class Product {
     required this.purchasePrice,
     required this.salePrice,
     required this.stock,
-    this.minStock = 5,
+    this.minStock = 0,
     this.photoPath,
     this.isActive = true,
     required this.createdAt,
@@ -60,11 +73,18 @@ class Product {
     this.brand,
     this.tracksExpiry = false,
     this.priceTiers = const [],
+    this.stockAlert = true,
+    this.categoryAlert = true,
+    this.businessPrice,
   });
 
   /// Precio de una unidad al llevar [quantity] (sin tallas ni colores): el del escalón
   /// alcanzado o el normal
-  double unitPriceFor(int quantity) => PriceTier.forQuantity(priceTiers, quantity)?.price ?? salePrice;
+  double unitPriceFor(int quantity) {
+    final tier = PriceTier.forQuantity(priceTiers, quantity)?.price;
+    // Nunca más caro que el normal (una sede con precio propio más bajo, 0.18.12)
+    return tier == null || tier > salePrice ? salePrice : tier;
+  }
 
   /// Está en oferta: tiene un precio de antes mayor al de ahora
   bool get onOffer => (comparePrice ?? 0) > salePrice && salePrice > 0;
@@ -88,9 +108,13 @@ class Product {
     return '${profitMargin > 0 ? '+' : '-'}$value%';
   }
 
-  /// Estados de stock
+  /// Estados de stock. «Agotado» es un dato y siempre se ve; «stock bajo» y «por
+  /// reponer» son avisos: con el aviso apagado no salen (0.18.12)
   bool get isOutOfStock => stock <= 0;
-  bool get isLowStock => stock > 0 && stock <= minStock;
+  bool get isLowStock => alertsOn && stock > 0 && stock <= minStock;
+
+  /// Va a «Por reponer», a los avisos y al pedido sugerido: agotado o en su mínimo
+  bool get needsRestock => alertsOn && stock <= minStock;
   bool get isStockHealthy => stock > minStock;
 
   Product copyWith({
@@ -119,6 +143,8 @@ class Product {
     bool clearBrand = false,
     bool? tracksExpiry,
     List<PriceTier>? priceTiers,
+    bool? stockAlert,
+    double? businessPrice,
   }) {
     return Product(
       id: id ?? this.id,
@@ -143,6 +169,9 @@ class Product {
       brand: clearBrand ? null : (brand ?? this.brand),
       tracksExpiry: tracksExpiry ?? this.tracksExpiry,
       priceTiers: priceTiers ?? this.priceTiers,
+      stockAlert: stockAlert ?? this.stockAlert,
+      categoryAlert: categoryAlert,
+      businessPrice: businessPrice ?? this.businessPrice,
     );
   }
 
@@ -169,6 +198,7 @@ class Product {
       'brand': brand,
       'tracks_expiry': tracksExpiry ? 1 : 0,
       'price_tiers': PriceTier.encode(priceTiers),
+      'stock_alert': stockAlert ? 1 : 0,
     };
   }
 
@@ -183,7 +213,7 @@ class Product {
       purchasePrice: (map['purchase_price'] as num).toDouble(),
       salePrice: (map['sale_price'] as num).toDouble(),
       stock: (map['stock'] as num).toInt(),
-      minStock: (map['min_stock'] as num?)?.toInt() ?? 5,
+      minStock: (map['min_stock'] as num?)?.toInt() ?? 0,
       photoPath: map['photo_path'] as String?,
       isActive: (map['is_active'] as int?) == 1,
       createdAt: DateTime.parse(map['created_at'] as String),
@@ -196,6 +226,8 @@ class Product {
       brand: (map['brand'] as String?)?.trim().isEmpty == true ? null : (map['brand'] as String?)?.trim(),
       tracksExpiry: map['tracks_expiry'] == 1 || map['tracks_expiry'] == true,
       priceTiers: PriceTier.parse(map['price_tiers']),
+      stockAlert: map['stock_alert'] != 0 && map['stock_alert'] != false,
+      categoryAlert: map['category_stock_alert'] != 0 && map['category_stock_alert'] != false,
     );
   }
 }

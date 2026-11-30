@@ -216,7 +216,7 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
     } else if (_stockFilterOption == 'out_of_stock') {
       filteredProducts = filteredProducts.where((p) => p.isOutOfStock).toList();
     } else if (_stockFilterOption == 'to_restock') {
-      filteredProducts = filteredProducts.where((p) => p.isLowStock || p.isOutOfStock).toList();
+      filteredProducts = filteredProducts.where((p) => p.needsRestock).toList();
     }
 
     // Criterio de ordenamiento (Predeterminado: A a la Z)
@@ -782,6 +782,8 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
     final total = _stats['totalProducts'] ?? 0;
     final outOfStock = _stats['outOfStock'] ?? 0;
     final lowStock = _stats['lowStock'] ?? 0;
+    // Por reponer sin los que tienen el aviso apagado (0.18.12)
+    final toRestock = _stats['toRestock'] ?? 0;
     // A precio de costo, como dice la tarjeta (0.18.1; antes sumaba el precio de venta)
     final totalValue = _stats['totalCost'] ?? 0.0;
 
@@ -831,7 +833,7 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
               children: [for (final card in cards) SizedBox(width: w, child: card)],
             );
           }),
-          if ((lowStock > 0 || outOfStock > 0) && !_stockMode) ...[
+          if (toRestock > 0 && !_stockMode) ...[
             const SizedBox(height: AppSpace.md),
             // Fila blanca con el puntito de aviso (0.16.3): más sobria que la franja amarilla
             Material(
@@ -854,7 +856,7 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
                       const SizedBox(width: AppSpace.sm),
                       Expanded(
                         child: Text(
-                          '${lowStock + outOfStock} por reponer',
+                          '$toRestock por reponer',
                           style: AppText.small(context, weight: FontWeight.w600, color: c.ink),
                         ),
                       ),

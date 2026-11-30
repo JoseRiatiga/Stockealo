@@ -58,6 +58,8 @@ void main() {
           purchasePrice: 500,
           salePrice: 1000,
           stock: stock,
+          // Desde la 0.18.12 el mínimo de un producto nuevo es 0; aquí, uno de antes
+          minStock: 5,
           createdAt: now,
           updatedAt: now,
         ).toMap(),

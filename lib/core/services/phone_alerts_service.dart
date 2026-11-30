@@ -368,7 +368,7 @@ class PhoneAlertsService {
     final business = _business;
     if (business == null) return {};
     final products = await ProductRepository.instance.getAllProducts(business.id);
-    return {for (final p in products.where((p) => p.stock <= p.minStock)) p.id: p.name};
+    return {for (final p in products.where((p) => p.needsRestock)) p.id: p.name};
   }
 
   Future<Set<String>> _loadNotified() async {
@@ -393,7 +393,7 @@ class PhoneAlertsService {
       final business = _business;
       if (business == null) return;
       final products = await ProductRepository.instance.getAllProducts(business.id);
-      final low = {for (final p in products.where((p) => p.stock <= p.minStock)) p.id: p};
+      final low = {for (final p in products.where((p) => p.needsRestock)) p.id: p};
       final notified = await _loadNotified();
       final fresh = low.keys.where((id) => !notified.contains(id)).toList();
 

@@ -7,6 +7,7 @@ import '../../store/data/store_orders_repository.dart';
 import '../../services/data/appointments_repository.dart';
 import 'sold_out_prefs.dart';
 import '../../../core/utils/business_clock.dart';
+import '../../products/data/stock_alerts.dart';
 
 /// Rango del gráfico de ventas del Inicio
 enum HomeRange { days14, month, year }
@@ -45,6 +46,9 @@ class AttentionItem {
   /// Pidió que le recordaran y ya pasaron los días: no ha llegado (0.16.0)
   final int? waitingDays;
 
+  /// Ya contestó «Sí, avísame» (0.18.12): no se le vuelve a preguntar
+  final bool reminded;
+
   // Cliente
   final double amount;
   final String? phone;
@@ -59,6 +63,7 @@ class AttentionItem {
 
   const AttentionItem({
     this.waitingDays,
+    this.reminded = false,
     required this.kind,
     required this.refId,
     required this.name,
@@ -215,7 +220,7 @@ class HomeRepository {
         (SELECT COALESCE(SUM(s.quantity), 0) FROM sales_here s WHERE s.product_id = p.id AND s.date >= ?) AS sold_week,
         (SELECT MAX(m.date) FROM stock_movements m WHERE m.product_id = p.id AND m.type LIKE 'ENTRADA%') AS last_entry
       FROM products p
-      WHERE p.business_id = ? AND p.is_active = 1 AND p.stock <= p.min_stock
+      WHERE p.business_id = ? AND p.is_active = 1 AND ${StockAlerts.sqlNeedsRestock('p')}
       ORDER BY p.stock <= 0 DESC, sold_week DESC, p.stock ASC
     ''', [weekAgo.toIso8601String(), businessId]);
     final out = <AttentionItem>[];
@@ -232,6 +237,7 @@ class HomeRepository {
         lastEntry: DateTime.tryParse('${r['last_entry']}'),
         supplierId: r['supplier_id'] as String?,
         waitingDays: ((r['stock'] as num?) ?? 0) <= 0 ? SoldOutPrefs.overdueDays(reminders['${r['id']}']) : null,
+        reminded: reminders.containsKey('${r['id']}'),
       );
       (item.kind == AttentionKind.outOfStock ? out : low).add(item);
     }

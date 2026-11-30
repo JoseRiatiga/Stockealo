@@ -61,6 +61,11 @@ class Sale {
 
   /// Sede de la venta (0.18.0); null = Principal
   final String? branchId;
+
+  /// Transferencia (0.18.12): de qué banco vino y la referencia del comprobante.
+  /// Opcionales; se repiten en todas las líneas de la venta
+  final String? transferBank;
+  final String? transferRef;
   bool get isReturn => returnOf != null;
 
   static const toDeliver = 'PENDIENTE';
@@ -113,6 +118,8 @@ class Sale {
     this.deliveredAt,
     this.returnOf,
     this.branchId,
+    this.transferBank,
+    this.transferRef,
     this.currentName,
   });
 
@@ -152,6 +159,8 @@ class Sale {
       'delivered_at': deliveredAt?.toIso8601String(),
       'return_of': returnOf,
       'branch_id': branchId,
+      if ((transferBank ?? '').isNotEmpty) 'transfer_bank': transferBank,
+      if ((transferRef ?? '').isNotEmpty) 'transfer_ref': transferRef,
     };
   }
 
@@ -191,6 +200,8 @@ class Sale {
       deliveredAt: DateTime.tryParse('${map['delivered_at'] ?? ''}'),
       returnOf: map['return_of'] as String?,
       branchId: map['branch_id'] as String?,
+      transferBank: map['transfer_bank'] as String?,
+      transferRef: map['transfer_ref'] as String?,
     );
   }
 }

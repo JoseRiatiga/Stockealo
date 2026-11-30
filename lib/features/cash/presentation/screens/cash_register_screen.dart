@@ -71,6 +71,8 @@ SaleDocument cashTicket(CashSession s, CashSummary sum, [List<String> servicesLi
       TicketRow('Abrió', '${PersonNames.display(s.openedBy)} · ${clockText(s.openedAt)}'),
       TicketRow('Base', money(sum.openingAmount)),
       for (final e in sum.byMethod.entries) TicketRow(CashRegisterRepository.methodLabel(e.key), money(e.value)),
+      // Transferencias por banco (0.18.12)
+      for (final e in sum.bankBreakdown) TicketRow('  ${e.key}', money(e.value)),
       if (sum.tipsIn > 0) TicketRow('Propinas en efectivo', money(sum.tipsIn)),
       if (sum.tipsOut > 0) TicketRow('Propinas entregadas', '-${money(sum.tipsOut)}'),
       if (sum.entries > 0) TicketRow('Entradas', money(sum.entries)),
@@ -535,6 +537,13 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                     ),
                   ),
                 ),
+              ],
+              // Transferencias por banco (0.18.12)
+              if (s.bankBreakdown.isNotEmpty) ...[
+                const SizedBox(height: AppSpace.sm),
+                Text('Transferencias por banco', style: AppText.small(context, weight: FontWeight.w600, color: c.inkMuted)),
+                const SizedBox(height: AppSpace.xs),
+                for (final e in s.bankBreakdown) _row(e.key, e.value),
               ],
             ],
           ),

@@ -13,6 +13,7 @@ import '../models/category.dart';
 import '../models/product.dart';
 import '../models/product_variant.dart';
 import '../../../core/utils/business_clock.dart';
+import 'stock_alerts.dart';
 
 class ProductRepository {
   static final ProductRepository instance = ProductRepository();
@@ -23,6 +24,7 @@ class ProductRepository {
     final db = await _dbProvider.database;
     final List<Map<String, dynamic>> maps = await db.query(
       'products',
+      columns: StockAlerts.productColumns,
       where: 'business_id = ? AND is_active = 1',
       whereArgs: [businessId],
       orderBy: 'name ASC',
@@ -72,6 +74,7 @@ class ProductRepository {
 
     final List<Map<String, dynamic>> maps = await db.query(
       'products',
+      columns: StockAlerts.productColumns,
       where: whereClause,
       whereArgs: whereArgs,
       orderBy: 'name ASC',
@@ -138,6 +141,7 @@ class ProductRepository {
     final db = await _dbProvider.database;
     final List<Map<String, dynamic>> maps = await db.query(
       'products',
+      columns: StockAlerts.productColumns,
       where: 'id = ? AND business_id = ? AND is_active = 1',
       whereArgs: [id, businessId],
       limit: 1,
@@ -155,7 +159,7 @@ class ProductRepository {
   /// sede elegida: para escribir sin pisar el stock de la Principal
   Future<Product?> getMainProductById(String id, String businessId) async {
     final db = await _dbProvider.database;
-    final maps = await db.query('products', where: 'id = ? AND business_id = ?', whereArgs: [id, businessId], limit: 1);
+    final maps = await db.query('products', columns: StockAlerts.productColumns, where: 'id = ? AND business_id = ?', whereArgs: [id, businessId], limit: 1);
     if (maps.isEmpty) return null;
     final product = Product.fromMap(maps.first);
     return product.hasVariants ? product.copyWith(variants: await getVariantsForProduct(product.id)) : product;
@@ -166,6 +170,7 @@ class ProductRepository {
     final db = await _dbProvider.database;
     final List<Map<String, dynamic>> maps = await db.query(
       'products',
+      columns: StockAlerts.productColumns,
       where: 'code = ? AND business_id = ? AND is_active = 1',
       whereArgs: [code, businessId],
       limit: 1,
@@ -541,7 +546,7 @@ class ProductRepository {
       if ((c.icon ?? '').isNotEmpty) continue;
       final suggested = CategoryIcon.suggest(c.name);
       if (suggested == null) continue;
-      list[i] = Category(id: c.id, businessId: c.businessId, name: c.name, colorHex: c.colorHex, icon: suggested);
+      list[i] = Category(id: c.id, businessId: c.businessId, name: c.name, colorHex: c.colorHex, icon: suggested, stockAlert: c.stockAlert);
       await db.update('categories', {'icon': suggested}, where: 'id = ?', whereArgs: [c.id]);
       SupabaseService.instance.upsertCategoryToCloud(list[i].toMap());
     }
@@ -553,7 +558,35 @@ class ProductRepository {
     final db = await _dbProvider.database;
     await db.update('categories', {'icon': icon}, where: 'id = ? AND business_id = ?', whereArgs: [category.id, category.businessId]);
     SupabaseService.instance.upsertCategoryToCloud(
-        Category(id: category.id, businessId: category.businessId, name: category.name, colorHex: category.colorHex, icon: icon).toMap());
+        Category(id: category.id, businessId: category.businessId, name: category.name, colorHex: category.colorHex, icon: icon, stockAlert: category.stockAlert)
+            .toMap());
+    DataEvents.instance.productsChanged();
+  }
+
+  /// «Avisar cuando quede poco» de toda una categoría (0.18.12)
+  Future<void> setCategoryStockAlert(Category category, bool on) async {
+    final db = await _dbProvider.database;
+    await db.update('categories', {'stock_alert': on ? 1 : 0},
+        where: 'id = ? AND business_id = ?', whereArgs: [category.id, category.businessId]);
+    SupabaseService.instance.upsertCategoryToCloud(Category(
+      id: category.id,
+      businessId: category.businessId,
+      name: category.name,
+      colorHex: category.colorHex,
+      icon: category.icon,
+      stockAlert: on,
+    ).toMap());
+    DataEvents.instance.productsChanged();
+  }
+
+  /// «Avisar cuando quede poco» de un producto (0.18.12). «No lo voy a reponer» lo apaga
+  Future<void> setProductStockAlert(String productId, String businessId, bool on) async {
+    final db = await _dbProvider.database;
+    final now = appNow().toIso8601String();
+    await db.update('products', {'stock_alert': on ? 1 : 0, 'updated_at': now, 'is_synced': 0},
+        where: 'id = ? AND business_id = ?', whereArgs: [productId, businessId]);
+    final rows = await db.query('products', where: 'id = ?', whereArgs: [productId], limit: 1);
+    if (rows.isNotEmpty) SupabaseService.instance.upsertProductToCloud(rows.first);
     DataEvents.instance.productsChanged();
   }
 
@@ -610,13 +643,14 @@ class ProductRepository {
     });
 
     // 3. Sincronizar a Supabase (con su ícono: renombrar no lo borra)
-    final row = await db.query('categories', columns: ['icon'], where: 'id = ?', whereArgs: [id], limit: 1);
+    final row = await db.query('categories', columns: ['icon', 'stock_alert'], where: 'id = ?', whereArgs: [id], limit: 1);
     SupabaseService.instance.upsertCategoryToCloud({
       'id': id,
       'business_id': businessId,
       'name': cleanNewName,
       'color_hex': '0xFF059669',
       'icon': row.isEmpty ? null : row.first['icon'],
+      if (row.isNotEmpty) 'stock_alert': row.first['stock_alert'],
     });
     try {
       await SupabaseService.instance.client
@@ -685,6 +719,8 @@ class ProductRepository {
     int totalCount = products.length;
     int outOfStock = 0;
     int lowStock = 0;
+    // Por reponer (0.18.12): sin los que tienen el aviso apagado
+    int toRestock = 0;
     double totalInventoryCost = 0.0;
     double totalInventorySaleValue = 0.0;
 
@@ -694,6 +730,7 @@ class ProductRepository {
       } else if (p.isLowStock) {
         lowStock++;
       }
+      if (p.needsRestock) toRestock++;
       totalInventoryCost += (p.purchasePrice * p.stock);
       totalInventorySaleValue += (p.salePrice * p.stock);
     }
@@ -702,6 +739,7 @@ class ProductRepository {
       'totalProducts': totalCount,
       'outOfStock': outOfStock,
       'lowStock': lowStock,
+      'toRestock': toRestock,
       'healthyStock': totalCount - outOfStock - lowStock,
       'totalCost': totalInventoryCost,
       'totalValue': totalInventorySaleValue,
@@ -712,6 +750,6 @@ class ProductRepository {
   /// Obtiene los productos con stock bajo o agotado para reposición
   Future<List<Product>> getRestockProducts(String businessId) async {
     final products = await getAllProducts(businessId);
-    return products.where((p) => p.isLowStock || p.isOutOfStock).toList();
+    return products.where((p) => p.needsRestock).toList();
   }
 }

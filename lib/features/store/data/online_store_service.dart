@@ -562,6 +562,15 @@ class StoreProduct {
   /// sedes. Si la tienda no muestra el stock, 1 = hay y 0 = no hay.
   final Map<String, int>? branchStock;
 
+  /// Precio propio de cada sede extra (0.18.12), sin promoción; la que no está cobra
+  /// el precio del negocio. null = el negocio no tiene sedes
+  final Map<String, double>? branchPrices;
+
+  /// El precio del negocio sin promoción y el de antes que mandó la nube: para
+  /// recalcular el precio de una sede
+  final double? basePrice;
+  final double? baseOldPrice;
+
   const StoreProduct({
     required this.id,
     required this.name,
@@ -577,7 +586,18 @@ class StoreProduct {
     this.promo,
     this.priceTiers = const [],
     this.branchStock,
+    this.branchPrices,
+    this.basePrice,
+    this.baseOldPrice,
   });
+
+  /// Precio y precio de antes con [base] como precio de lista (aplica la promoción con %)
+  static ({double price, double? oldPrice}) _priced(double base, double? before, StorePromo? promo) {
+    final pct = promo != null && promo.isPercent && promo.percentOff > 0;
+    final price = pct ? (base * (100 - promo.percentOff) / 100).roundToDouble() : base;
+    final old = pct ? ((before ?? 0) > base ? before : base) : ((before ?? 0) > base ? before : null);
+    return (price: price, oldPrice: old);
+  }
 
   /// Unidades en la sede [branchId] ('' = Principal); sin sedes, el stock de siempre
   int stockIn(String branchId) => branchStock?[branchId] ?? 0;
@@ -585,22 +605,29 @@ class StoreProduct {
   /// El mismo producto visto desde una sede: su stock y «quedan pocas» de esa sede
   StoreProduct inBranch(String branchId) {
     final n = stockIn(branchId);
+    // Precio propio de la sede (0.18.12): la tienda muestra y cobra ese
+    final own = branchPrices?[branchId];
+    final priced = own == null || basePrice == null ? (price: price, oldPrice: oldPrice) : _priced(own, baseOldPrice, promo);
     return StoreProduct(
       id: id,
       name: name,
       category: category,
-      price: price,
+      price: priced.price,
       imageUrl: imageUrl,
       description: description,
       brand: brand,
       stock: stock == null ? null : n,
-      oldPrice: oldPrice,
+      oldPrice: priced.oldPrice,
       // Sin stock por talla en la nube vieja, las tallas quedan como vinieron
       variants: [for (final v in variants) v.branchStock == null ? v : v.inBranch(branchId)],
       few: n <= 3,
       promo: promo,
-      priceTiers: priceTiers,
+      // Con precio propio de la sede, solo los escalones que salen más baratos (0.18.12)
+      priceTiers: own == null ? priceTiers : [for (final t in priceTiers) if (t.price < own) t],
       branchStock: branchStock,
+      branchPrices: branchPrices,
+      basePrice: basePrice,
+      baseOldPrice: baseOldPrice,
     );
   }
 
@@ -630,6 +657,7 @@ class StoreProduct {
     // Con % de descuento: se cobra rebajado y se tacha el precio normal
     final pct = promo != null && promo.isPercent && promo.percentOff > 0;
     final price = pct ? (base * (100 - promo.percentOff) / 100).roundToDouble() : base;
+    final rawPrices = j['branch_prices'];
     return StoreProduct(
         id: j['id'] as String,
         name: j['name'] as String? ?? '',
@@ -644,6 +672,9 @@ class StoreProduct {
         promo: promo,
         priceTiers: PriceTier.parse(j['price_tiers']),
         branchStock: StoreVariant.parseBranchStock(j['branch_stock']),
+        branchPrices: rawPrices is Map ? {for (final e in rawPrices.entries) '${e.key}': (e.value as num).toDouble()} : null,
+        basePrice: base,
+        baseOldPrice: before,
         variants: [
           for (final v in (j['variants'] as List? ?? const [])) StoreVariant.fromJson(Map<String, dynamic>.from(v as Map)),
         ],

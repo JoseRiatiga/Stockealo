@@ -40,6 +40,9 @@ class _Line {
   final TextEditingController cost;
   bool updateCost = true;
 
+  /// El producto tenía «Avisar cuando quede poco» apagado y se encendió aquí (0.18.12)
+  bool alertTurnedOn = false;
+
   /// Lote y vencimiento (0.16.0, fase 2b)
   final TextEditingController lot = TextEditingController();
   DateTime? expiresOn;
@@ -975,6 +978,29 @@ actions: [
                 ),
               ],
             ),
+            // Avisos apagados («No lo voy a reponer»): se dice y se puede encender (0.18.12)
+            if (!l.product.stockAlert && !l.alertTurnedOn)
+              Padding(
+                padding: const EdgeInsets.only(left: 52, top: AppSpace.xs),
+                child: Row(
+                  children: [
+                    Icon(Icons.notifications_off_outlined, size: 16, color: c.inkMuted),
+                    const SizedBox(width: AppSpace.xs),
+                    Expanded(
+                      child: Text('Tiene los avisos de stock apagados',
+                          style: AppText.small(context, color: c.inkMuted)),
+                    ),
+                    TextButton(
+                      key: ValueKey('turn-alert-on-${l.product.id}'),
+                      onPressed: () async {
+                        await ProductRepository.instance.setProductStockAlert(l.product.id, l.product.businessId, true);
+                        if (mounted) setState(() => l.alertTurnedOn = true);
+                      },
+                      child: const Text('Encender aviso'),
+                    ),
+                  ],
+                ),
+              ),
             // Lote y vencimiento (0.16.0, fase 2b)
             if (l.tracksExpiry)
               Padding(

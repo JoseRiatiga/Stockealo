@@ -7,12 +7,16 @@ class Category {
   /// Clave del ícono (0.16.8, ver category_icons.dart); null = sin elegir
   final String? icon;
 
+  /// «Avisar cuando quede poco» para todos sus productos (0.18.12). Encendido por defecto
+  final bool stockAlert;
+
   Category({
     required this.id,
     this.businessId = 'default_business',
     required this.name,
     this.colorHex,
     this.icon,
+    this.stockAlert = true,
   });
 
   Map<String, dynamic> toMap() {
@@ -22,6 +26,7 @@ class Category {
       'name': name,
       'color_hex': colorHex,
       'icon': icon,
+      'stock_alert': stockAlert ? 1 : 0,
     };
   }
 
@@ -32,6 +37,7 @@ class Category {
       name: map['name'] as String,
       colorHex: map['color_hex'] as String?,
       icon: map['icon'] as String?,
+      stockAlert: map['stock_alert'] != 0 && map['stock_alert'] != false,
     );
   }
 }

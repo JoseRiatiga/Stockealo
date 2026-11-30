@@ -427,7 +427,7 @@ class ReportExportService {
     for (final p in products) {
       final cost = (p['purchase_price'] as num?)?.toDouble() ?? 0;
       final price = (p['sale_price'] as num?)?.toDouble() ?? 0;
-      final minStock = (p['min_stock'] as num?)?.toInt() ?? 5;
+      final minStock = (p['min_stock'] as num?)?.toInt() ?? 0;
       final margin = price > 0 ? (price - cost) / price * 100 : 0.0;
       void row(String variant, String code, int stock, double extra) {
         final unitPrice = price + extra;

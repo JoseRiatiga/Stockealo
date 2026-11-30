@@ -69,6 +69,12 @@ jobs:
           body: |
             ## Novedades de la versión ${{ github.ref_name }}
 
+            ### Tu tienda, más ordenada y con mapa (0.18.10)
+            - Tienda en línea en 5 secciones que se abren y se cierran, con «Guardar» siempre a la vista.
+            - Tus clientes ven un mapa con tu local y «Cómo llegar» (OpenStreetMap, gratis).
+            - Si no tenías dirección, ahora se escribe ahí mismo.
+            - La pantalla de Stockealo Pro, más clara: los planes lado a lado y el pago al elegir.
+
             ### Más orden y menos ventanas (0.18.9)
             - En el computador, Ajustes y Stockealo Pro se abren al lado, con el menú a la vista.
             - Las novedades ya no salen en una ventana: un aviso pequeño en Inicio, solo cuando hay algo nuevo.

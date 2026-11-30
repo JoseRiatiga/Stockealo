@@ -9,6 +9,7 @@ import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../business/models/business.dart';
 import '../../data/online_store_service.dart';
+import '../../../home/navigation/app_pane.dart';
 
 /// Estadísticas de la tienda en línea (0.16.0, fase 4): visitas, pedidos, cuántas
 /// visitas piden, lo más pedido, lo que se agrega al carrito y de dónde llegan.
@@ -22,7 +23,7 @@ class StoreStatsScreen extends StatefulWidget {
   const StoreStatsScreen({super.key, required this.business, this.loader, this.now});
 
   static Future<void> open(BuildContext context, Business business) =>
-      Navigator.push(context, MaterialPageRoute(builder: (_) => StoreStatsScreen(business: business)));
+      AppPane.push(context, MaterialPageRoute(builder: (_) => StoreStatsScreen(business: business)));
 
   @override
   State<StoreStatsScreen> createState() => _StoreStatsScreenState();

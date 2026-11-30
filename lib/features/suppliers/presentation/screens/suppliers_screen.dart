@@ -14,6 +14,7 @@ import 'purchase_detail_screen.dart';
 import 'purchase_entry_screen.dart';
 import 'supplier_orders_screen.dart';
 import 'supplier_form_screen.dart';
+import '../../../home/navigation/app_pane.dart';
 
 /// Clientes y proveedores › Proveedores: la lista, con acceso a las entradas de mercancía
 class SuppliersScreen extends StatefulWidget {
@@ -30,7 +31,7 @@ class SuppliersScreen extends StatefulWidget {
   const SuppliersScreen({super.key, required this.business, this.userName, this.embedded = false});
 
   static Future<void> open(BuildContext context, {required Business business, String? userName}) =>
-      Navigator.of(context).push(MaterialPageRoute(
+      AppPane.push(context, MaterialPageRoute(
         builder: (_) => SuppliersScreen(business: business, userName: userName),
       ));
 
@@ -71,7 +72,7 @@ class _SuppliersScreenState extends State<SuppliersScreen> {
   }
 
   Future<void> _openDetail(Supplier s) async {
-    await Navigator.of(context).push(MaterialPageRoute(
+    await AppPane.push(context, MaterialPageRoute(
       builder: (_) => SupplierDetailScreen(business: widget.business, supplier: s, userName: widget.userName),
     ));
     _load();
@@ -450,7 +451,7 @@ class PurchasesScreen extends StatefulWidget {
   const PurchasesScreen({super.key, required this.business});
 
   static Future<void> open(BuildContext context, {required Business business}) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => PurchasesScreen(business: business)));
+      AppPane.push(context, MaterialPageRoute(builder: (_) => PurchasesScreen(business: business)));
 
   @override
   State<PurchasesScreen> createState() => _PurchasesScreenState();

@@ -99,8 +99,10 @@ class SellCart extends ChangeNotifier {
           productId: l.product.id, category: l.product.category, unitPrice: price, quantity: l.quantity, at: now);
       l.wholesalePreview = null;
       if (!l.autoPrice) {
+        l.customUnitPrice = l.fixedPrice;
         l.wholesale = false;
         l.promotion = promoAt(l.unitPrice);
+        _applyManualPrice(l);
         continue;
       }
       final base = l.basePrice;
@@ -123,8 +125,37 @@ class SellCart extends ChangeNotifier {
         l.wholesale = false;
         l.promotion = promo;
       }
+      _applyManualPrice(l);
     }
   }
+
+  /// «Precio en esta venta» (0.18.11): reemplaza precio por mayor y promoción. Más bajo
+  /// que el de lista = descuento de la línea; más alto = ese pasa a ser el precio.
+  static void _applyManualPrice(CartItem l) {
+    final manual = l.manualPrice;
+    if (manual == null) return;
+    l.promotion = null;
+    l.wholesale = false;
+    if (manual >= l.customUnitPrice) {
+      l.customUnitPrice = manual;
+      l.lineDiscount = 0;
+    } else {
+      l.lineDiscount = ((l.customUnitPrice - manual) * l.quantity).roundToDouble();
+    }
+  }
+
+  /// Pone el precio de una línea solo para esta venta; null lo quita (0.18.11)
+  void setLinePrice(int index, double? price) {
+    if (index < 0 || index >= lines.length) return;
+    final l = lines[index];
+    l.manualPrice = price == null ? null : math.max(0, price).toDouble();
+    l.lineDiscount = 0;
+    _fitDiscount();
+    notifyListeners();
+  }
+
+  /// Se sabe el costo de todo lo que hay en la cuenta (para «Máximo sin perder»)
+  bool get knowsCost => lines.isNotEmpty && lines.every((l) => l.unitCost > 0);
 
   /// Lo que descuentan las promociones en toda la cuenta
   double get promoDiscount => lines.fold<double>(0, (s, l) => s + l.promoDiscount);
@@ -149,6 +180,11 @@ class SellCart extends ChangeNotifier {
   void setLineDiscount(int index, double amount) {
     if (index < 0 || index >= lines.length) return;
     final l = lines[index];
+    // Un descuento reemplaza al «Precio en esta venta»
+    if (l.manualPrice != null) {
+      l.manualPrice = null;
+      _applyPromotions();
+    }
     final max = (l.subtotal - l.promoDiscount).clamp(0, double.infinity).toDouble();
     l.lineDiscount = amount.clamp(0, max).toDouble();
     _fitDiscount();
@@ -251,10 +287,11 @@ class SellCart extends ChangeNotifier {
                 'product_id': l.product.id,
                 'variant_id': l.variant?.id,
                 'quantity': l.quantity,
-                'unit_price': l.customUnitPrice,
+                'unit_price': l.fixedPrice,
                 'auto': l.autoPrice,
                 'discount_percent': l.discountPercent,
                 'line_discount': l.lineDiscount,
+                'manual_price': l.manualPrice,
               },
           ],
         },
@@ -291,7 +328,9 @@ class SellCart extends ChangeNotifier {
               customUnitPrice: (l['unit_price'] as num?)?.toDouble(),
               autoPrice: l['auto'] as bool?,
               discountPercent: (l['discount_percent'] as num?)?.toDouble(),
-            )..lineDiscount = (l['line_discount'] as num?)?.toDouble() ?? 0);
+            )
+              ..lineDiscount = (l['line_discount'] as num?)?.toDouble() ?? 0
+              ..manualPrice = (l['manual_price'] as num?)?.toDouble());
           }
           if (saved.isEmpty) continue;
           held.add(HeldSale(

@@ -25,6 +25,7 @@ import '../../../business/data/branch_repository.dart';
 import '../../../business/data/transfer_repository.dart';
 import '../../../business/presentation/screens/new_transfer_screen.dart';
 import '../../../business/presentation/screens/transfers_screen.dart';
+import '../../../home/navigation/app_pane.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   final Product product;
@@ -315,8 +316,7 @@ actions: [
               icon: const Icon(Icons.edit_outlined),
               tooltip: 'Editar',
               onPressed: () async {
-                final updated = await Navigator.push<bool>(
-                  context,
+                final updated = await AppPane.push<bool>(context,
                   MaterialPageRoute(
                     builder: (_) => ProductFormScreen(
                       productToEdit: _product,

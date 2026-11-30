@@ -95,6 +95,19 @@ class DigitalTicketModal {
         : credit
             ? TicketStamp('FIADO', detail: debtAfter == null ? day : 'Debe ${CurrencyFormatter.format(debtAfter)}', tone: AppTone.warning)
             : TicketStamp('PAGADO', detail: day);
+    // Cada línea con su precio, antes del ajuste a toda la venta; el ajuste va en su
+    // propio renglón y las líneas suman el subtotal (prueba del 30 nov). Al ver de
+    // nuevo un recibo el ajuste no llega aparte: se saca de la diferencia.
+    double gross(Sale s) => s.quantity * s.chargedUnitPrice - s.promotionDiscount;
+    final total = items.fold(0.0, (sum, s) => sum + s.totalAmount);
+    final grossTotal = items.fold(0.0, (sum, s) => sum + gross(s));
+    var adjust = discount;
+    if (adjust <= 0 && !items.any((s) => s.isReturn)) {
+      final diff = (grossTotal - total).roundToDouble();
+      if (diff > 0.5) adjust = diff;
+    }
+    final useGross = adjust > 0 && (grossTotal - adjust - total).abs() < 1;
+    if (!useGross) adjust = discount;
     final split = <String, double>{};
     for (final s in items) {
       for (final e in PaymentMethod.decodeSplit(s.paymentSplit).entries) {
@@ -113,12 +126,14 @@ class DigitalTicketModal {
             name: s.promotionName == null || s.promotionDiscount <= 0
                 ? s.productName
                 : '${s.productName} · Promo ${s.promotionName} −${CurrencyFormatter.format(s.promotionDiscount)}',
-            unitPrice: s.unitPrice,
-            total: s.totalAmount,
+            // Precio cambiado en la venta (0.18.11): el de lista sale tachado
+            unitPrice: s.lineDiscount > 0 ? s.chargedUnitPrice : s.unitPrice,
+            listPrice: s.lineDiscount > 0 ? s.unitPrice : null,
+            total: useGross ? gross(s) : s.totalAmount,
           ),
       ],
-      discount: discount,
-      total: items.fold(0.0, (sum, s) => sum + s.totalAmount),
+      discount: adjust,
+      total: total,
       paymentMethod: PaymentMethod.label(first.paymentMethod),
       customerName: first.customerName,
       sellerName: first.sellerName,

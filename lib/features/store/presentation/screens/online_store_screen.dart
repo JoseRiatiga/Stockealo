@@ -46,9 +46,6 @@ class OnlineStoreScreen extends StatefulWidget {
 
   const OnlineStoreScreen({super.key, required this.business, this.embedded = false});
 
-  static Future<void> open(BuildContext context, Business business) =>
-      Navigator.push(context, MaterialPageRoute(builder: (_) => OnlineStoreScreen(business: business)));
-
   @override
   State<OnlineStoreScreen> createState() => _OnlineStoreScreenState();
 }

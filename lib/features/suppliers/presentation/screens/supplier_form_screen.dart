@@ -9,6 +9,7 @@ import '../../../business/data/business_repository.dart';
 import '../../data/supplier_repository.dart';
 import '../../models/supplier.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../home/navigation/app_pane.dart';
 
 /// Ficha del proveedor. Solo el nombre es obligatorio; lo demás va en "Más datos".
 class SupplierFormScreen extends StatefulWidget {
@@ -22,7 +23,7 @@ class SupplierFormScreen extends StatefulWidget {
 
   /// Devuelve el proveedor guardado, o null si se canceló
   static Future<Supplier?> open(BuildContext context, {required String businessId, Supplier? supplier, String? initialName}) =>
-      Navigator.of(context).push<Supplier>(MaterialPageRoute(
+      AppPane.push<Supplier>(context, MaterialPageRoute(
         builder: (_) => SupplierFormScreen(businessId: businessId, supplier: supplier, initialName: initialName),
       ));
 

@@ -40,6 +40,14 @@ class WhatsNewSheet {
   /// versión así, se agrega aquí (además de en [entries]).
   static const highlights = <WhatsNewHighlight>[
     (
+      version: '0.18.11',
+      headline: 'Ya puedes cobrar otro precio solo en una venta',
+      title: 'Otro precio en esta venta',
+      body: 'En Vender, toca «Precio» debajo del producto: pon el precio de esta venta o un descuento, sin cambiar el producto. '
+          'Para cobrar otro valor por todo, toca «Cambiar total».',
+      functionId: 'new_sale',
+    ),
+    (
       version: '0.18.10',
       headline: 'Tu tienda ya puede mostrar un mapa con tu local',
       title: 'Mapa y «Cómo llegar» en tu tienda',
@@ -66,6 +74,17 @@ class WhatsNewSheet {
 
   /// La más nueva primero. Al publicar, se agrega aquí la versión nueva.
   static const entries = <WhatsNewEntry>[
+    (
+      version: '0.18.11',
+      title: 'Precios en la venta, más claros',
+      items: [
+        'En Vender, «Precio» debajo de cada producto: otro precio solo para esa venta o un descuento.',
+        '«Cambiar total»: escribes cuánto cobras por todo y la app reparte la rebaja.',
+        'Los botones de % dicen cuánta plata es y ves en cuánto queda antes de aplicar.',
+        'El recibo muestra el precio de siempre tachado y el que se cobró.',
+        'En el computador, Proveedores, Compras, Actividad y otras pantallas se abren al lado, con el menú a la vista.',
+      ],
+    ),
     (
       version: '0.18.10',
       title: 'Tu tienda, más ordenada y con mapa',

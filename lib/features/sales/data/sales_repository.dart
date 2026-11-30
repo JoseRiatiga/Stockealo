@@ -244,6 +244,7 @@ class SalesRepository {
           promotionId: items[i].promoDiscount > 0 ? items[i].promotion?.id : null,
           promotionName: items[i].promoDiscount > 0 ? items[i].promotion?.name : null,
           promotionDiscount: items[i].promoDiscount,
+          lineDiscount: items[i].lineDiscount,
         ),
     ];
   }
@@ -453,6 +454,7 @@ class SalesRepository {
           'promotion_id': promo?.id,
           'promotion_name': promo?.name,
           'promotion_discount': promo == null ? 0.0 : item.promoDiscount,
+          'line_discount': item.lineDiscount,
           'delivery_status': deliveryStatus,
           'delivery_note': deliveryNote,
           'created_at': now.toIso8601String(),
@@ -493,6 +495,7 @@ class SalesRepository {
           promotionId: promo?.id,
           promotionName: promo?.name,
           promotionDiscount: promo == null ? 0 : item.promoDiscount,
+          lineDiscount: item.lineDiscount,
           deliveryStatus: deliveryStatus,
           deliveryNote: deliveryNote,
           branchId: branch,
@@ -526,6 +529,19 @@ class SalesRepository {
           '${finalDiscount > 0 ? ' con ${CurrencyFormatter.format(finalDiscount)} de descuento' : ''}',
       data: {'invoice': invoiceNumber, 'total': finalTotal, 'discount': finalDiscount},
     );
+    // «Precio en esta venta» (0.18.11): queda anotado quién lo cambió y de cuánto a cuánto
+    for (final item in items) {
+      final manual = item.manualPrice;
+      if (manual == null) continue;
+      final list = item.autoPrice ? item.basePrice : item.fixedPrice;
+      ActivityRepository.instance.log(
+        businessId: businessId,
+        action: ActivityAction.salePrice,
+        summary: 'Vendió ${item.displayName} a ${CurrencyFormatter.format(manual)} c/u '
+            '(precio normal ${CurrencyFormatter.format(list)}) en $invoiceNumber',
+        data: {'invoice': invoiceNumber, 'product_id': item.product.id, 'from': list, 'to': manual, 'quantity': item.quantity},
+      );
+    }
 
     DataEvents.instance.salesChanged();
     return createdSales;
@@ -724,7 +740,7 @@ class SalesRepository {
     final quotationNumber = 'COT-${now.millisecondsSinceEpoch.toString().substring(6)}';
     final validUntil = now.add(Duration(days: validDays));
 
-    final totalSubtotal = items.fold(0.0, (sum, i) => sum + i.subtotal);
+    final totalSubtotal = items.fold(0.0, (sum, i) => sum + (i.manualPrice == null ? i.subtotal : i.manualPrice! * i.quantity));
     final totalAmount = (totalSubtotal - discountAmount).clamp(0.0, double.infinity);
 
     final currentUser = AuthRepository.instance.currentUser;
@@ -759,8 +775,9 @@ class SalesRepository {
           productId: item.product.id,
           productName: item.displayName,
           quantity: item.quantity,
-          unitPrice: item.unitPrice,
-          subtotal: item.subtotal,
+          // «Precio en esta venta» (0.18.11): la cotización lleva el precio pedido
+          unitPrice: item.manualPrice ?? item.unitPrice,
+          subtotal: item.manualPrice == null ? item.subtotal : item.manualPrice! * item.quantity,
           variantId: item.variant?.id,
           variantName: item.variant?.label,
         );

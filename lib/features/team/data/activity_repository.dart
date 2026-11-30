@@ -15,6 +15,9 @@ abstract final class ActivityAction {
   static const productCreate = 'product_create';
   static const productUpdate = 'product_update';
   static const priceChange = 'price_change';
+
+  /// Precio puesto a mano en una venta, sin cambiar el producto (0.18.11)
+  static const salePrice = 'sale_price';
   static const productDelete = 'product_delete';
   static const stockAdjust = 'stock_adjust';
   static const shrinkage = 'shrinkage';

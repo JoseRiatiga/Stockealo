@@ -8,6 +8,7 @@ import '../../data/profit_report_repository.dart';
 import '../../../sales/models/payment_method.dart';
 import '../../../../core/design/filter_tabs.dart';
 import '../../../sales/data/promotions_repository.dart';
+import '../../../home/navigation/app_pane.dart';
 
 /// Reporte de ganancias y pérdidas del negocio por periodo
 class ProfitReportScreen extends StatefulWidget {
@@ -22,7 +23,7 @@ class ProfitReportScreen extends StatefulWidget {
   const ProfitReportScreen({super.key, required this.business, this.now, this.embedded = false});
 
   static Future<void> open(BuildContext context, Business business) {
-    return Navigator.push(context, MaterialPageRoute(builder: (_) => ProfitReportScreen(business: business)));
+    return AppPane.push(context, MaterialPageRoute(builder: (_) => ProfitReportScreen(business: business)));
   }
 
   @override

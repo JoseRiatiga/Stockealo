@@ -399,7 +399,7 @@ class GuidedImport {
           'purchase_price': r.cost ?? 0,
           'sale_price': r.price ?? 0,
           'stock': branch == null ? r.stock ?? 0 : 0,
-          'min_stock': r.minStock ?? 5,
+          'min_stock': r.minStock ?? 0,
           'photo_path': null,
           'is_active': 1,
           'created_at': now,

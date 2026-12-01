@@ -22,6 +22,10 @@ import '../../../../core/design/content_width.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
 import '../../../business/data/branch_repository.dart';
+import '../../../business/data/branch_prices.dart';
+import '../../../../core/utils/money_input.dart';
+import '../../../../core/services/data_events.dart';
+import '../../../team/data/activity_repository.dart';
 import '../../../business/data/transfer_repository.dart';
 import '../../../business/presentation/screens/new_transfer_screen.dart';
 import '../../../business/presentation/screens/transfers_screen.dart';
@@ -52,6 +56,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     // La lista no trae las variantes: se cargan aquí para ver tallas y colores
     _refreshProduct();
     _loadInTransit();
+    _loadBranchPrices();
   }
 
   Future<void> _checkRole() async {
@@ -359,6 +364,7 @@ actions: [
                             const SizedBox(height: 14),
                             _buildBarcodeCard(),
                             if (canEdit) ...[const SizedBox(height: 14), _buildQuickActionsCard()],
+                            if (_showBranchPrices) ...[const SizedBox(height: 14), _buildBranchPricesCard()],
                           ],
                         ),
                       ),
@@ -385,6 +391,7 @@ actions: [
                       ...rightColumn,
                       const SizedBox(height: 14),
                       _buildBarcodeCard(),
+                      if (_showBranchPrices) ...[const SizedBox(height: 14), _buildBranchPricesCard()],
                       if (hasDescription) ...[
                         const SizedBox(height: 14),
                         _buildDescriptionCard(),
@@ -520,6 +527,117 @@ actions: [
         ],
       ),
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Precio en cada sede (0.18.12)
+
+  /// Dueño y administradores (los que eligen sede), con sedes abiertas
+  bool get _showBranchPrices =>
+      canEdit && BranchRepository.instance.canSwitch && BranchRepository.instance.openBranches.isNotEmpty;
+
+  Map<String, double> _branchPrices = const {};
+
+  Future<void> _loadBranchPrices() async {
+    if (BranchRepository.instance.openBranches.isEmpty) return;
+    final prices = await BranchPrices.ofItem(_product.id);
+    if (mounted) setState(() => _branchPrices = prices);
+  }
+
+  /// El precio del negocio (aunque la sede elegida tenga precio propio)
+  double get _businessPrice => _product.businessPrice ?? _product.salePrice;
+
+  Widget _buildBranchPricesCard() {
+    final c = context.colors;
+    final repo = BranchRepository.instance;
+    Widget row(String name, String price, {String? tag, VoidCallback? onTap, Key? key}) => InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppRadius.small),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Expanded(child: Text(name, style: AppText.body(context))),
+                if (tag != null) ...[
+                  Text(tag, style: AppText.caption(context).copyWith(color: c.accent, fontWeight: FontWeight.w600)),
+                  const SizedBox(width: AppSpace.sm),
+                ],
+                Text(price, style: AppText.body(context, weight: FontWeight.w600)),
+                if (onTap != null) Icon(Icons.chevron_right_outlined, size: 18, color: c.inkMuted),
+              ],
+            ),
+          ),
+        );
+    return _card(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Precio en cada sede', style: AppText.title(context)),
+          const SizedBox(height: 2),
+          Text('Todas cobran el precio del negocio, salvo las que tengan precio propio.', style: AppText.small(context, color: c.inkMuted)),
+          const SizedBox(height: AppSpace.sm),
+          row(repo.mainName, CurrencyFormatter.format(_businessPrice), tag: 'Precio del negocio'),
+          for (final b in repo.openBranches)
+            row(
+              b.name,
+              CurrencyFormatter.format(_branchPrices[b.id] ?? _businessPrice),
+              tag: _branchPrices.containsKey(b.id) ? 'Precio propio' : null,
+              key: ValueKey('branch-price-${b.id}'),
+              onTap: () => _editBranchPrice(b.id, b.name),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _editBranchPrice(String branchId, String branchName) async {
+    final own = _branchPrices[branchId];
+    final controller = TextEditingController(text: own == null ? '' : MoneyInput.text(own));
+    // 'guardar', 'negocio' o null (cancelar). La ventana va en el navegador raíz: la
+    // ficha está dentro del panel, y un pop normal cerraba la ficha (prueba en Chrome)
+    final action = await AppDialog.show<String>(
+      context: context,
+      icon: Icons.sell_outlined,
+      title: 'Precio en $branchName',
+      subtitle: 'El precio del negocio es ${CurrencyFormatter.format(_businessPrice)}. Si lo cambias, esta sede no cambia.',
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        inputFormatters: MoneyInput.formatters,
+        decoration: const InputDecoration(labelText: 'Precio propio', prefixText: '\$ '),
+      ),
+      actions: [
+        if (own != null)
+          TextButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop('negocio'), child: const Text('Volver al precio del negocio')),
+        FilledButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop('guardar'), child: const Text('Guardar')),
+      ],
+    );
+    final value = MoneyInput.parse(controller.text);
+    controller.dispose();
+    if (action == null || !mounted) return;
+    final price = action == 'negocio' || value <= 0 || value == _businessPrice ? null : value;
+    try {
+      await BranchPrices.set(businessId: _product.businessId, branchId: branchId, itemId: _product.id, price: price);
+      ActivityRepository.instance.log(
+        businessId: _product.businessId,
+        action: ActivityAction.productUpdate,
+        summary: price == null
+            ? '${_product.name} vuelve al precio del negocio en $branchName'
+            : 'Puso a ${_product.name} el precio ${CurrencyFormatter.format(price)} en $branchName',
+        data: {'product_id': _product.id, 'branch_id': branchId, 'price': price},
+      );
+      DataEvents.instance.productsChanged();
+      await _loadBranchPrices();
+      await _refreshProduct();
+      if (mounted) {
+        AppToast.showSuccess(context, price == null ? '$branchName cobra el precio del negocio.' : '$branchName cobra ${CurrencyFormatter.format(price)}.');
+      }
+    } catch (e) {
+      if (mounted) AppToast.showError(context, e.toString().replaceFirst('Exception: ', ''));
+    }
   }
 
   /// «3 en camino a Norte» (0.18.5)

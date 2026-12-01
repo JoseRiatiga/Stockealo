@@ -40,6 +40,14 @@ class WhatsNewSheet {
   /// versión así, se agrega aquí (además de en [entries]).
   static const highlights = <WhatsNewHighlight>[
     (
+      version: '0.18.12',
+      headline: 'Ya puedes anotar de qué banco llegó una transferencia',
+      title: 'Banco y referencia en la transferencia',
+      body: 'Al cobrar por transferencia, toca el banco y escribe la referencia si quieres (los dos son opcionales). '
+          'El cierre de caja te muestra cuánto llegó por cada banco.',
+      functionId: 'new_sale',
+    ),
+    (
       version: '0.18.11',
       headline: 'Ya puedes cobrar otro precio solo en una venta',
       title: 'Otro precio en esta venta',
@@ -74,6 +82,19 @@ class WhatsNewSheet {
 
   /// La más nueva primero. Al publicar, se agrega aquí la versión nueva.
   static const entries = <WhatsNewEntry>[
+    (
+      version: '0.18.12',
+      title: 'Banco en la transferencia, avisos de stock y sedes',
+      items: [
+        'En Vender, al cobrar por transferencia puedes decir desde qué banco llegó y la referencia (los dos son opcionales).',
+        'El recibo y Ventas muestran el banco, y el cierre de caja suma las transferencias por banco.',
+        'Los productos nuevos traen stock mínimo 0: te avisan solo cuando se agotan. Los que ya tenías no cambian.',
+        'Nuevo «Avisar cuando quede poco» en cada producto y en cada categoría.',
+        'Cuando algo se agota, Inicio pregunta «¿Lo vas a volver a pedir?»: si no, deja de avisarte de ese producto.',
+        'Con sedes: cada fiado y cada abono quedan en su sede, y al vender se avisa si el cliente debe en otra.',
+        'Con sedes: cada sede puede tener su propio precio, también en la tienda en línea.',
+      ],
+    ),
     (
       version: '0.18.11',
       title: 'Precios en la venta, más claros',

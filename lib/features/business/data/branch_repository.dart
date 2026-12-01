@@ -10,6 +10,7 @@ import '../../../core/utils/business_clock.dart';
 import '../models/ticket_info.dart';
 import '../../products/models/product.dart';
 import '../../products/models/product_variant.dart';
+import 'branch_prices.dart';
 
 /// Una sede extra del negocio (0.18.0). La sede Principal no es una fila: es lo de
 /// siempre (branch_id vacío) y su nombre va en businesses.main_branch_name.
@@ -206,6 +207,15 @@ class BranchRepository extends ChangeNotifier {
           Branch.fromMap({...Map<String, dynamic>.from(b as Map), 'business_id': businessId}),
       ];
       final stock = list.isEmpty ? const <dynamic>[] : await client.from('branch_stock').select().eq('business_id', businessId);
+      // Precios por sede (0.18.12); si la nube todavía no tiene la tabla, se quedan los del celular
+      List<dynamic>? prices;
+      if (list.isNotEmpty) {
+        try {
+          prices = await client.from('branch_prices').select().eq('business_id', businessId);
+        } catch (e) {
+          debugPrint('Precios por sede sin bajar: $e');
+        }
+      }
       final db = await AppDatabase.instance.database;
       await db.transaction((txn) async {
         await txn.delete('branches', where: 'business_id = ?', whereArgs: [businessId]);
@@ -226,6 +236,7 @@ class BranchRepository extends ChangeNotifier {
             'updated_at': m['updated_at'],
           }, conflictAlgorithm: ConflictAlgorithm.replace);
         }
+        if (prices != null || list.isEmpty) await BranchPrices.replaceAll(txn, businessId, prices ?? const []);
         await txn.update('businesses', {'main_branch_name': data['main_name']}, where: 'id = ?', whereArgs: [businessId]);
       });
       _branches = list;
@@ -465,6 +476,8 @@ class BranchRepository extends ChangeNotifier {
   static Future<List<Product>> withBranchStock(List<Product> products, String? branchId) async {
     if (branchId == null || products.isEmpty) return products;
     final stock = await stockIn(branchId);
+    // Precio propio de la sede (0.18.12): se cobra ese; el del negocio queda aparte
+    final prices = await BranchPrices.inBranch(branchId);
     return [
       for (final p in products)
         () {
@@ -476,6 +489,8 @@ class BranchRepository extends ChangeNotifier {
             stock: p.hasVariants && p.variants.isNotEmpty ? variants.fold<int>(0, (t, v) => t + v.stock) : (s?.stock ?? 0),
             minStock: s?.minStock ?? p.minStock,
             variants: variants,
+            salePrice: prices[p.id],
+            businessPrice: prices.containsKey(p.id) ? (p.businessPrice ?? p.salePrice) : null,
           );
         }(),
     ];

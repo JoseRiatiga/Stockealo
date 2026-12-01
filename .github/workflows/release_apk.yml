@@ -69,6 +69,15 @@ jobs:
           body: |
             ## Novedades de la versión ${{ github.ref_name }}
 
+            ### Banco en la transferencia, avisos de stock y sedes (0.18.12)
+            - En Vender, al cobrar por transferencia puedes decir desde qué banco llegó y la referencia (los dos son opcionales).
+            - El recibo y Ventas muestran el banco, y el cierre de caja suma las transferencias por banco.
+            - Los productos nuevos traen stock mínimo 0: te avisan solo cuando se agotan. Los que ya tenías no cambian.
+            - Nuevo «Avisar cuando quede poco» en cada producto y en cada categoría.
+            - Cuando algo se agota, Inicio pregunta «¿Lo vas a volver a pedir?»: si no, deja de avisarte de ese producto.
+            - Con sedes: cada fiado y cada abono quedan en su sede, y al vender se avisa si el cliente debe en otra.
+            - Con sedes: cada sede puede tener su propio precio, también en la tienda en línea.
+
             ### Precios en la venta, más claros (0.18.11)
             - En Vender, «Precio» debajo de cada producto: otro precio solo para esa venta o un descuento.
             - «Cambiar total»: escribes cuánto cobras por todo y la app reparte la rebaja.

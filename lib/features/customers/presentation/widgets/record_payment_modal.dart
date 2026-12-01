@@ -8,9 +8,14 @@ import 'package:intl/intl.dart';
 import '../../../../core/utils/countries.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../data/customer_repository.dart';
+import '../../data/branch_debts.dart';
+import '../../../business/data/branch_repository.dart';
+import '../../../../core/permissions/permissions.dart';
 import '../../models/customer.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../sales/models/payment_method.dart';
+import '../../../sales/models/transfer_info.dart';
+import '../../../sales/presentation/widgets/transfer_fields.dart';
 import '../../../sales/presentation/widgets/sale_document.dart';
 
 class RecordPaymentModal extends StatefulWidget {
@@ -46,14 +51,56 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
   final _amountController = TextEditingController();
   final _notesController = TextEditingController();
 
+  /// Banco y referencia si abona por transferencia (0.18.12)
+  final _transfer = TransferController();
+
   String _paymentMethod = PaymentMethod.cash;
   bool _isLoading = false;
+
+  /// Fiados por sede (0.18.12): lo que debe en cada sede (null = Principal) y cuál se paga
+  Map<String?, double> _byBranch = const {};
+  String? _target = BranchRepository.active;
+
+  @override
+  void initState() {
+    super.initState();
+    BranchDebts.ofCustomer(widget.customer.id, widget.customer.debtBalance).then((m) {
+      if (!mounted) return;
+      setState(() {
+        _byBranch = m;
+        // Sin deuda aquí pero sí en una sola sede que puede cobrar: esa
+        final options = _payable;
+        if (BranchDebts.inBranch(m, _target) <= 0 && options.length == 1) _target = options.first;
+      });
+    });
+  }
+
+  /// Hay deudas en más de una sede o fuera de esta: se muestra el detalle
+  bool get _split => _byBranch.keys.any((k) => k != BranchRepository.active);
+
+  /// Las sedes cuya deuda se puede cobrar aquí: la de esta sede; con «Ver deudas de
+  /// todos», cualquiera; desde la Principal, las de sedes cerradas o inactivas
+  List<String?> get _payable {
+    final here = BranchRepository.active;
+    final repo = BranchRepository.instance;
+    return [
+      for (final k in _byBranch.keys)
+        if (k == here ||
+            Permissions.mine(Perm.allDebts) ||
+            (here == null && k != null && ((repo.byId(k)?.isClosed ?? true) || !(repo.byId(k)?.usable ?? false))))
+          k,
+    ];
+  }
+
+  /// Lo que se puede abonar: la deuda de la sede elegida
+  double get _debtHere => _byBranch.isEmpty ? widget.customer.debtBalance : BranchDebts.inBranch(_byBranch, _target);
   String? _errorMessage;
 
   @override
   void dispose() {
     _amountController.dispose();
     _notesController.dispose();
+    _transfer.dispose();
     super.dispose();
   }
 
@@ -72,8 +119,10 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
       return;
     }
 
-    if (amount > widget.customer.debtBalance) {
-      setState(() => _errorMessage = 'El abono no puede superar la deuda total (${CurrencyFormatter.formatCOP(widget.customer.debtBalance)})');
+    if (amount > _debtHere + 0.5) {
+      setState(() => _errorMessage = _split
+          ? 'En ${BranchRepository.instance.nameOf(_target)} debe ${CurrencyFormatter.formatCOP(_debtHere)}: el abono no puede pasar de ahí.'
+          : 'El abono no puede superar la deuda total (${CurrencyFormatter.formatCOP(widget.customer.debtBalance)})');
       return;
     }
 
@@ -89,6 +138,8 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
         amount: amount,
         paymentMethod: _paymentMethod,
         notes: _notesController.text.trim(),
+        transfer: _paymentMethod == PaymentMethod.transfer ? _transfer.info : null,
+        debtBranchId: _target,
       );
 
       if (!mounted) return;
@@ -120,7 +171,7 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
     buffer.writeln('--------------------------------');
     buffer.writeln('💰 Saldo anterior: ${CurrencyFormatter.formatCOP(result.previousDebt)}');
     buffer.writeln('✅ *MONTO ABONADO:* ${CurrencyFormatter.formatCOP(result.payment.amount)}');
-    buffer.writeln('💳 Medio de pago: ${result.payment.paymentMethod}');
+    buffer.writeln('💳 Medio de pago: ${TransferInfo.paymentLabel(result.payment.paymentMethod, result.payment.transferBank, result.payment.transferRef)}');
     buffer.writeln('--------------------------------');
     buffer.writeln('📝 *SALDO RESTANTE:* ${CurrencyFormatter.formatCOP(result.remainingDebt)}');
     if (result.remainingDebt <= 0.01) {
@@ -150,7 +201,7 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
         lines: const [],
         total: result.payment.amount,
         totalLabel: 'Abonado',
-        paymentMethod: PaymentMethod.label(result.payment.paymentMethod),
+        paymentMethod: TransferInfo.paymentLabel(result.payment.paymentMethod, result.payment.transferBank, result.payment.transferRef),
         customerName: result.customer.name,
         before: [TicketRow('Saldo anterior', CurrencyFormatter.format(result.previousDebt))],
         after: [TicketRow('Saldo pendiente', CurrencyFormatter.format(result.remainingDebt), bold: true)],
@@ -164,9 +215,10 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
 
   @override
   Widget build(BuildContext context) {
-    final customer = widget.customer;
     final c = context.colors;
-    final debt = customer.debtBalance;
+    final debt = _debtHere;
+    final repo = BranchRepository.instance;
+    final payable = _payable;
     final quick = <(String, double)>[
       ('Todo (${CurrencyFormatter.format(debt)})', debt),
       if (debt > 2000) ('La mitad', (debt / 2).roundToDouble()),
@@ -184,11 +236,50 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
           decoration: BoxDecoration(color: c.warningSoft, borderRadius: BorderRadius.circular(AppRadius.control)),
           child: Row(
             children: [
-              Expanded(child: Text('Debe', style: AppText.body(context, weight: FontWeight.w600, color: c.ink))),
+              Expanded(
+                child: Text(_split ? 'Debe en ${repo.nameOf(_target)}' : 'Debe',
+                    style: AppText.body(context, weight: FontWeight.w600, color: c.ink)),
+              ),
               Text(CurrencyFormatter.format(debt), style: AppText.amount(context, size: AppText.sizeHeading, weight: FontWeight.w800)),
             ],
           ),
         ),
+        // Fiados por sede (0.18.12): lo de las otras sedes y, si se puede, cuál pagar
+        if (_split) ...[
+          const SizedBox(height: AppSpace.sm),
+          Text(
+            [
+              for (final e in _byBranch.entries)
+                if (e.key != _target) 'En ${repo.nameOf(e.key)}: ${CurrencyFormatter.format(e.value)}',
+            ].join(' · '),
+            style: AppText.small(context, color: c.inkMuted),
+          ),
+          if (payable.length > 1) ...[
+            const SizedBox(height: AppSpace.sm),
+            Text('¿Qué deuda paga?', style: AppText.small(context, weight: FontWeight.w600)),
+            const SizedBox(height: AppSpace.xs),
+            Wrap(
+              spacing: AppSpace.sm,
+              runSpacing: AppSpace.sm,
+              children: [
+                for (final b in payable)
+                  ChoiceChip(
+                    key: ValueKey('debt-branch-${b ?? 'main'}'),
+                    label: Text('${repo.nameOf(b)} · ${CurrencyFormatter.format(_byBranch[b] ?? 0)}'),
+                    selected: _target == b,
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() {
+                      _target = b;
+                      _errorMessage = null;
+                    }),
+                  ),
+              ],
+            ),
+          ] else if (!payable.contains(_target) || debt <= 0) ...[
+            const SizedBox(height: AppSpace.sm),
+            Text('Lo de las otras sedes se cobra allá.', style: AppText.small(context, color: c.warning)),
+          ],
+        ],
         const SizedBox(height: AppSpace.md),
         if (_errorMessage != null) ...[
           Text(_errorMessage!, style: AppText.small(context, weight: FontWeight.w600, color: c.danger)),
@@ -233,6 +324,10 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
               ),
           ],
         ),
+        if (_paymentMethod == PaymentMethod.transfer) ...[
+          const SizedBox(height: AppSpace.md),
+          TransferFields(controller: _transfer),
+        ],
         const SizedBox(height: AppSpace.lg),
         TextField(
           controller: _notesController,

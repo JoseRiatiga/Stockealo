@@ -17,6 +17,8 @@ import '../../../products/data/product_repository.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../customers/data/customer_repository.dart';
 import '../../../sales/models/payment_method.dart';
+import '../../../sales/models/transfer_info.dart';
+import '../../../sales/presentation/widgets/transfer_fields.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
 import '../../../team/presentation/widgets/authorization_gate.dart';
@@ -66,6 +68,10 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   /// Fiado con abono: lo que paga ahora (el resto queda debiendo)
   final _deposit = TextEditingController();
 
+  /// Banco y referencia si entra algo por transferencia (0.18.12)
+  final _transfer = TransferController();
+  bool get _asksTransfer => TransferInfo.appliesTo(_method, _method == PaymentMethod.mixed ? _splitValues : null);
+
   Map<String, double> get _splitValues => {
         for (final e in _split.entries)
           if ((double.tryParse(e.value.text.trim()) ?? 0) > 0) e.key: double.parse(e.value.text.trim()),
@@ -93,6 +99,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
     for (final c in [_discount, _tip, _customer, _deposit, ..._split.values]) {
       c.dispose();
     }
+    _transfer.dispose();
     super.dispose();
   }
 
@@ -160,6 +167,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
         staffNames: widget.staffNames,
         tipAmount: _tipValue,
         paymentSplit: _method == PaymentMethod.mixed ? _splitValues : null,
+        transfer: _asksTransfer ? _transfer.info : null,
       );
       await ServicesRepository.instance.markPaid(
         widget.order,
@@ -179,6 +187,8 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
             amount: _depositValue,
             paymentMethod: 'EFECTIVO',
             notes: 'Abono al cobrar ${widget.order.title}',
+            // Servicios todavía es de la Principal (Servicios por sede: 0.18.13)
+            debtBranchId: null,
           );
         }
       }
@@ -188,6 +198,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
           businessId: widget.business.id,
           items: _products,
           paymentMethod: _method == PaymentMethod.mixed ? PaymentMethod.cash : _method,
+          transfer: _method == PaymentMethod.transfer ? _transfer.info : null,
           customerName: _customer.text.trim().isEmpty ? null : _customer.text.trim(),
           notes: 'Con la orden ${widget.order.title}',
         );
@@ -320,6 +331,11 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
                     ),
                 ],
               ),
+            ],
+            // Banco y referencia, opcionales (0.18.12)
+            if (_asksTransfer) ...[
+              const SizedBox(height: AppSpace.md),
+              TransferFields(controller: _transfer),
             ],
             if (_method == 'FIADO') ...[
               const SizedBox(height: AppSpace.md),

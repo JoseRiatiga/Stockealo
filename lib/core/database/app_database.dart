@@ -18,7 +18,7 @@ const String _ownerAuthIdKey = 'db_owner_auth_id';
 const String _ownerEmailKey = 'db_owner_email';
 
 class AppDatabase {
-  static const int _schemaVersion = 35;
+  static const int _schemaVersion = 36;
 
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -593,6 +593,45 @@ class AppDatabase {
     if (oldVersion < 33 && newVersion >= 33) await branchesV33(db);
     if (oldVersion < 34 && newVersion >= 34) await variantOrderV34(db);
     if (oldVersion < 35 && newVersion >= 35) await saleLineDiscountV35(db);
+    if (oldVersion < 36 && newVersion >= 36) await transferAlertsBranchesV36(db);
+  }
+
+  /// 0.18.12 (docs/plan-0.18.12.md):
+  /// - banco y referencia de la transferencia en ventas y abonos;
+  /// - interruptor «Avisar cuando quede poco» en productos y categorías;
+  /// - fiados por sede: sede del abono y lo que se debe en cada sede extra
+  ///   (customers.debt_balance sigue siendo el total; la Principal = total − extras);
+  /// - precios por sede: precio propio de una sede extra (la Principal usa el de hoy).
+  static Future<void> transferAlertsBranchesV36(Database db) async {
+    for (final table in ['sales', 'customer_payments']) {
+      await _addColumnIfMissing(db, table, 'transfer_bank', 'TEXT');
+      await _addColumnIfMissing(db, table, 'transfer_ref', 'TEXT');
+    }
+    await _addColumnIfMissing(db, 'products', 'stock_alert', 'INTEGER NOT NULL DEFAULT 1');
+    await _addColumnIfMissing(db, 'categories', 'stock_alert', 'INTEGER NOT NULL DEFAULT 1');
+    await _addColumnIfMissing(db, 'customer_payments', 'branch_id', 'TEXT');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS customer_branch_debts (
+        customer_id TEXT NOT NULL,
+        branch_id TEXT NOT NULL,
+        business_id TEXT NOT NULL,
+        balance REAL NOT NULL DEFAULT 0,
+        updated_at TEXT,
+        PRIMARY KEY (customer_id, branch_id)
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_customer_branch_debts_biz ON customer_branch_debts(business_id)');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS branch_prices (
+        branch_id TEXT NOT NULL,
+        business_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        price REAL NOT NULL,
+        updated_at TEXT,
+        PRIMARY KEY (branch_id, item_id)
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_branch_prices_biz ON branch_prices(business_id)');
   }
 
   /// 0.18.11: lo que se bajó a mano en esa línea («Precio en esta venta» o su
@@ -974,7 +1013,7 @@ class AppDatabase {
         purchase_price REAL NOT NULL DEFAULT 0.0,
         sale_price REAL NOT NULL DEFAULT 0.0,
         stock INTEGER NOT NULL DEFAULT 0,
-        min_stock INTEGER NOT NULL DEFAULT 5,
+        min_stock INTEGER NOT NULL DEFAULT 0,
         photo_path TEXT,
         is_active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
@@ -1174,6 +1213,7 @@ class AppDatabase {
     await branchesV33(db);
     await variantOrderV34(db);
     await saleLineDiscountV35(db);
+    await transferAlertsBranchesV36(db);
 
     // NOTA: NO se inserta ninguna empresa ni categoría por defecto.
     // El usuario crea todo desde cero.

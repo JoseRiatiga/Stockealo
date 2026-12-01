@@ -7,6 +7,7 @@ import '../../../../core/design/status_pill.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../business/presentation/active_business_scope.dart';
 import '../../models/payment_method.dart';
+import '../../models/transfer_info.dart';
 import '../../models/sale.dart';
 import 'sale_document.dart';
 
@@ -134,7 +135,7 @@ class DigitalTicketModal {
       ],
       discount: adjust,
       total: total,
-      paymentMethod: PaymentMethod.label(first.paymentMethod),
+      paymentMethod: TransferInfo.paymentLabel(first.paymentMethod, first.transferBank, first.transferRef),
       customerName: first.customerName,
       sellerName: first.sellerName,
       notice: first.isVoided

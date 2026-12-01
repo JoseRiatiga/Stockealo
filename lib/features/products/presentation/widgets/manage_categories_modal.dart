@@ -5,6 +5,7 @@ import '../category_icons.dart';
 import '../../data/product_repository.dart';
 import '../../models/category.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/widgets/app_toast.dart';
 
 class ManageCategoriesModal extends StatefulWidget {
   final String businessId;
@@ -39,6 +40,15 @@ class _ManageCategoriesModalState extends State<ManageCategoriesModal> {
   void initState() {
     super.initState();
     _loadCategories();
+  }
+
+  Future<void> _toggleAlert(Category cat) async {
+    final on = !cat.stockAlert;
+    await _repository.setCategoryStockAlert(cat, on);
+    if (!mounted) return;
+    AppToast.showInfo(
+        context, on ? 'Te avisaremos cuando quede poco de lo que hay en ${cat.name}.' : 'Listo: ${cat.name} queda sin avisos de stock.');
+    await _loadCategories();
   }
 
   Future<void> _loadCategories() async {
@@ -287,7 +297,8 @@ actions: [
                                         ),
                                       ),
                                       Text(
-                                        '$count ${count == 1 ? "producto" : "productos"}',
+                                        '$count ${count == 1 ? "producto" : "productos"}'
+                                        '${cat.stockAlert ? '' : ' · sin avisos de stock'}',
                                         style: TextStyle(
                                           fontSize: AppText.sizeCaption,
                                           color: context.colors.inkMuted,
@@ -295,6 +306,16 @@ actions: [
                                       ),
                                     ],
                                   ),
+                                ),
+                                // «Avisar cuando quede poco» de toda la categoría (0.18.12)
+                                IconButton(
+                                  key: ValueKey('cat-alert-${cat.id}'),
+                                  icon: Icon(cat.stockAlert ? Icons.notifications_active_outlined : Icons.notifications_off_outlined,
+                                      size: 20, color: cat.stockAlert ? context.colors.accent : context.colors.inkMuted),
+                                  tooltip: cat.stockAlert
+                                      ? 'Avisar cuando quede poco: encendido. Toca para apagar'
+                                      : 'Avisar cuando quede poco: apagado. Toca para encender',
+                                  onPressed: () => _toggleAlert(cat),
                                 ),
                                 // Íconos grises de acción, como en el resto de la app
                                 IconButton(

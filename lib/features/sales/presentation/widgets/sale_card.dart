@@ -8,6 +8,7 @@ import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../products/presentation/widgets/product_image_view.dart';
 import '../../models/payment_method.dart';
+import '../../models/transfer_info.dart';
 import '../../models/sale.dart';
 import 'digital_ticket_modal.dart';
 import '../../data/sales_repository.dart';
@@ -66,6 +67,9 @@ class SaleCard extends StatelessWidget {
           row('Cantidad', '${sale.quantity}'),
           row('Precio unitario', CurrencyFormatter.format(sale.unitPrice)),
           row('Forma de pago', PaymentMethod.label(sale.paymentMethod)),
+          // Banco y referencia de la transferencia (0.18.12)
+          if (TransferInfo.describe(sale.transferBank, sale.transferRef) != null)
+            row('Transferencia', TransferInfo.describe(sale.transferBank, sale.transferRef)!),
           for (final e in split.entries) row('   ${PaymentMethod.label(e.key)}', CurrencyFormatter.format(e.value)),
           if (sale.customerName != null && sale.customerName!.trim().isNotEmpty) row('Cliente', sale.customerName!),
           if (sale.sellerName != null && sale.sellerName!.trim().isNotEmpty) row('Vendió', sale.sellerName!),
@@ -128,7 +132,7 @@ class SaleCard extends StatelessWidget {
     final voided = sale.isVoided;
     final meta = [
       whenText(sale.date),
-      PaymentMethod.label(sale.paymentMethod),
+      TransferInfo.paymentLabel(sale.paymentMethod, sale.transferBank, null),
       if (isFiado && sale.customerName != null && sale.customerName!.trim().isNotEmpty) sale.customerName!,
     ].join(' · ');
     final radius = BorderRadius.circular(AppRadius.control + 2);
@@ -247,7 +251,7 @@ class SaleGroupCard extends StatelessWidget {
     final customer = lines.map((l) => l.customerName ?? '').firstWhere((n) => n.trim().isNotEmpty, orElse: () => '');
     return [
       whenText(_first.date),
-      PaymentMethod.label(_first.paymentMethod),
+      TransferInfo.paymentLabel(_first.paymentMethod, _first.transferBank, null),
       if (PaymentMethod.creditPart(_first.paymentMethod, _first.totalAmount, _first.paymentSplit) != 0 && customer.isNotEmpty) customer,
     ].join(' · ');
   }

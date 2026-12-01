@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../sales/models/transfer_info.dart';
 
 /// Turno de caja: se abre con una base en efectivo y se cierra contando el dinero.
 class CashSession {
@@ -225,6 +226,19 @@ class CashSummary {
   /// Ventas y abonos por forma de pago (EFECTIVO, TRANSFERENCIA, FIADO…)
   final Map<String, double> byMethod;
 
+  /// Transferencias (ventas y abonos) por banco (0.18.12); «Sin banco» si no se dijo
+  final Map<String, double> byBank;
+
+  /// El desglose para mostrar: solo si al menos una transferencia dijo su banco.
+  /// Del banco con más plata al de menos; «Sin banco» al final
+  List<MapEntry<String, double>> get bankBreakdown {
+    if (!byBank.keys.any((k) => k != TransferInfo.noBank)) return const [];
+    final named = byBank.entries.where((e) => e.key != TransferInfo.noBank && e.value.abs() >= 0.5).toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final none = byBank[TransferInfo.noBank] ?? 0;
+    return [...named, if (none.abs() >= 0.5) MapEntry(TransferInfo.noBank, none)];
+  }
+
   const CashSummary({
     required this.openingAmount,
     required this.cashSales,
@@ -236,6 +250,7 @@ class CashSummary {
     this.exits = 0,
     this.cashPurchases = 0,
     this.byMethod = const {},
+    this.byBank = const {},
   });
 
   double get tipsToDeliver => tipsIn - tipsOut;

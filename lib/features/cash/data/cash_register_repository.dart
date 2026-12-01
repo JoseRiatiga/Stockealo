@@ -12,6 +12,7 @@ import '../../team/data/activity_repository.dart';
 import '../../business/models/business.dart';
 import '../models/cash_session.dart';
 import '../../sales/models/payment_method.dart';
+import '../../sales/models/transfer_info.dart';
 import '../../../core/services/phone_alerts_service.dart';
 import '../../../core/utils/business_clock.dart';
 
@@ -226,6 +227,12 @@ class CashRegisterRepository {
 
     // Ventas y abonos por forma de pago
     final byMethod = <String, double>{};
+    // Transferencias por banco (0.18.12): «Sin banco» si no se dijo
+    final byBank = <String, double>{};
+    void addBank(Object? bank, double amount) {
+      final name = '${bank ?? ''}'.trim().isEmpty ? TransferInfo.noBank : '$bank'.trim();
+      byBank[name] = (byBank[name] ?? 0) + amount;
+    }
     var cashSales = 0.0;
     var cashSalesCount = 0;
     // Un pago mixto suma a cada medio lo que entró por él; una venta es un número
@@ -233,13 +240,14 @@ class CashRegisterRepository {
     final branch = session.branchId;
     final branchWhere = branch == null ? 'branch_id IS NULL' : 'branch_id = ?';
     final sales = await db.rawQuery('''
-      SELECT payment_method AS method, total, payment_split, ${SalesRepository.saleKey} AS invoice FROM sales_ok
+      SELECT payment_method AS method, total, payment_split, transfer_bank, ${SalesRepository.saleKey} AS invoice FROM sales_ok
       WHERE business_id = ? AND date >= ? AND date <= ? AND $branchWhere
     ''', [biz, from, to, if (branch != null) branch]);
     for (final r in sales) {
       final parts = PaymentMethod.amounts('${r['method'] ?? 'OTRO'}', (r['total'] as num).toDouble(), r['payment_split'] as String?);
       for (final e in parts.entries) {
         byMethod[e.key] = (byMethod[e.key] ?? 0) + e.value;
+        if (e.key == PaymentMethod.transfer) addBank(r['transfer_bank'], e.value);
         // Las devoluciones en efectivo (en negativo, 0.15.0) restan, pero no cuentan como venta
         if (e.key == _cash) {
           cashSales += e.value;
@@ -249,14 +257,16 @@ class CashRegisterRepository {
     }
     cashSalesCount = cashInvoices.length;
     var cashPayments = 0.0;
-    final payments = branch != null ? const <Map<String, Object?>>[] : await db.rawQuery('''
-      SELECT payment_method AS method, COALESCE(SUM(amount), 0) AS amount FROM customer_payments
-      WHERE business_id = ? AND date >= ? AND date <= ? GROUP BY payment_method
-    ''', [biz, from, to]);
+    // Abonos de la sede de esta caja (0.18.12: antes solo los contaba la Principal)
+    final payments = await db.rawQuery('''
+      SELECT payment_method AS method, transfer_bank, COALESCE(SUM(amount), 0) AS amount FROM customer_payments
+      WHERE business_id = ? AND date >= ? AND date <= ? AND $branchWhere GROUP BY payment_method, transfer_bank
+    ''', [biz, from, to, if (branch != null) branch]);
     for (final r in payments) {
       final method = '${r['method'] ?? 'OTRO'}'.toUpperCase();
       final amount = (r['amount'] as num).toDouble();
       byMethod['ABONO_$method'] = (byMethod['ABONO_$method'] ?? 0) + amount;
+      if (method == PaymentMethod.transfer) addBank(r['transfer_bank'], amount);
       if (method == _cash) cashPayments += amount;
     }
 
@@ -315,6 +325,7 @@ class CashRegisterRepository {
       exits: exits,
       cashPurchases: cashPurchases,
       byMethod: byMethod,
+      byBank: byBank,
     );
   }
 

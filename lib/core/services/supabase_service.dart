@@ -399,7 +399,7 @@ class SupabaseService {
             'cost_price': (p['purchase_price'] as num?)?.toDouble() ?? 0.0,
             'sale_price': (p['sale_price'] as num?)?.toDouble() ?? 0.0,
             'current_stock': (p['stock'] as num?)?.toInt() ?? 0,
-            'min_stock_alert': (p['min_stock'] as num?)?.toInt() ?? 5,
+            'min_stock_alert': (p['min_stock'] as num?)?.toInt() ?? 0,
             'image_url': imageUrl,
             'has_variants': (p['has_variants'] as int? ?? 0) == 1,
             'description': p['description'],
@@ -683,6 +683,10 @@ class SupabaseService {
       // 1.1 Descargar Categorías
       try {
         final List<dynamic> cloudCategories = await client!.from('categories').select();
+        // «Avisar cuando quede poco» (0.18.12): si la nube no tiene la columna, lo del celular
+        final localAlerts = {
+          for (final r in await db.query('categories', columns: ['id', 'stock_alert'])) r['id'] as String: r['stock_alert'],
+        };
         for (final c in cloudCategories) {
           await db.insert(
             'categories',
@@ -692,6 +696,7 @@ class SupabaseService {
               'name': c['name'],
               'color_hex': c['color_hex'] ?? '0xFF059669',
               'icon': c['icon'],
+              'stock_alert': (c as Map).containsKey('stock_alert') ? (c['stock_alert'] == false ? 0 : 1) : (localAlerts[c['id']] ?? 1),
             },
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
@@ -849,7 +854,7 @@ class SupabaseService {
         final List<dynamic> cloudProducts = await client!.from('products').select();
         // Lo que la nube no guardaba antes (variantes, descripción) no se pierde al reescribir
         final localExtras = <String, Map<String, Object?>>{
-          for (final r in await db.query('products', columns: ['id', 'has_variants', 'description', 'supplier_id', 'compare_price', 'brand', 'tracks_expiry', 'price_tiers']))
+          for (final r in await db.query('products', columns: ['id', 'has_variants', 'description', 'supplier_id', 'compare_price', 'brand', 'tracks_expiry', 'price_tiers', 'stock_alert']))
             r['id'] as String: r,
         };
         for (final p in cloudProducts) {
@@ -874,7 +879,9 @@ class SupabaseService {
               'purchase_price': (p['cost_price'] as num?)?.toDouble() ?? 0.0,
               'sale_price': (p['sale_price'] as num?)?.toDouble() ?? 0.0,
               'stock': (p['current_stock'] as num?)?.toInt() ?? 0,
-              'min_stock': (p['min_stock_alert'] as num?)?.toInt() ?? 5,
+              'min_stock': (p['min_stock_alert'] as num?)?.toInt() ?? 0,
+              // «Avisar cuando quede poco» (0.18.12); sin la columna, lo del celular
+              'stock_alert': p.containsKey('stock_alert') ? (p['stock_alert'] == false ? 0 : 1) : (local?['stock_alert'] ?? 1),
               'photo_path': p['image_url'],
               'is_active': 1,
               'created_at': p['created_at'] ?? DateTime.now().toIso8601String(),
@@ -959,6 +966,26 @@ class SupabaseService {
         debugPrint('Error descargando clientes de Supabase: $e');
       }
 
+      // 3.1 Fiados por sede (0.18.12): lo que se debe en cada sede extra. Si la nube
+      // todavía no tiene la tabla, se queda lo del celular
+      try {
+        final List<dynamic> cloudDebts = await client!.from('customer_branch_debts').select();
+        await db.transaction((txn) async {
+          await txn.delete('customer_branch_debts');
+          for (final d in cloudDebts) {
+            await txn.insert('customer_branch_debts', {
+              'customer_id': d['customer_id'],
+              'branch_id': d['branch_id'],
+              'business_id': d['business_id'],
+              'balance': (d['balance'] as num?)?.toDouble() ?? 0.0,
+              'updated_at': d['updated_at'],
+            });
+          }
+        });
+      } catch (e) {
+        debugPrint('Fiados por sede sin bajar: $e');
+      }
+
       // 4. Descargar Ventas
       try {
         final List<dynamic> cloudSales = await client!.from('sales').select();
@@ -969,7 +996,7 @@ class SupabaseService {
             'id', 'variant_id', 'variant_name', 'seller_name', 'invoice_number', 'product_photo_path', 'discount_amount',
             'service_id', 'work_order_id', 'staff_ids', 'voided_at', 'void_reason', 'voided_by', 'payment_split',
             'promotion_id', 'promotion_name', 'promotion_discount', 'delivery_status', 'delivery_note', 'delivered_at',
-            'return_of', 'line_discount',
+            'return_of', 'line_discount', 'transfer_bank', 'transfer_ref',
           ]))
             r['id'] as String: r,
         };
@@ -1087,6 +1114,9 @@ class SupabaseService {
               'line_discount': (((s['line_discount'] as num?) ?? 0) > 0 ? s['line_discount'] : null) ??
                   local?['line_discount'] ??
                   0.0,
+              // 0.18.12: banco y referencia de la transferencia
+              'transfer_bank': s['transfer_bank'] ?? local?['transfer_bank'],
+              'transfer_ref': s['transfer_ref'] ?? local?['transfer_ref'],
               'is_synced': 1,
             },
             conflictAlgorithm: ConflictAlgorithm.replace,
@@ -1438,6 +1468,18 @@ class SupabaseService {
           'p_stock': p['stock'],
           if (p['min_stock'] != null) 'p_min_stock': p['min_stock'],
         });
+      // Precios por sede (0.18.12)
+      case 'set_branch_price':
+        if (p['price'] == null) {
+          await db.from('branch_prices').delete().eq('branch_id', p['branch_id'] as String).eq('item_id', p['item_id'] as String);
+        } else {
+          await db.from('branch_prices').upsert({
+            'branch_id': p['branch_id'],
+            'business_id': p['business_id'],
+            'item_id': p['item_id'],
+            'price': p['price'],
+          }, onConflict: 'branch_id,item_id');
+        }
       case 'adjust_variant_stock':
         await db.rpc('adjust_variant_stock', params: {'p_variant_id': p['id'], 'p_delta': p['delta']});
       case 'adjust_debt':
@@ -1445,6 +1487,9 @@ class SupabaseService {
           'p_customer_id': p['id'],
           'p_delta': p['delta'],
           if (p['auth_request_id'] != null) 'p_auth_request_id': p['auth_request_id'],
+          // Fiados por sede (0.18.12). Una nube sin la migración rechaza el parámetro:
+          // no se pierde, la cola lo reintenta cuando se aplique
+          if (p['branch_id'] != null) 'p_branch_id': p['branch_id'],
         });
       case 'upsert_sale':
         await _sendSale(db, p);
@@ -1486,14 +1531,24 @@ class SupabaseService {
           'avatar_path': p['avatar_path'],
         }).eq('id', p['id'] as String);
       case 'upsert_category':
-        await db.from('categories').upsert({
+        final cat = {
           'id': p['id'],
           'business_id': p['business_id'],
           'name': p['name'],
           'color_hex': p['color_hex'] ?? '0xFF059669',
           if (p.containsKey('icon')) 'icon': p['icon'],
           if (editedAt != null) 'updated_at': editedAt,
-        }, onConflict: 'id');
+          // «Avisar cuando quede poco» (0.18.12)
+          if (p.containsKey('stock_alert')) 'stock_alert': p['stock_alert'] != 0 && p['stock_alert'] != false,
+        };
+        try {
+          await db.from('categories').upsert(cat, onConflict: 'id');
+        } catch (e) {
+          // La nube sin la columna todavía: se guarda el resto
+          if (!e.toString().contains('stock_alert')) rethrow;
+          cat.remove('stock_alert');
+          await db.from('categories').upsert(cat, onConflict: 'id');
+        }
       case 'delete_category':
         await db.from('categories').delete().eq('id', p['id'] as String);
       case 'upsert_member':
@@ -1782,7 +1837,7 @@ class SupabaseService {
       'cost_price': (p['purchase_price'] as num?)?.toDouble() ?? 0.0,
       'sale_price': (p['sale_price'] as num?)?.toDouble() ?? 0.0,
       'current_stock': (p['stock'] as num?)?.toInt() ?? 0,
-      'min_stock_alert': (p['min_stock'] as num?)?.toInt() ?? 5,
+      'min_stock_alert': (p['min_stock'] as num?)?.toInt() ?? 0,
       'image_url': imageUrl,
       'has_variants': (p['has_variants'] as int? ?? 0) == 1,
       'description': p['description'],
@@ -1798,13 +1853,15 @@ class SupabaseService {
       // Precio por cantidad (0.17.0): una lista (vacía = sin escalones). Un celular viejo
       // no manda la columna y la nube conserva lo que tenía.
       if (p.containsKey('price_tiers')) 'price_tiers': [for (final t in PriceTier.parse(p['price_tiers'])) t.toJson()],
+      // «Avisar cuando quede poco» (0.18.12). Un celular viejo no lo manda y la nube lo conserva
+      if (p.containsKey('stock_alert')) 'stock_alert': p['stock_alert'] != 0 && p['stock_alert'] != false,
     };
     try {
       await _updateOrInsert(db, 'products', row, keepColumns: ['current_stock', 'created_at']);
     } catch (e) {
       // Nube sin la columna del proveedor o del precio de antes todavía: se guarda el resto
       if (!e.toString().contains('supplier_id') && !e.toString().contains('compare_price') && !e.toString().contains('brand') &&
-          !e.toString().contains('tracks_expiry') && !e.toString().contains('price_tiers') &&
+          !e.toString().contains('tracks_expiry') && !e.toString().contains('price_tiers') && !e.toString().contains('stock_alert') &&
           !e.toString().contains('42703') && !e.toString().contains('PGRST204')) {
         rethrow;
       }
@@ -1813,6 +1870,7 @@ class SupabaseService {
       row.remove('brand');
       row.remove('tracks_expiry');
       row.remove('price_tiers');
+      row.remove('stock_alert');
       await _updateOrInsert(db, 'products', row, keepColumns: ['current_stock', 'created_at']);
     }
   }
@@ -1843,6 +1901,9 @@ class SupabaseService {
         // Promoción (0.13.4): cuánto se descontó en la línea
         if (((s['promotion_discount'] as num?) ?? 0) > 0) 'promotion_discount': s['promotion_discount'],
       };
+
+  /// Columnas de la venta que la nube puede no tener todavía (0.18.11 y 0.18.12)
+  static const _saleNewColumns = ['line_discount', 'transfer_bank', 'transfer_ref'];
 
   Future<void> _sendSale(SupabaseClient db, Map<String, dynamic> s) async {
     final total = (s['total_amount'] as num?)?.toDouble() ?? (s['total'] as num?)?.toDouble() ?? 0.0;
@@ -1883,15 +1944,24 @@ class SupabaseService {
     payload.addAll(receiptCloudFields(receipt));
     // «Precio en esta venta» (0.18.11): lo bajado a mano en la línea, para el recibo
     final lineDiscount = (s['line_discount'] as num?)?.toDouble() ?? 0;
-    if (lineDiscount > 0) {
-      payload['line_discount'] = lineDiscount;
+    if (lineDiscount > 0) payload['line_discount'] = lineDiscount;
+    // Banco y referencia de la transferencia (0.18.12)
+    for (final k in const ['transfer_bank', 'transfer_ref']) {
+      if ((s[k] as String?)?.trim().isNotEmpty == true) payload[k] = s[k];
+    }
+    if (_saleNewColumns.any(payload.containsKey)) {
       try {
         await db.from('sales').upsert(payload, onConflict: 'id');
         return;
       } catch (e) {
         // La nube sin la columna (migración sin aplicar): se sube sin ella, como antes.
         // Otro error: lo resuelven los intentos de abajo
-        if (e.toString().contains('line_discount')) payload.remove('line_discount');
+        final msg = e.toString();
+        if (msg.contains('line_discount')) payload.remove('line_discount');
+        if (msg.contains('transfer_')) {
+          payload.remove('transfer_bank');
+          payload.remove('transfer_ref');
+        }
       }
     }
 
@@ -1928,6 +1998,8 @@ class SupabaseService {
         payload.remove('work_order_id');
         payload.remove('staff_ids');
         payload.remove('line_discount');
+        payload.remove('transfer_bank');
+        payload.remove('transfer_ref');
         await db.from('sales').upsert(payload, onConflict: 'id');
       } else {
         rethrow;
@@ -2266,6 +2338,10 @@ class SupabaseService {
   Future<void> setBranchStockInCloud(String branchId, String productId, String? variantId, int stock, {int? minStock}) => _write(
       'set_branch_stock', {'branch_id': branchId, 'product_id': productId, 'variant_key': variantId ?? '', 'stock': stock, 'min_stock': minStock});
 
+  /// Precio propio de una sede extra (0.18.12); null = vuelve al precio del negocio
+  Future<void> setBranchPriceInCloud({required String businessId, required String branchId, required String itemId, double? price}) =>
+      _write('set_branch_price', {'business_id': businessId, 'branch_id': branchId, 'item_id': itemId, 'price': price});
+
   /// En qué sede trabaja una persona del equipo (null = Principal)
   Future<void> setMemberBranchInCloud(String memberId, String? branchId) =>
       _write('set_member_branch', {'id': memberId, 'branch_id': branchId});
@@ -2289,8 +2365,14 @@ class SupabaseService {
       _write('adjust_stock', {'id': productId, 'delta': delta});
 
   /// Suma o resta deuda de un cliente (fiados, abonos y anulaciones)
-  Future<void> adjustCustomerDebtInCloud(String customerId, double delta, {String? authRequestId}) =>
-      _write('adjust_debt', {'id': customerId, 'delta': delta, if (authRequestId != null) 'auth_request_id': authRequestId});
+  /// [branchId]: sede extra de la deuda (0.18.12); null = Principal
+  Future<void> adjustCustomerDebtInCloud(String customerId, double delta, {String? authRequestId, String? branchId}) =>
+      _write('adjust_debt', {
+        'id': customerId,
+        'delta': delta,
+        if (authRequestId != null) 'auth_request_id': authRequestId,
+        if (branchId != null) 'branch_id': branchId,
+      });
 
   /// Guarda o actualiza una empresa en Supabase
   Future<void> upsertBusinessToCloud(Map<String, dynamic> b) => _write('upsert_business', b);
@@ -2470,7 +2552,7 @@ class SupabaseService {
 
     // Limpiar todas las tablas locales del archivo de esta cuenta
     final db = await AppDatabase.instance.database;
-    for (final table in ['quotation_items', 'quotations', 'product_variants']) {
+    for (final table in ['quotation_items', 'quotations', 'product_variants', 'customer_branch_debts', 'branch_prices']) {
       try { await db.delete(table); } catch (_) {}
     }
     await db.delete('stock_movements');

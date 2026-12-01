@@ -28,6 +28,9 @@ import '../../data/sales_repository.dart';
 import '../../data/sell_cart.dart';
 import '../../models/payment_method.dart';
 import '../../models/sale.dart';
+import '../../models/transfer_info.dart';
+import '../../../customers/data/branch_debts.dart';
+import '../widgets/transfer_fields.dart';
 import '../widgets/digital_ticket_modal.dart';
 import '../widgets/price_editor.dart';
 import '../../models/cart_item.dart';
@@ -83,6 +86,15 @@ class _Payment extends ChangeNotifier {
     for (final m in PaymentMethod.forMixedSale) m: TextEditingController(),
   };
 
+  /// Banco y referencia si entra algo por transferencia (0.18.12)
+  final TransferController transfer = TransferController();
+
+  /// Se piden banco y referencia: transferencia, o mixto con parte por transferencia
+  bool get asksTransfer => TransferInfo.appliesTo(method, method == PaymentMethod.mixed ? split : null);
+
+  /// Lo que se guarda con la venta
+  TransferInfo? get transferInfo => asksTransfer ? transfer.info : null;
+
   void set(String m) {
     method = m;
     received = null;
@@ -114,6 +126,7 @@ class _Payment extends ChangeNotifier {
     for (final c in mixed.values) {
       c.clear();
     }
+    transfer.reset();
     notifyListeners();
   }
 
@@ -124,6 +137,7 @@ class _Payment extends ChangeNotifier {
     for (final c in mixed.values) {
       c.dispose();
     }
+    transfer.dispose();
     super.dispose();
   }
 }
@@ -158,6 +172,29 @@ class _SellScreenState extends State<SellScreen> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   final _customer = TextEditingController();
+
+  /// Fiados por sede (0.18.12): «Carlos debe $45.000 en Norte» (no bloquea la venta)
+  String? _debtElsewhere;
+
+  Future<void> _checkDebtElsewhere(String name) async {
+    final clean = name.trim();
+    final repo = BranchRepository.instance;
+    String? msg;
+    if (clean.isNotEmpty && repo.hasBranches) {
+      final c = await CustomerRepository.instance.findByName(widget.business.id, clean);
+      if (c != null && c.debtBalance > 0) {
+        final by = await BranchDebts.ofCustomer(c.id, c.debtBalance);
+        final here = BranchRepository.active;
+        final parts = [
+          for (final e in by.entries)
+            if (e.key != here) '${CurrencyFormatter.format(e.value)} en ${repo.nameOf(e.key)}',
+        ];
+        if (parts.isNotEmpty) msg = '${c.name} debe ${parts.join(' y ')}';
+      }
+    }
+    // Solo si el nombre no cambió mientras se buscaba
+    if (mounted && _customer.text.trim() == clean && msg != _debtElsewhere) setState(() => _debtElsewhere = msg);
+  }
 
   /// Tarjeta de precio abierta (0.18.11): la línea ([CartItem]), [_totalKey] o null.
   /// Va en un notificador: en el celular la cuenta es una hoja que se redibuja con él.
@@ -224,7 +261,10 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   void _onCart() {
-    if (_customer.text != _cart.customer) _customer.text = _cart.customer;
+    if (_customer.text != _cart.customer) {
+      _customer.text = _cart.customer;
+      _checkDebtElsewhere(_cart.customer);
+    }
     // Agregar algo nuevo cierra el aviso de la venta anterior
     if (_last != null && !_cart.isEmpty) setState(() => _last = null);
     // Cuenta vacía («Nueva venta», Para después, retomar): el pago vuelve a efectivo
@@ -368,6 +408,7 @@ class _SellScreenState extends State<SellScreen> {
         customerName: customer,
         discountAmount: _cart.discount,
         paymentSplit: method == PaymentMethod.mixed ? _pay.split : null,
+        transfer: _pay.transferInfo,
       );
       final discount = _cart.discount;
       final change = method == PaymentMethod.cash && received != null ? received - total : 0.0;
@@ -377,6 +418,16 @@ class _SellScreenState extends State<SellScreen> {
       await DigitalTicketModal.show(context, salesList: sales, discountAmount: discount, received: received, change: change, practice: true);
       if (mounted) AppToast.showInfo(context, 'Listo: ya sabes vender. La próxima venta sí queda guardada.');
       return;
+    }
+    // Ya debe en otra sede (0.18.12): fiar otra vez pide confirmar
+    if (fiado > 0 && _debtElsewhere != null) {
+      final ok = await AppDialog.confirm(
+        context: context,
+        title: 'Ya debe en otra sede',
+        message: '$_debtElsewhere. ¿Fiar de todas formas?',
+        confirmText: 'Sí, fiar',
+      );
+      if (!ok || !mounted) return;
     }
     // Lo que el rol no permite o pasa su límite pide autorización (0.15.0)
     final reasons = await _needsApproval(fiado, customer);
@@ -417,6 +468,7 @@ class _SellScreenState extends State<SellScreen> {
         customerName: customer.isEmpty ? null : customer,
         discountAmount: discount,
         paymentSplit: method == PaymentMethod.mixed ? _pay.split : null,
+        transfer: _pay.transferInfo,
         authRequestId: authId,
       );
       final change = method == PaymentMethod.cash && received != null ? received - total : 0.0;
@@ -1234,6 +1286,8 @@ class _SellScreenState extends State<SellScreen> {
         _methods(),
         if (method == PaymentMethod.cash) ...[const SizedBox(height: AppSpace.md), _cashBox(total)],
         if (method == PaymentMethod.mixed) ...[const SizedBox(height: AppSpace.md), _mixedBox(total)],
+        // Banco y referencia, opcionales (0.18.12)
+        if (_pay.asksTransfer) ...[const SizedBox(height: AppSpace.md), TransferFields(controller: _pay.transfer)],
         if (_pay.creditOf(total) > 0 && _customer.text.trim().isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: AppSpace.sm),
@@ -1317,7 +1371,10 @@ class _SellScreenState extends State<SellScreen> {
         if (q.isEmpty) return const Iterable<String>.empty();
         return _customers.where((n) => n.toLowerCase().contains(q)).take(5);
       },
-      onSelected: _cart.setCustomer,
+      onSelected: (n) {
+        _cart.setCustomer(n);
+        _checkDebtElsewhere(n);
+      },
       fieldViewBuilder: (context, controller, focus, onSubmit) {
         if (controller.text != _customer.text) controller.text = _customer.text;
         return TextField(
@@ -1328,11 +1385,16 @@ class _SellScreenState extends State<SellScreen> {
             _customer.text = t;
             _cart.customer = t;
             _pay.changed();
+            _checkDebtElsewhere(t);
           },
           decoration: InputDecoration(
             isDense: true,
             prefixIcon: const Icon(Icons.person_outline, size: 20),
             hintText: credit ? 'Cliente (obligatorio para fiar)' : 'Cliente (opcional)',
+            // Debe en otra sede (0.18.12): se avisa, no se bloquea
+            helperText: _debtElsewhere,
+            helperMaxLines: 2,
+            helperStyle: AppText.small(context, weight: FontWeight.w600, color: context.colors.warning),
           ),
         );
       },
@@ -1520,7 +1582,7 @@ class _SellScreenState extends State<SellScreen> {
 /// Etiqueta de stock: «62 u.», «Quedan 5» o «Sin stock»
 StatusPill _stockPill(Product p) {
   if (p.stock <= 0) return const StatusPill('Sin stock', tone: AppTone.danger, compact: true);
-  if (p.stock <= p.minStock) return StatusPill('Quedan ${p.stock}', dotTone: AppTone.warning, compact: true);
+  if (p.isLowStock) return StatusPill('Quedan ${p.stock}', dotTone: AppTone.warning, compact: true);
   return StatusPill('${p.stock} u.', tone: AppTone.neutral, compact: true);
 }
 

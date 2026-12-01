@@ -16,6 +16,8 @@ import '../models/sale.dart';
 import '../models/cart_item.dart';
 import '../models/quotation.dart';
 import '../../sales/models/payment_method.dart';
+import '../../sales/models/transfer_info.dart';
+import '../../customers/data/branch_debts.dart';
 import '../../../core/utils/business_clock.dart';
 
 class SalesRepository {
@@ -216,9 +218,11 @@ class SalesRepository {
     String? customerName,
     double discountAmount = 0,
     Map<String, double>? paymentSplit,
+    TransferInfo? transfer,
     DateTime? now,
   }) {
     final at = now ?? appNow();
+    final tx = TransferInfo.appliesTo(paymentMethod, paymentSplit) ? transfer : null;
     final amounts = lineAmounts(items,
         discount: discountAmount, paymentSplit: paymentMethod == PaymentMethod.mixed ? paymentSplit : null);
     return [
@@ -245,6 +249,8 @@ class SalesRepository {
           promotionName: items[i].promoDiscount > 0 ? items[i].promotion?.name : null,
           promotionDiscount: items[i].promoDiscount,
           lineDiscount: items[i].lineDiscount,
+          transferBank: tx?.bank,
+          transferRef: tx?.ref,
         ),
     ];
   }
@@ -266,7 +272,11 @@ class SalesRepository {
     /// «Por entregar» (pedidos): [Sale.toDeliver] y cómo se entrega (recoge o dirección)
     String? deliveryStatus,
     String? deliveryNote,
+
+    /// Transferencia (0.18.12): banco y referencia, opcionales
+    TransferInfo? transfer,
   }) async {
+    final tx = TransferInfo.appliesTo(paymentMethod, paymentSplit) && !(transfer?.isEmpty ?? true) ? transfer : null;
     if (items.isEmpty) {
       throw Exception('El carrito está vacío. Agrega al menos un producto.');
     }
@@ -369,6 +379,8 @@ class SalesRepository {
             'is_synced': 0,
           });
         }
+        // Fiados por sede (0.18.12): en una sede extra, la deuda queda en esa sede
+        await BranchDebts.add(txn, businessId: businessId, customerId: customerId!, branchId: branch, delta: creditTotal);
       }
 
       final amounts = lineAmounts(items, discount: finalDiscount, paymentSplit: mixed ? paymentSplit : null);
@@ -459,6 +471,7 @@ class SalesRepository {
           'delivery_note': deliveryNote,
           'created_at': now.toIso8601String(),
           'branch_id': branch,
+          if (tx != null) ...tx.columns,
           'is_synced': 0,
         });
 
@@ -499,6 +512,8 @@ class SalesRepository {
           deliveryStatus: deliveryStatus,
           deliveryNote: deliveryNote,
           branchId: branch,
+          transferBank: tx?.bank,
+          transferRef: tx?.ref,
         );
 
         createdSales.add(sale);
@@ -507,7 +522,7 @@ class SalesRepository {
     });
 
     // Sincronización a la nube fuera de la transacción: cliente, ventas y stock final
-    await _syncCustomer(db, customerId, customerIsNew, creditTotal, authRequestId: authRequestId);
+    await _syncCustomer(db, customerId, customerIsNew, creditTotal, authRequestId: authRequestId, branchId: branch);
     for (final sale in createdSales) {
       SupabaseService.instance.insertSaleToCloud({...sale.toMap(), if (authRequestId != null) 'auth_request_id': authRequestId});
     }
@@ -525,7 +540,7 @@ class SalesRepository {
       businessId: businessId,
       action: ActivityAction.sale,
       summary: 'Vendió $what por ${CurrencyFormatter.format(finalTotal)} '
-          '(${PaymentMethod.label(paymentMethod).toLowerCase()}$who)'
+          '(${PaymentMethod.label(paymentMethod).toLowerCase()}${tx?.bank != null ? ' desde ${tx!.bank}' : ''}$who)'
           '${finalDiscount > 0 ? ' con ${CurrencyFormatter.format(finalDiscount)} de descuento' : ''}',
       data: {'invoice': invoiceNumber, 'total': finalTotal, 'discount': finalDiscount},
     );
@@ -566,7 +581,11 @@ class SalesRepository {
 
     /// Pago mixto (0.14.0): cuánto entró por cada medio; debe sumar el total
     Map<String, double>? paymentSplit,
+
+    /// Transferencia (0.18.12): banco y referencia, opcionales
+    TransferInfo? transfer,
   }) async {
+    final tx = TransferInfo.appliesTo(paymentMethod, paymentSplit) && !(transfer?.isEmpty ?? true) ? transfer : null;
     final lines = order.lines;
     if (lines.isEmpty) throw Exception('La orden no tiene servicios para cobrar.');
     if (paymentMethod == 'FIADO' && (customerName ?? '').trim().isEmpty) {
@@ -660,6 +679,7 @@ class SalesRepository {
           'work_order_id': order.id,
           'staff_ids': staffJson,
           'created_at': at.toIso8601String(),
+          if (tx != null) ...tx.columns,
           'is_synced': 0,
         });
         created.add(Sale(
@@ -682,6 +702,8 @@ class SalesRepository {
           paymentSplit: paymentSplit == null || finalTotal <= 0
               ? null
               : PaymentMethod.encodeSplit({for (final e in paymentSplit.entries) e.key: e.value * lineTotal / finalTotal}),
+          transferBank: tx?.bank,
+          transferRef: tx?.ref,
         ));
       }
     });
@@ -707,14 +729,23 @@ class SalesRepository {
 
   /// Lleva a la nube el fiado: un cliente nuevo se crea con su deuda; a uno
   /// existente se le suma la diferencia, para no pisar abonos de otros dispositivos.
-  Future<void> _syncCustomer(Database db, String? customerId, bool isNew, double amount, {String? authRequestId}) async {
+  Future<void> _syncCustomer(Database db, String? customerId, bool isNew, double amount,
+      {String? authRequestId, String? branchId}) async {
     if (customerId == null) return;
     if (!isNew) {
-      await SupabaseService.instance.adjustCustomerDebtInCloud(customerId, amount, authRequestId: authRequestId);
+      await SupabaseService.instance.adjustCustomerDebtInCloud(customerId, amount, authRequestId: authRequestId, branchId: branchId);
       return;
     }
     final rows = await db.query('customers', where: 'id = ?', whereArgs: [customerId], limit: 1);
-    if (rows.isNotEmpty) await SupabaseService.instance.upsertCustomerToCloud(rows.first);
+    if (rows.isEmpty) return;
+    if (branchId == null || amount <= 0) {
+      await SupabaseService.instance.upsertCustomerToCloud(rows.first);
+      return;
+    }
+    // Cliente nuevo fiado en una sede extra (0.18.12): se crea sin deuda y la deuda
+    // entra por la función de la nube, que la anota también en su sede
+    await SupabaseService.instance.upsertCustomerToCloud({...rows.first, 'debt_balance': 0.0});
+    await SupabaseService.instance.adjustCustomerDebtInCloud(customerId, amount, authRequestId: authRequestId, branchId: branchId);
   }
 
   /// Guarda una cotización formal (proforma) sin descontar inventario
@@ -973,6 +1004,8 @@ class SalesRepository {
       deliveredAt: DateTime.tryParse('${map['delivered_at'] ?? ''}'),
       returnOf: map['return_of'] as String?,
       branchId: map['branch_id'] as String?,
+      transferBank: map['transfer_bank'] as String?,
+      transferRef: map['transfer_ref'] as String?,
       currentName: map['current_name'] as String?,
     );
   }
@@ -1042,6 +1075,8 @@ class SalesRepository {
         'created_at': at.toIso8601String(),
         // La devolución queda en la sede de la venta (0.18.0)
         'branch_id': line.branchId,
+        // Y en el mismo banco (0.18.12): el cierre por banco se ajusta solo
+        if (method == PaymentMethod.transfer) 'transfer_bank': line.transferBank,
         'is_synced': 0,
       });
       if (restock && line.productId.isNotEmpty && line.branchId != null) {
@@ -1078,9 +1113,10 @@ class SalesRepository {
           'date': at.toIso8601String(),
         });
       }
-      // Fiado: lo devuelto baja la deuda
+      // Fiado: lo devuelto baja la deuda (en la sede de la venta, 0.18.12)
       if (method == PaymentMethod.credit && customerId != null) {
         await txn.rawUpdate('UPDATE customers SET debt_balance = MAX(0, debt_balance - ?) WHERE id = ?', [amount, customerId]);
+        await BranchDebts.add(txn, businessId: line.businessId, customerId: customerId, branchId: line.branchId, delta: -amount);
       }
     });
 
@@ -1103,6 +1139,7 @@ class SalesRepository {
       invoiceNumber: line.invoiceNumber,
       returnOf: line.id,
       branchId: line.branchId,
+      transferBank: method == PaymentMethod.transfer ? line.transferBank : null,
     );
     final cloud = SupabaseService.instance;
     await cloud.insertSaleToCloud({...sale.toMap(), 'customer_id': customerId, 'notes': null});
@@ -1113,7 +1150,7 @@ class SalesRepository {
       if (line.variantId != null) await cloud.adjustVariantStockInCloud(line.variantId!, quantity);
     }
     if (method == PaymentMethod.credit && customerId != null) {
-      await cloud.adjustCustomerDebtInCloud(customerId, -amount);
+      await cloud.adjustCustomerDebtInCloud(customerId, -amount, branchId: line.branchId);
     }
     ActivityRepository.instance.log(
       businessId: line.businessId,
@@ -1298,6 +1335,7 @@ class SalesRepository {
         if (c.isEmpty || e.value == 0) continue;
         final id = c.first['id'] as String;
         await txn.rawUpdate('UPDATE customers SET debt_balance = MAX(0, debt_balance - ?) WHERE id = ?', [e.value, id]);
+        await BranchDebts.add(txn, businessId: sale.businessId, customerId: id, branchId: voidBranch, delta: -e.value);
         debts[id] = (debts[id] ?? 0) + e.value;
       }
 
@@ -1349,7 +1387,7 @@ class SalesRepository {
       await cloud.adjustBranchStockInCloud(voidBranch!, parts[0], parts[1].isEmpty ? null : parts[1], e.value);
     }
     for (final e in debts.entries) {
-      await cloud.adjustCustomerDebtInCloud(e.key, -e.value);
+      await cloud.adjustCustomerDebtInCloud(e.key, -e.value, branchId: voidBranch);
     }
   }
 }

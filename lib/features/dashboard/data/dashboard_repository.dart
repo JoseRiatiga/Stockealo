@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../sales/data/sales_repository.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/business_clock.dart';
+import '../../products/data/stock_alerts.dart';
 
 class DashboardRepository {
   static final DashboardRepository instance = DashboardRepository._internal();
@@ -157,8 +158,10 @@ class DashboardRepository {
     final stockRes = await db.rawQuery('''
       SELECT 
         COUNT(*) as total,
-        COALESCE(SUM(CASE WHEN stock <= 0 THEN 1 ELSE 0 END), 0) as out_of_stock,
-        COALESCE(SUM(CASE WHEN stock > 0 AND stock <= min_stock THEN 1 ELSE 0 END), 0) as low_stock
+        -- Agotados que hay que reponer: sin los que tienen el aviso apagado (0.18.12). Esto
+        -- alimenta avisos (resumen del día, cierre, Stocky), no el dato de «Agotados»
+        COALESCE(SUM(CASE WHEN stock <= 0 AND ${StockAlerts.sqlOn('products')} THEN 1 ELSE 0 END), 0) as out_of_stock,
+        COALESCE(SUM(CASE WHEN ${StockAlerts.sqlLow('products')} THEN 1 ELSE 0 END), 0) as low_stock
       FROM products 
       WHERE business_id = ? AND is_active = 1
     ''', [businessId]);

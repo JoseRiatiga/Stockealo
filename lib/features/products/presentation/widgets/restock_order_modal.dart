@@ -109,14 +109,15 @@ class RestockOrderItem {
   /// se vende, no alcanza hasta la próxima visita (0.17.0)
   static bool needsRestock(Product p,
           {Map<String, int> sold = const {}, int horizon = RestockPlanner.defaultHorizon, DateTime? now}) =>
-      p.isLowStock ||
-      p.isOutOfStock ||
+      // Con «Avisar cuando quede poco» apagado no entra al pedido sugerido (0.18.12)
+      p.alertsOn &&
+      (p.needsRestock ||
       (p.hasVariants && p.variants.any((v) => v.stock <= 0)) ||
       RestockPlanner.runsOut(
         stock: p.stock,
         perDay: RestockPlanner.perDay(sold[RestockPlanner.key(p.id)] ?? 0, createdAt: p.createdAt, now: now ?? DateTime.now()),
         horizonDays: horizon,
-      );
+      ));
 }
 
 /// Texto del pedido para WhatsApp, con tallas y colores por producto

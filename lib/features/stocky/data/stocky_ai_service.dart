@@ -166,7 +166,7 @@ class StockyAiService {
 
     final products = await ProductRepository.instance.getAllProducts(businessId);
     final outOfStock = products.where((p) => p.stock <= 0).toList();
-    final lowStock = products.where((p) => p.stock > 0 && p.stock <= p.minStock).toList();
+    final lowStock = products.where((p) => p.isLowStock).toList();
     final inventoryCost = products.fold<double>(0, (sum, p) => sum + (p.stock > 0 ? p.stock * p.purchasePrice : 0));
 
     final customers = await CustomerRepository.instance.getCustomers(businessId);

@@ -99,6 +99,9 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   /// Controla vencimiento por lote (0.16.0, fase 2b)
   bool _tracksExpiry = false;
 
+  /// «Avisar cuando quede poco» (0.18.12)
+  bool _stockAlert = true;
+
   /// Precio por cantidad (0.17.0, Pro)
   late List<PriceTier> _priceTiers = widget.productToEdit?.priceTiers ?? const [];
 
@@ -132,14 +135,19 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
     _purchasePriceController = TextEditingController(
       text: p != null && p.purchasePrice > 0 ? _priceText(p.purchasePrice) : '',
     );
+    // El precio del negocio, aunque se esté en una sede con precio propio (0.18.12):
+    // el de la sede se cambia en «Precio en cada sede» del detalle
+    final businessPrice = p?.businessPrice ?? p?.salePrice ?? 0;
     _salePriceController = TextEditingController(
-      text: p != null && p.salePrice > 0 ? _priceText(p.salePrice) : '',
+      text: businessPrice > 0 ? _priceText(businessPrice) : '',
     );
     _comparePriceController = TextEditingController(
       text: p?.comparePrice != null && p!.comparePrice! > 0 ? _priceText(p.comparePrice!) : '',
     );
     _stockController = TextEditingController(text: p?.stock.toString() ?? '0');
-    _minStockController = TextEditingController(text: p?.minStock.toString() ?? '5');
+    // Producto nuevo: mínimo 0, avisa solo al agotarse (0.18.12; antes 5)
+    _minStockController = TextEditingController(text: p?.minStock.toString() ?? '0');
+    _stockAlert = p?.stockAlert ?? true;
     _photoPath = p?.photoPath;
     _tracksExpiry = p?.tracksExpiry ?? false;
     // Producto nuevo en una droguería (siempre) o en lo perecedero de una tienda de barrio
@@ -404,7 +412,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
 
     final purchasePrice = _price(_purchasePriceController.text);
     final salePrice = _price(_salePriceController.text);
-    final minStock = int.tryParse(_minStockController.text.trim()) ?? 5;
+    final minStock = int.tryParse(_minStockController.text.trim()) ?? 0;
     final productId = _productId;
     final now = DateTime.now();
 
@@ -460,6 +468,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
       supplierId: _supplierId,
       tracksExpiry: _tracksExpiry && !_hasVariants,
       priceTiers: PriceTier.clean(_priceTiers, basePrice: salePrice),
+      stockAlert: _stockAlert,
     );
 
     try {
@@ -513,6 +522,27 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
 
   static String _priceText(double v) =>
       _noCents ? MoneyInput.text(v) : (v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2));
+
+  Widget _stockAlertSwitch() {
+    final category = _categories.where((c) => c.name == _selectedCategory).firstOrNull;
+    final mutedByCategory = category != null && !category.stockAlert;
+    final min = int.tryParse(_minStockController.text.trim()) ?? 0;
+    return SwitchListTile(
+      key: const ValueKey('product-stock-alert'),
+      contentPadding: EdgeInsets.zero,
+      title: Text('Avisar cuando quede poco', style: AppText.body(context)),
+      subtitle: Text(
+        mutedByCategory
+            ? 'Avisos apagados en la categoría ${category.name}'
+            : (!_stockAlert
+                ? 'No sale en los avisos, en «Por reponer» ni en el pedido sugerido'
+                : (min <= 0 ? 'Te avisa cuando se agote' : 'Te avisa cuando queden $min o menos')),
+        style: AppText.small(context, color: context.colors.inkMuted),
+      ),
+      value: _stockAlert,
+      onChanged: (v) => setState(() => _stockAlert = v),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -963,7 +993,7 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                             keyboardType: TextInputType.number,
                             decoration: InputDecoration(
                               labelText: 'Stock mínimo',
-                              hintText: '5',
+                              hintText: '0',
                               prefixIcon: Icon(Icons.notifications_active_outlined, size: 20, color: context.colors.inkMuted),
                               prefixIconConstraints: const BoxConstraints(minWidth: 38, minHeight: 38),
                             ),
@@ -986,11 +1016,14 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                       keyboardType: TextInputType.number,
                       decoration: InputDecoration(
                         labelText: 'Alerta de stock mínimo para todos',
-                        hintText: '5',
+                        hintText: '0',
                         prefixIcon: Icon(Icons.notifications_active_outlined, size: 20, color: context.colors.inkMuted),
                       ),
                     ),
                   ],
+                  // «Avisar cuando quede poco» (0.18.12): apagado, sale de los avisos,
+                  // de «Por reponer» y del pedido sugerido
+                  _stockAlertSwitch(),
                   const SizedBox(height: 16),
 
                   // 6. Código de Barras / SKU (Asignación automática y escáner claro)

@@ -9,7 +9,13 @@ import '../../team/data/activity_repository.dart';
 import '../models/customer.dart';
 import '../models/customer_payment.dart';
 import '../../sales/models/payment_method.dart';
+import '../../sales/models/transfer_info.dart';
+import '../../business/data/branch_repository.dart';
+import 'branch_debts.dart';
 import '../../../core/utils/business_clock.dart';
+
+/// Ver [CustomerRepository.recordPayment]: «la sede donde se está»
+const String hereBranch = '__aqui__';
 
 class PaymentResult {
   final Customer customer;
@@ -141,6 +147,13 @@ class CustomerRepository {
     required double amount,
     required String paymentMethod, // 'EFECTIVO' | 'TRANSFERENCIA'
     String? notes,
+
+    /// Transferencia (0.18.12): banco y referencia, opcionales
+    TransferInfo? transfer,
+
+    /// Fiados por sede (0.18.12): la deuda de qué sede se paga. Por defecto la sede
+    /// donde se está; null = Principal. La plata entra a la caja de la sede donde se está.
+    String? debtBranchId = hereBranch,
   }) async {
     if (amount <= 0) {
       throw Exception('El monto del abono debe ser mayor a cero.');
@@ -157,8 +170,26 @@ class CustomerRepository {
       throw Exception('El cliente ya se encuentra al día y no tiene deudas pendientes.');
     }
 
+    // Fiados por sede (0.18.12): el abono paga la deuda de una sede. Sin sedes extra,
+    // todo es de la Principal y funciona como siempre
+    final receivedAt = BranchRepository.active;
+    final target = debtBranchId == hereBranch ? receivedAt : debtBranchId;
+    final byBranch = await BranchDebts.ofCustomer(customerId, previousDebt);
+    final owedThere = BranchDebts.inBranch(byBranch, target);
+    if (amount > owedThere + 0.5) {
+      final where = BranchRepository.instance.nameOf(target);
+      throw Exception(owedThere <= 0
+          ? '${customer.name} no debe nada en $where.'
+          : 'En $where debe ${CurrencyFormatter.format(owedThere)}: el abono no puede pasar de ahí.');
+    }
+
     final remainingDebt = max(0.0, previousDebt - amount);
     final now = appNow();
+    final otherBranch = target != receivedAt ? 'Deuda de ${BranchRepository.instance.nameOf(target)}' : null;
+    final cleanNotes = [
+      if (notes?.trim().isNotEmpty == true) notes!.trim(),
+      if (otherBranch != null) otherBranch,
+    ].join(' · ');
 
     final payment = CustomerPayment(
       id: const Uuid().v4(),
@@ -167,7 +198,10 @@ class CustomerRepository {
       amount: amount,
       paymentMethod: paymentMethod,
       date: now,
-      notes: notes?.trim().isNotEmpty == true ? notes!.trim() : null,
+      notes: cleanNotes.isEmpty ? null : cleanNotes,
+      branchId: receivedAt,
+      transferBank: paymentMethod == PaymentMethod.transfer ? transfer?.bank : null,
+      transferRef: paymentMethod == PaymentMethod.transfer ? transfer?.ref : null,
     );
 
     await db.transaction((txn) async {
@@ -183,12 +217,13 @@ class CustomerRepository {
         where: 'id = ?',
         whereArgs: [customerId],
       );
+      await BranchDebts.add(txn, businessId: businessId, customerId: customerId, branchId: target, delta: -amount);
     });
 
     final updatedCustomer = customer.copyWith(debtBalance: remainingDebt);
 
     // Restar el abono en la nube por diferencia: no pisa fiados de otros dispositivos
-    SupabaseService.instance.adjustCustomerDebtInCloud(customerId, -(previousDebt - remainingDebt));
+    SupabaseService.instance.adjustCustomerDebtInCloud(customerId, -(previousDebt - remainingDebt), branchId: target);
     ActivityRepository.instance.log(
       businessId: businessId,
       action: ActivityAction.debtPayment,

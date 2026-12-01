@@ -1,7 +1,9 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../business/data/branch_repository.dart';
 import '../../cash/data/cash_register_repository.dart';
+import '../../customers/data/branch_debts.dart';
 import '../../sales/data/sales_repository.dart';
 import '../../store/data/store_orders_repository.dart';
 import '../../services/data/appointments_repository.dart';
@@ -190,11 +192,20 @@ class HomeRepository {
       WHERE c.business_id = ? AND c.debt_balance > 0
       ORDER BY c.debt_balance DESC
     ''', [businessId]);
+    // 0.18.13: lo que se debe en la sede elegida, como Clientes y fiados; con «Todas
+    // las sedes», el total del negocio
+    final extras = BranchRepository.instance.viewAll.value ? null : await BranchDebts.extrasOf(businessId);
     var debtTotal = 0.0;
+    var debtCustomers = 0;
     final overdue = <AttentionItem>[];
     for (final r in debtRows) {
-      final amount = (r['debt_balance'] as num?)?.toDouble() ?? 0;
+      final total = (r['debt_balance'] as num?)?.toDouble() ?? 0;
+      final amount = extras == null
+          ? total
+          : BranchDebts.split(total, extras['${r['id']}'] ?? const {})[BranchRepository.active] ?? 0;
+      if (amount <= 0) continue;
       debtTotal += amount;
+      debtCustomers++;
       final lastPayment = DateTime.tryParse('${r['last_payment']}');
       final since = lastPayment ?? DateTime.tryParse('${r['first_credit']}') ?? DateTime.tryParse('${r['created_at']}');
       if (since == null) continue;
@@ -288,7 +299,7 @@ class HomeRepository {
       monthProfit: monthProfit,
       prevMonthProfit: prevProfit > 0 ? prevProfit : null,
       debtTotal: debtTotal,
-      debtCustomers: debtRows.length,
+      debtCustomers: debtCustomers,
       overdueCustomers: overdue.length,
       restockCount: stockRows.length,
       outOfStockCount: out.length,

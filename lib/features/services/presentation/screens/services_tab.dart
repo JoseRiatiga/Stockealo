@@ -4,6 +4,7 @@ import '../../../../core/design/app_card.dart';
 import '../../../../core/design/content_width.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/widgets/app_toast.dart';
+import '../../../business/data/branch_repository.dart';
 import '../../../business/models/business.dart';
 import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
@@ -128,29 +129,37 @@ class _ServicesTabState extends State<ServicesTab> {
             ),
           ),
           Expanded(
-            child: switch (_section) {
+            // Servicios por sede (0.18.13): al cambiar de sede (o «Todas las sedes») cada
+            // sección se vuelve a cargar con lo de esa sede
+            child: ListenableBuilder(
+              listenable: BranchRepository.instance,
+              builder: (context, _) {
+                final at = '${BranchRepository.active}-${BranchRepository.instance.viewAll.value}';
+                return switch (_section) {
               ServicesSection.board => ServiceBoardView(
-                  key: ValueKey('board-${b.id}'),
+                  key: ValueKey('board-${b.id}-$at'),
                   business: b,
                   template: template,
                   onOpenAttendance: () => setState(() => _section = ServicesSection.employees),
                 ),
               ServicesSection.agenda => AgendaView(
-                  key: ValueKey('agenda-${b.id}'),
+                  key: ValueKey('agenda-${b.id}-$at'),
                   business: b,
                   onOpenBoard: () => setState(() => _section = ServicesSection.board),
                 ),
               ServicesSection.employees => EmployeesView(
-                  key: ValueKey('employees-${b.id}'),
+                  key: ValueKey('employees-${b.id}-$at'),
                   business: b,
                   canEdit: _canConfigure,
                   onOpenCommissions: _canCommissions ? () => setState(() => _section = ServicesSection.commissions) : null,
                 ),
-              ServicesSection.history => HistoryView(key: ValueKey('history-${b.id}'), business: b, template: template),
-              ServicesSection.commissions => CommissionsView(key: ValueKey('commissions-${b.id}'), business: b),
-              ServicesSection.messages => MessagesView(key: ValueKey('messages-${b.id}'), business: b, template: template),
-              ServicesSection.catalog => CatalogView(key: ValueKey('catalog-${b.id}'), business: b, template: template),
-            },
+              ServicesSection.history => HistoryView(key: ValueKey('history-${b.id}-$at'), business: b, template: template),
+              ServicesSection.commissions => CommissionsView(key: ValueKey('commissions-${b.id}-$at'), business: b),
+              ServicesSection.messages => MessagesView(key: ValueKey('messages-${b.id}-$at'), business: b, template: template),
+              ServicesSection.catalog => CatalogView(key: ValueKey('catalog-${b.id}-$at'), business: b, template: template),
+                };
+              },
+            ),
           ),
         ],
       ),

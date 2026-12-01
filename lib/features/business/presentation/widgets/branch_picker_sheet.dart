@@ -82,6 +82,50 @@ class BranchPickerSheet {
         await repo.choose(result);
     }
   }
+
+  /// Elegir la sede donde trabaja una persona (trasladar): Equipo y Servicios › Empleados
+  /// usan esta misma ventana. Devuelve la sede elegida (null = Principal) en un
+  /// registro, o null si se canceló o se eligió la misma. [notes]: avisos antes de guardar.
+  static Future<({String? id})?> chooseWorkplace(BuildContext context,
+      {required String title, required String? current, List<String> notes = const []}) async {
+    final branches = BranchRepository.instance;
+    final options = <String?, String>{
+      // «Principal (Principal)» repetía el nombre (como en el selector de sede, 0.18.1)
+      null: branches.mainName == BranchRepository.mainDefaultName ? branches.mainName : '${branches.mainName} · Principal',
+      for (final b in branches.openBranches) b.id: b.name,
+    };
+    String? picked = current;
+    final ok = await AppDialog.show<bool>(
+      context: context,
+      title: title,
+      content: StatefulBuilder(
+        builder: (ctx, set) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            RadioGroup<String?>(
+              groupValue: picked,
+              onChanged: (v) => set(() => picked = v),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                for (final e in options.entries)
+                  RadioListTile<String?>(value: e.key, title: Text(e.value), contentPadding: EdgeInsets.zero),
+              ]),
+            ),
+            for (final n in notes) ...[
+              const SizedBox(height: AppSpace.xs),
+              Text(n, style: AppText.caption(ctx)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        Builder(builder: (ctx) => TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar'))),
+        Builder(builder: (ctx) => FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Guardar'))),
+      ],
+    );
+    if (ok != true || picked == current) return null;
+    return (id: picked);
+  }
 }
 
 /// «Todas las sedes» es solo para mirar (0.18.1): en Vender y Caja, en vez de «Abrir

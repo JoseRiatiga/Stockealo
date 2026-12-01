@@ -159,7 +159,8 @@ class _StorePageState extends State<StorePage> {
     final now = DateTime.now();
     // Un día de margen a cada lado: el negocio puede estar en otra zona (0.16.9)
     final from = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1));
-    final booking = await BookingService.instance.get(slug, from: from, to: from.add(const Duration(days: 17)));
+    final booking = await BookingService.instance
+        .get(slug, from: from, to: from.add(const Duration(days: 17)), branchId: _branchId);
     if (mounted) setState(() => _booking = booking);
   }
 
@@ -169,7 +170,8 @@ class _StorePageState extends State<StorePage> {
     await AppSidePanel.show<void>(
       context: _themed ?? context,
       title: 'Reservar una cita',
-      subtitle: store.businessName,
+      // Con sedes, la cita es de la sede que se mira (0.18.13)
+      subtitle: store.hasBranches ? '${store.businessName} · ${store.branchOf(_branchId).name}' : store.businessName,
       builder: (_) => BookingPanel(store: store, booking: booking),
     );
     _loadBooking(store.slug);
@@ -214,7 +216,6 @@ class _StorePageState extends State<StorePage> {
       final maintenanceFuture = (widget.maintenanceLoader ?? StorePage._serverMaintenance)();
       final store = await (widget.loader ?? OnlineStoreService.instance.getPublic)(slug);
       final maintenance = await maintenanceFuture;
-      if (store != null && widget.loader == null) _loadBooking(slug);
       if (store != null) _countVisit(store);
       if (mounted) {
         setState(() {
@@ -227,6 +228,8 @@ class _StorePageState extends State<StorePage> {
           if (store != null && store.hasBranches) _branchId = store.branchOf(savedStoreBranch(slug)).id;
         });
       }
+      // Después de elegir la sede: la reserva es de esa sede (0.18.13)
+      if (store != null && widget.loader == null) _loadBooking(slug);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -302,6 +305,8 @@ class _StorePageState extends State<StorePage> {
       _branchId = id;
     });
     saveStoreBranch(store.slug, id);
+    // Las reservas también son de la sede (0.18.13)
+    if (widget.loader == null) _loadBooking(store.slug);
   }
 
   /// «Estás viendo: Norte ▾», su dirección, su teléfono y «Cómo llegar» (0.18.3); si

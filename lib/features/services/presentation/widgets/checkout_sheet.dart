@@ -187,8 +187,8 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
             amount: _depositValue,
             paymentMethod: 'EFECTIVO',
             notes: 'Abono al cobrar ${widget.order.title}',
-            // Servicios todavía es de la Principal (Servicios por sede: 0.18.13)
-            debtBranchId: null,
+            // Servicios por sede (0.18.13): el abono es de la sede del trabajo
+            debtBranchId: widget.order.branchId,
           );
         }
       }

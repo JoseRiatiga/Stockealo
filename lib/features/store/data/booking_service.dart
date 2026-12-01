@@ -26,7 +26,11 @@ class PublicBooking {
   /// con la del celular de quien reserva. null = la del equipo (nube sin actualizar)
   final String? zone;
 
-  const PublicBooking({required this.services, required this.staff, this.schedule, this.busy = const [], this.zone});
+  /// Sede de la reserva (0.18.13); null o '' = Principal
+  final String? branchId;
+
+  const PublicBooking(
+      {required this.services, required this.staff, this.schedule, this.busy = const [], this.zone, this.branchId});
 
   /// Ahora, con la hora del negocio
   DateTime get now => BusinessClock.wallOf(DateTime.now(), zone: zone);
@@ -38,6 +42,7 @@ class PublicBooking {
     final zone = j['time_zone'] as String?;
     return PublicBooking(
         zone: zone,
+        branchId: j['branch_id'] as String?,
         services: [
           for (final s in (j['services'] as List? ?? const []))
             BookableService(
@@ -95,8 +100,9 @@ class BookingService {
 
   SupabaseClient? get _client => SupabaseService.instance.client;
 
-  /// null si el negocio no recibe reservas (sin Pro Servicios o tienda apagada)
-  Future<PublicBooking?> get(String slug, {required DateTime from, required DateTime to}) async {
+  /// null si el negocio no recibe reservas (sin Pro Servicios o tienda apagada).
+  /// [branchId]: sede que mira quien reserva (0.18.13); vacío = Principal.
+  Future<PublicBooking?> get(String slug, {required DateTime from, required DateTime to, String? branchId}) async {
     final client = _client;
     if (client == null) return null;
     try {
@@ -104,6 +110,8 @@ class BookingService {
         'p_slug': slug,
         'p_from': from.toUtc().toIso8601String(),
         'p_to': to.toUtc().toIso8601String(),
+        // Solo con una sede extra: así la Principal funciona también con la nube vieja
+        if ((branchId ?? '').isNotEmpty) 'p_branch_id': branchId,
       });
       return data == null ? null : PublicBooking.fromJson(Map<String, dynamic>.from(data as Map));
     } catch (e) {
@@ -120,6 +128,7 @@ class BookingService {
     String? staffId,
     required DateTime startsAt,
     String? note,
+    String? branchId,
   }) async {
     final client = _client;
     if (client == null) throw const BookingException('No hay conexión. Inténtalo de nuevo.');
@@ -132,6 +141,7 @@ class BookingService {
         'p_staff_id': staffId,
         'p_starts_at': startsAt.toUtc().toIso8601String(),
         'p_note': note?.trim(),
+        if ((branchId ?? '').isNotEmpty) 'p_branch_id': branchId,
       });
     } on PostgrestException catch (e) {
       final m = e.message;
@@ -140,6 +150,9 @@ class BookingService {
         _ when m.contains('past_time') => 'Esa hora ya pasó. Elige otra.',
         _ when m.contains('phone_required') => 'Escribe tu celular para confirmarte la cita.',
         _ when m.contains('name_required') => 'Escribe tu nombre.',
+        _ when m.contains('staff_not_found') || m.contains('services_required') =>
+          'Ese servicio o esa persona ya no está en esta sede. Elige otra opción.',
+        _ when m.contains('branch_not_found') => 'Esa sede ya no recibe reservas.',
         _ => 'No se pudo pedir la cita. Inténtalo de nuevo.',
       });
     }

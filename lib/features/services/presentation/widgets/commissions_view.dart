@@ -7,6 +7,7 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../business/models/business.dart';
 import '../../data/commissions_repository.dart';
+import '../../../business/data/branch_repository.dart';
 import '../../data/services_repository.dart';
 import '../../models/commission_models.dart';
 import '../../models/service_models.dart';
@@ -66,7 +67,7 @@ class _CommissionsViewState extends State<CommissionsView> {
     final results = await Future.wait([
       _repo.pending(widget.business.id, from: from, to: to),
       _repo.payouts(widget.business.id, limit: 20),
-      ServicesRepository.instance.getStaff(widget.business.id, includeInactive: true),
+      ServicesRepository.instance.getStaff(widget.business.id, includeInactive: true, where: StaffWhere.all),
     ]);
     if (!mounted) return;
     setState(() {
@@ -80,10 +81,18 @@ class _CommissionsViewState extends State<CommissionsView> {
   String _name(String id) => _staff[id]?.name ?? 'Persona eliminada';
 
   Future<void> _pay(StaffEarnings e) async {
+    // Servicios por sede (0.18.13): con «Todas las sedes» se mira; se paga en cada sede
+    if (BranchRepository.instance.viewAll.value) {
+      AppToast.showWarning(context, 'Para pagar, elige la sede donde se ganó. «Todas las sedes» es solo para mirar.');
+      return;
+    }
     final name = _name(e.staffId);
-    // Alquiler de silla (0.14.0): se descuenta de lo que le toca
+    // Alquiler de silla (0.14.0): se descuenta de lo que le toca, una sola vez, en la
+    // sede donde trabaja ahora (0.18.13)
     final renter = _staff[e.staffId];
-    final rent = renter == null ? (periods: 0, amount: 0.0) : CommissionsRepository.chairRentFor(renter, e);
+    final rent = renter == null || renter.branchId != BranchRepository.active
+        ? (periods: 0, amount: 0.0)
+        : CommissionsRepository.chairRentFor(renter, e);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AppDialog(

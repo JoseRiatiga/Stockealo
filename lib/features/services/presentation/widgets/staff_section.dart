@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import '../../../../core/design/app_card.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/widgets/app_toast.dart';
+import '../../../business/data/branch_repository.dart';
 import '../../../business/models/business.dart';
+import '../../../business/presentation/widgets/branch_picker_sheet.dart';
+import '../../../../core/utils/currency_formatter.dart';
 import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
 import '../../models/work_schedule.dart';
@@ -36,7 +39,7 @@ class _StaffSectionState extends State<StaffSection> {
   }
 
   Future<void> _load() async {
-    final staff = await _repo.getStaff(widget.business.id, includeInactive: true);
+    final staff = await _repo.getStaff(widget.business.id, includeInactive: true, where: StaffWhere.viewed);
     final services = await _repo.getServices(widget.business.id);
     if (!mounted) return;
     setState(() {
@@ -104,6 +107,7 @@ class _StaffSectionState extends State<StaffSection> {
                       Text(
                         [
                           if (!s.isActive) 'Ya no trabaja aquí',
+                          if (BranchRepository.instance.hasBranches) BranchRepository.instance.nameOf(s.branchId),
                           if ((_servicesOf[s.id] ?? const []).isEmpty)
                             'Sin servicios asignados'
                           else
@@ -141,7 +145,7 @@ class StaffEditor extends StatefulWidget {
   static Future<bool> show(BuildContext context, {required Business business, StaffMember? person}) async {
     // Plan gratis: hasta 3 empleados activos
     if (person == null && !ProService.instance.status.value.services) {
-      final active = (await ServicesRepository.instance.getStaff(business.id)).where((s) => s.isActive).length;
+      final active = (await ServicesRepository.instance.getStaff(business.id, where: StaffWhere.all)).where((s) => s.isActive).length;
       if (active >= freeLimit) {
         if (context.mounted) {
           AppToast.showWarning(context,
@@ -191,6 +195,51 @@ class _StaffEditorState extends State<StaffEditor> {
     if (picked != null && mounted) setState(() => _schedule = picked.isEmpty ? null : picked);
   }
 
+  /// Trasladar a otra sede (0.18.13; solo dueño y administradores). Se guarda de una
+  /// vez y cierra la hoja.
+  Future<void> _transfer() async {
+    final person = widget.person!;
+    final repo = ServicesRepository.instance;
+    final check = await repo.checkTransfer(person);
+    if (!mounted) return;
+    if (check.working) {
+      // En ventana: un aviso abajo quedaba tapado por esta hoja (prueba en Chrome)
+      await AppDialog.show<void>(
+        context: context,
+        icon: Icons.info_outline,
+        title: 'Todavía no se puede trasladar',
+        subtitle: '${person.name} está haciendo un servicio: termínalo o pásaselo a otra persona primero.',
+        actions: [
+          Builder(builder: (ctx) => FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Entendido'))),
+        ],
+      );
+      return;
+    }
+    final here = BranchRepository.instance.nameOf(person.branchId);
+    final choice = await BranchPickerSheet.chooseWorkplace(
+      context,
+      title: 'Sede de ${person.name}',
+      current: person.branchId,
+      notes: [
+        if (check.unpaid > 0) 'Tiene ${CurrencyFormatter.format(check.unpaid)} sin pagar en $here. Se le pagan allá.',
+        if (check.appointments > 0)
+          '${check.appointments == 1 ? 'Su cita' : 'Sus ${check.appointments} citas'} en $here '
+              '${check.appointments == 1 ? 'queda' : 'quedan'} para «cualquiera».',
+        if ((person.memberEmail ?? '').isNotEmpty) 'Su cuenta en la app pasa con ella a la misma sede.',
+      ],
+    );
+    if (choice == null || !mounted) return;
+    try {
+      await repo.transferStaff(person, choice.id);
+    } on StateError catch (e) {
+      if (mounted) AppToast.showWarning(context, e.message);
+      return;
+    }
+    if (!mounted) return;
+    AppToast.showSuccess(context, '${person.name} ahora trabaja en ${BranchRepository.instance.nameOf(choice.id)}.');
+    Navigator.pop(context, true);
+  }
+
   @override
   void dispose() {
     for (final c in [_name, _phone, _document, _rent]) {
@@ -223,6 +272,7 @@ class _StaffEditorState extends State<StaffEditor> {
       schedule: _schedule?.encode(),
       chairRent: _rents ? double.tryParse(_rent.text.trim()) : null,
       rentPeriod: _rents ? _period : null,
+      branchId: base.branchId,
       createdAt: base.createdAt,
       updatedAt: DateTime.now(),
     ));
@@ -252,6 +302,17 @@ class _StaffEditorState extends State<StaffEditor> {
             controller: _document,
             decoration: const InputDecoration(labelText: 'Documento (opcional)'),
           ),
+          // Sede (0.18.13): se traslada con su botón; solo dueño y administradores
+          if (widget.person != null && BranchRepository.instance.hasBranches)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.place_outlined),
+              title: const Text('Sede'),
+              subtitle: Text(BranchRepository.instance.nameOf(widget.person!.branchId)),
+              trailing: BranchRepository.instance.canSwitch
+                  ? TextButton(onPressed: _saving ? null : _transfer, child: const Text('Trasladar'))
+                  : null,
+            ),
           // Horario propio: Pro Servicios
           if (ProService.instance.status.value.services) ListTile(
             contentPadding: EdgeInsets.zero,

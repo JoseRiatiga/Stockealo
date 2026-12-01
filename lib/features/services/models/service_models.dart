@@ -54,6 +54,17 @@ class ShopService {
   /// ¿Este empleado puede hacerlo?
   bool doneBy(String staffId) => staffIds.isEmpty || staffIds.contains(staffId);
 
+  /// El servicio como se cobra en una sede extra (0.18.13): su precio propio y, si
+  /// el servicio tiene precio por tipo de vehículo, el de cada tipo. Sin [own] es el
+  /// del negocio. Un tipo sin precio propio sigue con el del negocio.
+  ShopService inBranch(BranchServicePrice? own) {
+    if (own == null) return this;
+    return copyWith(
+      price: own.price,
+      prices: prices.isEmpty ? null : {for (final e in prices.entries) e.key: own.prices[e.key] ?? e.value},
+    );
+  }
+
   ShopService copyWith({
     String? name,
     double? price,
@@ -114,6 +125,29 @@ class ShopService {
       );
 }
 
+/// Precio propio de un servicio en una sede extra y si se ofrece allí (0.18.13).
+/// [price] siempre va lleno (la app 0.18.12 lo lee como número).
+class BranchServicePrice {
+  final double price;
+
+  /// Precio propio por tipo de vehículo (solo los tipos que cambian)
+  final Map<String, double> prices;
+
+  /// false = «No se ofrece en esta sede»
+  final bool offered;
+
+  const BranchServicePrice({required this.price, this.prices = const {}, this.offered = true});
+
+  factory BranchServicePrice.fromMap(Map<String, dynamic> m) => BranchServicePrice(
+        price: (m['price'] as num).toDouble(),
+        prices: {
+          for (final e in Map<String, dynamic>.from(decodeJson(m['prices'], const {}) as Map).entries)
+            if (e.value is num) e.key: (e.value as num).toDouble(),
+        },
+        offered: !(m['is_offered'] == 0 || m['is_offered'] == false),
+      );
+}
+
 /// JSON guardado como texto (en el equipo) o ya decodificado (de la nube)
 dynamic decodeJson(Object? raw, Object fallback) {
   if (raw == null) return fallback;
@@ -153,6 +187,9 @@ class StaffMember {
   /// 'DIA', 'SEMANA' o 'MES'
   final String? rentPeriod;
 
+  /// Sede donde trabaja (0.18.13); null = Principal
+  final String? branchId;
+
   bool get rentsChair => (chairRent ?? 0) > 0;
 
   String get rentPeriodLabel => switch (rentPeriod) { 'DIA' => 'día', 'MES' => 'mes', _ => 'semana' };
@@ -171,6 +208,7 @@ class StaffMember {
     this.schedule,
     this.chairRent,
     this.rentPeriod,
+    this.branchId,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -191,6 +229,8 @@ class StaffMember {
     DateTime? updatedAt,
     String? schedule,
     bool clearSchedule = false,
+    String? branchId,
+    bool mainBranch = false,
   }) =>
       StaffMember(
         id: id,
@@ -204,6 +244,7 @@ class StaffMember {
         schedule: clearSchedule ? null : (schedule ?? this.schedule),
         chairRent: chairRent,
         rentPeriod: rentPeriod,
+        branchId: mainBranch ? null : (branchId ?? this.branchId),
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
       );
@@ -220,6 +261,7 @@ class StaffMember {
         'schedule': schedule,
         'chair_rent': chairRent,
         'rent_period': rentPeriod,
+        'branch_id': branchId,
         'created_at': createdAt.toIso8601String(),
         'updated_at': updatedAt.toIso8601String(),
       };
@@ -236,6 +278,7 @@ class StaffMember {
         schedule: m['schedule'] as String?,
         chairRent: (m['chair_rent'] as num?)?.toDouble(),
         rentPeriod: m['rent_period'] as String?,
+        branchId: m['branch_id'] as String?,
         createdAt: DateTime.tryParse(m['created_at'] as String? ?? '') ?? DateTime.now(),
         updatedAt: DateTime.tryParse(m['updated_at'] as String? ?? '') ?? DateTime.now(),
       );
@@ -376,6 +419,9 @@ class WorkOrder {
   /// Taller, servicio técnico y lavandería (0.14.0): estado propio, entrega,
   /// presupuesto, fotos, accesorios y garantía
   final OrderExtra extra;
+
+  /// Sede del trabajo (0.18.13); null = Principal. Su cobro, propina y comisiones van ahí.
+  final String? branchId;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -399,6 +445,7 @@ class WorkOrder {
     this.saleIds = const [],
     this.createdBy,
     this.extra = OrderExtra.none,
+    this.branchId,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -490,6 +537,7 @@ class WorkOrder {
         createdAt: createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
         extra: extra ?? this.extra,
+        branchId: branchId,
       );
 
   Map<String, dynamic> toMap() => {
@@ -512,6 +560,7 @@ class WorkOrder {
         'sale_ids': jsonEncode(saleIds),
         'extra': extra.isEmpty ? null : jsonEncode(extra.toJson()),
         'created_by': createdBy,
+        'branch_id': branchId,
         'created_at': createdAt.toIso8601String(),
         'updated_at': updatedAt.toIso8601String(),
       };
@@ -556,6 +605,7 @@ class WorkOrder {
       saleIds: [for (final s in sales) s.toString()],
       createdBy: m['created_by'] as String?,
       extra: OrderExtra.fromJson(_json(m['extra'], const {})),
+      branchId: m['branch_id'] as String?,
       createdAt: DateTime.tryParse(m['created_at'] as String? ?? '') ?? DateTime.now(),
       updatedAt: DateTime.tryParse(m['updated_at'] as String? ?? '') ?? DateTime.now(),
     );
@@ -580,6 +630,10 @@ class StaffAttendance {
 
   /// Pausas del día; la última sin fin es una pausa en curso
   final List<(DateTime, DateTime?)> pauses;
+
+  /// Sede donde marcó (0.18.13); null = Principal. Una sola asistencia por persona y día:
+  /// si la trasladan ese día, se va con ella.
+  final String? branchId;
   final DateTime updatedAt;
 
   const StaffAttendance({
@@ -591,6 +645,7 @@ class StaffAttendance {
     this.arrivedAt,
     this.leftAt,
     this.pauses = const [],
+    this.branchId,
     required this.updatedAt,
   });
 
@@ -611,6 +666,8 @@ class StaffAttendance {
     bool clearLeft = false,
     List<(DateTime, DateTime?)>? pauses,
     DateTime? updatedAt,
+    String? branchId,
+    bool mainBranch = false,
   }) =>
       StaffAttendance(
         id: id,
@@ -621,6 +678,7 @@ class StaffAttendance {
         arrivedAt: arrivedAt ?? this.arrivedAt,
         leftAt: clearLeft ? null : (leftAt ?? this.leftAt),
         pauses: pauses ?? this.pauses,
+        branchId: mainBranch ? null : (branchId ?? this.branchId),
         updatedAt: updatedAt ?? this.updatedAt,
       );
 
@@ -636,6 +694,7 @@ class StaffAttendance {
           for (final (start, end) in pauses)
             {'start': start.toIso8601String(), if (end != null) 'end': end.toIso8601String()}
         ]),
+        'branch_id': branchId,
         'updated_at': updatedAt.toIso8601String(),
       };
 
@@ -652,6 +711,7 @@ class StaffAttendance {
             if (p is Map && DateTime.tryParse('${p['start']}') != null)
               (DateTime.parse('${p['start']}'), DateTime.tryParse('${p['end']}')),
         ],
+        branchId: m['branch_id'] as String?,
         updatedAt: DateTime.tryParse('${m['updated_at']}') ?? DateTime.now(),
       );
 }

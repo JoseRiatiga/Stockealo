@@ -34,6 +34,9 @@ class Appointment {
   final String source;
   final String? notes;
   final String? workOrderId;
+
+  /// Sede de la cita (0.18.13); null = Principal
+  final String? branchId;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -51,6 +54,7 @@ class Appointment {
     this.source = sourceLocal,
     this.notes,
     this.workOrderId,
+    this.branchId,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -78,20 +82,23 @@ class Appointment {
         _ => status,
       };
 
-  Appointment copyWith({String? status, String? workOrderId, DateTime? startsAt, DateTime? updatedAt}) => Appointment(
+  Appointment copyWith(
+          {String? status, String? workOrderId, DateTime? startsAt, DateTime? updatedAt, bool clearStaff = false}) =>
+      Appointment(
         id: id,
         businessId: businessId,
         customerName: customerName,
         customerPhone: customerPhone,
         serviceIds: serviceIds,
         serviceNames: serviceNames,
-        staffId: staffId,
+        staffId: clearStaff ? null : staffId,
         startsAt: startsAt ?? this.startsAt,
         durationMin: durationMin,
         status: status ?? this.status,
         source: source,
         notes: notes,
         workOrderId: workOrderId ?? this.workOrderId,
+        branchId: branchId,
         createdAt: createdAt,
         updatedAt: updatedAt ?? DateTime.now(),
       );
@@ -111,6 +118,7 @@ class Appointment {
         'source': source,
         'notes': notes,
         'work_order_id': workOrderId,
+        'branch_id': branchId,
         'created_at': createdAt.toIso8601String(),
         'updated_at': updatedAt.toIso8601String(),
       };
@@ -138,6 +146,7 @@ class Appointment {
       source: m['source'] as String? ?? sourceLocal,
       notes: m['notes'] as String?,
       workOrderId: m['work_order_id'] as String?,
+      branchId: m['branch_id'] as String?,
       createdAt: when(m['created_at']),
       updatedAt: when(m['updated_at']),
     );

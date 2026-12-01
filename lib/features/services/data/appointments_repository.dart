@@ -3,6 +3,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../business/data/branch_repository.dart';
 import '../models/appointment.dart';
 import '../models/service_models.dart';
 import 'services_repository.dart';
@@ -10,6 +11,7 @@ import '../../../core/utils/business_clock.dart';
 
 /// La agenda de citas (0.14.0). Se guarda en el equipo y se sube a la nube
 /// (tabla `appointments`). Cuando el cliente llega, la cita pasa al tablero.
+/// Servicios por sede (0.18.13): cada sede tiene su agenda (branch_id vacío = Principal).
 class AppointmentsRepository {
   AppointmentsRepository._();
   static final AppointmentsRepository instance = AppointmentsRepository._();
@@ -37,8 +39,11 @@ class AppointmentsRepository {
         final exists = await db.query('appointments', columns: ['id'], where: 'id = ?', whereArgs: [a.id], limit: 1);
         if (exists.isNotEmpty) continue;
         await db.insert('appointments', a.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
-        onNewBooking?.call(a);
-        added++;
+        // Avisa solo de las reservas de la sede elegida (o de todas con «Todas las sedes»)
+        if (BranchRepository.instance.viewAll.value || a.branchId == BranchRepository.active) {
+          onNewBooking?.call(a);
+          added++;
+        }
       }
       return added;
     } catch (_) {
@@ -53,6 +58,7 @@ class AppointmentsRepository {
       businessId: businessId,
       customerName: '',
       startsAt: startsAt,
+      branchId: BranchRepository.active,
       createdAt: now,
       updatedAt: now,
     );
@@ -65,20 +71,26 @@ class AppointmentsRepository {
     final to = from.add(const Duration(days: 1));
     final rows = await db.query(
       'appointments',
-      where: 'business_id = ? AND starts_at >= ? AND starts_at < ?',
+      where: 'business_id = ? AND starts_at >= ? AND starts_at < ?${BranchRepository.here()}',
       // El día del negocio, en hora real (0.16.9)
-      whereArgs: [businessId, BusinessClock.instantOf(from).toIso8601String(), BusinessClock.instantOf(to).toIso8601String()],
+      whereArgs: [
+        businessId,
+        BusinessClock.instantOf(from).toIso8601String(),
+        BusinessClock.instantOf(to).toIso8601String(),
+        ...BranchRepository.hereArgs(),
+      ],
       orderBy: 'starts_at ASC',
     );
     return [for (final r in rows) Appointment.fromMap(r)];
   }
 
-  /// Reservas en línea que esperan que el negocio las confirme
+  /// Reservas en línea que esperan que el negocio las confirme (de la sede elegida, o
+  /// de todas con «Todas las sedes»)
   Future<int> pendingCount(String businessId) async {
     final db = await _db.database;
     return Sqflite.firstIntValue(await db.rawQuery(
-          'SELECT COUNT(*) FROM appointments WHERE business_id = ? AND status = ? AND starts_at >= ?',
-          [businessId, Appointment.pending, DateTime.now().toUtc().toIso8601String()],
+          'SELECT COUNT(*) FROM appointments WHERE business_id = ? AND status = ? AND starts_at >= ?${BranchRepository.scope()}',
+          [businessId, Appointment.pending, DateTime.now().toUtc().toIso8601String(), ...BranchRepository.scopeArgs()],
         )) ??
         0;
   }
@@ -107,7 +119,7 @@ class AppointmentsRepository {
   /// Llegó el cliente: la cita se vuelve una orden en el tablero, con sus servicios
   Future<WorkOrder> arrive(Appointment a, {DateTime? now}) async {
     final services = ServicesRepository.instance;
-    final all = await services.getServices(a.businessId);
+    final all = await services.servicesHere(a.businessId);
     final lines = [
       for (final id in a.serviceIds)
         for (final s in all.where((s) => s.id == id))

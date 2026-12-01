@@ -10,6 +10,7 @@ import '../../business/models/business.dart';
 import '../models/business_member.dart';
 import 'activity_repository.dart';
 import '../../../core/permissions/permissions.dart';
+import '../../services/data/services_repository.dart';
 import '../../services/models/work_schedule.dart';
 import '../../../core/utils/business_clock.dart';
 
@@ -195,8 +196,17 @@ class TeamRepository {
   }
 
   /// Horario de acceso de una persona (0.15.0); null = sin horario
-  /// Sede donde trabaja la persona (0.18.0; null = Principal)
+  /// Sede donde trabaja la persona (0.18.0; null = Principal). Si también hace
+  /// servicios (0.18.13), su ficha de Servicios pasa con ella: un solo traslado.
+  /// Lanza [StateError] si está haciendo un servicio.
   Future<void> setMemberBranch(BusinessMember member, String? branchId) async {
+    final working = await ServicesRepository.instance.linkedStaffWorking(member.businessId, member.email);
+    if (working != null) {
+      throw StateError('$working está haciendo un servicio: termínalo o pásaselo a otra persona primero.');
+    }
+    // La persona de Servicios vinculada y esta cuenta se mueven juntas (una transacción)
+    // (si ya estaba allá, abajo igual queda la cuenta en esa sede)
+    await ServicesRepository.instance.transferLinkedStaff(member.businessId, member.email, branchId);
     final db = await _dbProvider.database;
     await db.update('business_members', {'branch_id': branchId}, where: 'id = ?', whereArgs: [member.id]);
     SupabaseService.instance.setMemberBranchInCloud(member.id, branchId);

@@ -270,20 +270,18 @@ class CashRegisterRepository {
       if (method == _cash) cashPayments += amount;
     }
 
-    // Propinas cobradas en efectivo (trabajos de servicios entregados en el turno)
+    // Propinas cobradas en efectivo (trabajos de servicios entregados en el turno), de
+    // la sede de esta caja (Servicios por sede, 0.18.13: antes solo la Principal)
     var tipsIn = 0.0;
-    // Propinas de Servicios: por ahora solo en la Principal (Servicios por sede, 0.18.3)
-    if (branch == null) {
-      try {
-        final tips = await db.rawQuery('''
-          SELECT COALESCE(SUM(tip), 0) AS amount FROM work_orders
-          WHERE business_id = ? AND payment_method = ? AND status = 'ENTREGADA' AND tip > 0
-            AND updated_at >= ? AND updated_at <= ?
-        ''', [biz, _cash, from, to]);
-        tipsIn = (tips.first['amount'] as num).toDouble();
-      } on DatabaseException {
-        tipsIn = 0;
-      }
+    try {
+      final tips = await db.rawQuery('''
+        SELECT COALESCE(SUM(tip), 0) AS amount FROM work_orders
+        WHERE business_id = ? AND payment_method = ? AND status = 'ENTREGADA' AND tip > 0
+          AND updated_at >= ? AND updated_at <= ? AND $branchWhere
+      ''', [biz, _cash, from, to, if (branch != null) branch]);
+      tipsIn = (tips.first['amount'] as num).toDouble();
+    } on DatabaseException {
+      tipsIn = 0;
     }
 
     // Entradas y salidas a mano

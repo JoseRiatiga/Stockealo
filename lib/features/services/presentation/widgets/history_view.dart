@@ -39,7 +39,7 @@ class _HistoryViewState extends State<HistoryView> {
   @override
   void initState() {
     super.initState();
-    _repo.getStaff(widget.business.id, includeInactive: true).then((list) {
+    _repo.getStaff(widget.business.id, includeInactive: true, where: StaffWhere.all).then((list) {
       if (mounted) setState(() => _staffNames = {for (final s in list) s.id: s.name});
     });
     _search('');

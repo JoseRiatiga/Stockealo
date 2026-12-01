@@ -6,8 +6,12 @@ import '../../../../core/design/content_width.dart';
 import '../../../../core/design/primary_action_button.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/design/app_dialog.dart';
 import '../../../../core/widgets/app_toast.dart';
+import '../../../business/data/branch_prices.dart';
+import '../../../business/data/branch_repository.dart';
 import '../../../business/models/business.dart';
+import '../../../team/data/activity_repository.dart';
 import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
 
@@ -40,7 +44,7 @@ class _CatalogViewState extends State<CatalogView> {
   Future<void> _load() async {
     final results = await Future.wait([
       _repo.getServices(widget.business.id, includeInactive: true),
-      _repo.getStaff(widget.business.id),
+      _repo.getStaff(widget.business.id, where: StaffWhere.all),
     ]);
     if (!mounted) return;
     setState(() {
@@ -138,6 +142,189 @@ class _CatalogViewState extends State<CatalogView> {
           bottom: MediaQuery.of(context).padding.bottom + AppSpace.lg,
           child: PrimaryActionButton(label: 'Nuevo servicio', onPressed: () => _edit()),
         ),
+      ],
+    );
+  }
+}
+
+/// «Precio en cada sede» de un servicio (0.18.13). Por defecto cada sede cobra el
+/// precio del negocio; a una sede extra se le puede poner precio propio (también por
+/// tipo de vehículo) o apagar el servicio («No se ofrece en esta sede»). La Principal
+/// usa siempre el precio del negocio. Se guarda al tocar «Guardar» en cada sede.
+class BranchServicePrices extends StatefulWidget {
+  final ShopService service;
+  final ServiceTemplate template;
+
+  const BranchServicePrices({super.key, required this.service, required this.template});
+
+  @override
+  State<BranchServicePrices> createState() => _BranchServicePricesState();
+}
+
+class _BranchServicePricesState extends State<BranchServicePrices> {
+  Map<String, BranchServicePrice> _own = const {};
+
+  ShopService get _s => widget.service;
+  bool get _byKind => widget.template.usesVehicleKinds && _s.prices.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final own = await BranchPrices.ofService(_s.id);
+    if (mounted) setState(() => _own = own);
+  }
+
+  String _priceText(ShopService s) {
+    if (!_byKind) return CurrencyFormatter.format(s.price);
+    return [
+      for (final k in widget.template.vehicleKinds)
+        if (s.priceFor(k.code) case final p?) '${k.label} ${CurrencyFormatter.format(p)}',
+    ].join(' · ');
+  }
+
+  static String _num(double? v) => v == null || v == 0 ? '' : v.toStringAsFixed(v % 1 == 0 ? 0 : 1);
+
+  Future<void> _edit(String branchId, String branchName) async {
+    final own = _own[branchId];
+    var offered = own?.offered ?? true;
+    final single = TextEditingController(text: own == null ? '' : _num(own.price == _s.price ? null : own.price));
+    final kinds = {
+      for (final k in widget.template.vehicleKinds)
+        if (_byKind && _s.prices.containsKey(k.code)) k: TextEditingController(text: _num(own?.prices[k.code])),
+    };
+    // 'guardar', 'negocio' o null. La ventana va en el navegador raíz: la hoja del
+    // servicio está abierta debajo y un pop normal la cerraba
+    final action = await AppDialog.show<String>(
+      context: context,
+      icon: Icons.sell_outlined,
+      title: '${_s.name} en $branchName',
+      subtitle: 'Vacío = cobra el precio del negocio (${_priceText(_s)}).',
+      content: StatefulBuilder(
+        builder: (ctx, set) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: offered,
+              onChanged: (v) => set(() => offered = v),
+              title: const Text('Se ofrece en esta sede'),
+            ),
+            if (offered && kinds.isEmpty)
+              TextField(
+                controller: single,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(labelText: 'Precio propio', prefixText: '\$ '),
+              ),
+            if (offered)
+              for (final e in kinds.entries) ...[
+                const SizedBox(height: AppSpace.xs),
+                TextField(
+                  controller: e.value,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: InputDecoration(
+                      labelText: '${e.key.label} (negocio ${CurrencyFormatter.format(_s.prices[e.key.code]!)})',
+                      prefixText: '\$ '),
+                ),
+              ],
+          ],
+        ),
+      ),
+      actions: [
+        if (own != null)
+          TextButton(
+              onPressed: () => Navigator.of(context, rootNavigator: true).pop('negocio'),
+              child: const Text('Como el negocio')),
+        FilledButton(onPressed: () => Navigator.of(context, rootNavigator: true).pop('guardar'), child: const Text('Guardar')),
+      ],
+    );
+    final price = double.tryParse(single.text.trim()) ?? 0;
+    final prices = <String, double>{
+      for (final e in kinds.entries)
+        if ((double.tryParse(e.value.text.trim()) ?? 0) > 0 && double.parse(e.value.text.trim()) != _s.prices[e.key.code])
+          e.key.code: double.parse(e.value.text.trim()),
+    };
+    // Se liberan cuando la ventana terminó de cerrarse (antes, la animación de cierre
+    // todavía los usaba y la pantalla se caía; prueba en Chrome 0.18.13)
+    Future.delayed(const Duration(seconds: 1), () {
+      single.dispose();
+      for (final c in kinds.values) {
+        c.dispose();
+      }
+    });
+    if (action == null || !mounted) return;
+    final ownPrice = price > 0 && price != _s.price;
+    // Sin nada propio y ofrecido = como el negocio (se borra la fila)
+    final next = action == 'negocio' || (offered && !ownPrice && prices.isEmpty)
+        ? null
+        : BranchServicePrice(price: ownPrice ? price : _s.price, prices: prices, offered: offered);
+    try {
+      await BranchPrices.setService(businessId: _s.businessId, branchId: branchId, serviceId: _s.id, own: next);
+      ActivityRepository.instance.log(
+        businessId: _s.businessId,
+        action: ActivityAction.priceChange,
+        summary: next == null
+            ? '${_s.name} vuelve al precio del negocio en $branchName'
+            : (!next.offered ? '${_s.name} no se ofrece en $branchName' : 'Puso a ${_s.name} precio propio en $branchName'),
+        data: {'service_id': _s.id, 'branch_id': branchId},
+      );
+      await _load();
+      if (mounted) {
+        AppToast.showSuccess(
+            context,
+            next == null
+                ? '$branchName cobra el precio del negocio.'
+                : (next.offered ? '$branchName tiene precio propio.' : '$branchName ya no ofrece ${_s.name}.'));
+      }
+    } catch (e) {
+      if (mounted) AppToast.showError(context, e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final repo = BranchRepository.instance;
+    Widget row(String name, String value, {String? tag, VoidCallback? onTap, Key? key}) => InkWell(
+          key: key,
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(AppRadius.small),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Expanded(child: Text(name, style: AppText.body(context))),
+                if (tag != null) ...[
+                  Text(tag, style: AppText.caption(context).copyWith(color: c.accent, fontWeight: FontWeight.w600)),
+                  const SizedBox(width: AppSpace.sm),
+                ],
+                Flexible(child: Text(value, textAlign: TextAlign.end, style: AppText.body(context, weight: FontWeight.w600))),
+                if (onTap != null) Icon(Icons.chevron_right_outlined, size: 18, color: c.inkMuted),
+              ],
+            ),
+          ),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Precio en cada sede', style: AppText.title(context)),
+        Text('Todas cobran el precio del negocio, salvo las que tengan precio propio o no lo ofrezcan.',
+            style: AppText.small(context, color: c.inkMuted)),
+        row(repo.mainName, _priceText(_s), tag: 'Precio del negocio'),
+        for (final b in repo.openBranches)
+          row(
+            b.name,
+            _own[b.id]?.offered == false ? 'No se ofrece' : _priceText(_s.inBranch(_own[b.id])),
+            tag: _own[b.id] == null ? null : (_own[b.id]!.offered ? 'Precio propio' : null),
+            key: ValueKey('service-branch-price-${b.id}'),
+            onTap: () => _edit(b.id, b.name),
+          ),
       ],
     );
   }
@@ -332,6 +519,13 @@ class _ServiceEditorSheetState extends State<ServiceEditorSheet> {
               title: const Text('Se ofrece'),
               subtitle: const Text('Apágalo para ocultarlo sin borrarlo'),
             ),
+            // Precio en cada sede (0.18.13): dueño y administradores, con sedes abiertas
+            if (widget.service != null &&
+                BranchRepository.instance.canSwitch &&
+                BranchRepository.instance.openBranches.isNotEmpty) ...[
+              const SizedBox(height: AppSpace.sm),
+              BranchServicePrices(service: widget.service!, template: _t),
+            ],
             const SizedBox(height: AppSpace.md),
             FilledButton(onPressed: _saving ? null : _save, child: Text(_saving ? 'Guardando...' : 'Guardar')),
           ],

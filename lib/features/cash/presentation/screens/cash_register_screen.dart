@@ -269,11 +269,21 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   Future<(List<String>, Map<String, dynamic>)> _servicesDay(CashSession session) async {
     if (!ProService.instance.status.value.services) return (const <String>[], const <String, dynamic>{});
     final until = DateTime.now();
+    // Solo lo de la sede de esta caja (Servicios por sede, 0.18.13)
     final orders = (await ServicesRepository.instance.searchHistory(session.businessId, '', limit: 500))
-        .where((o) => o.status == WorkOrder.delivered && !o.updatedAt.isBefore(session.openedAt) && !o.updatedAt.isAfter(until))
+        .where((o) =>
+            o.branchId == session.branchId &&
+            o.status == WorkOrder.delivered &&
+            !o.updatedAt.isBefore(session.openedAt) &&
+            !o.updatedAt.isAfter(until))
         .toList();
-    final earned = await CommissionsRepository.instance.earnedBetween(session.businessId, session.openedAt, until.add(const Duration(seconds: 1)));
-    final staff = {for (final s in await ServicesRepository.instance.getStaff(session.businessId, includeInactive: true)) s.id: s.name};
+    final earned = await CommissionsRepository.instance.earnedBetween(
+        session.businessId, session.openedAt, until.add(const Duration(seconds: 1)),
+        branch: (id: session.branchId));
+    final staff = {
+      for (final s in await ServicesRepository.instance.getStaff(session.businessId, includeInactive: true, where: StaffWhere.all))
+        s.id: s.name
+    };
     final lines = [
       'Servicios: ${orders.length} ${orders.length == 1 ? 'trabajo entregado' : 'trabajos entregados'}',
       for (final e in earned)

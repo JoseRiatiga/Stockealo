@@ -604,6 +604,8 @@ class SalesRepository {
         ? currentUser!.name!
         : (currentUser?.email.split('@').first ?? 'Vendedor');
     final cleanCustomer = (customerName ?? '').trim().isEmpty ? null : customerName!.trim();
+    // Servicios por sede (0.18.13): la venta, el fiado y la caja son de la sede del trabajo
+    final branch = order.branchId;
 
     final created = <Sale>[];
     final charged = <ChargedLine>[];
@@ -637,6 +639,7 @@ class SalesRepository {
             'is_synced': 0,
           });
         }
+        await BranchDebts.add(txn, businessId: businessId, customerId: customerId!, branchId: branch, delta: finalTotal);
       }
 
       for (final line in lines) {
@@ -678,6 +681,7 @@ class SalesRepository {
           'service_id': line.serviceId,
           'work_order_id': order.id,
           'staff_ids': staffJson,
+          'branch_id': branch,
           'created_at': at.toIso8601String(),
           if (tx != null) ...tx.columns,
           'is_synced': 0,
@@ -704,11 +708,12 @@ class SalesRepository {
               : PaymentMethod.encodeSplit({for (final e in paymentSplit.entries) e.key: e.value * lineTotal / finalTotal}),
           transferBank: tx?.bank,
           transferRef: tx?.ref,
+          branchId: branch,
         ));
       }
     });
 
-    await _syncCustomer(db, customerId, customerIsNew, finalTotal, authRequestId: authRequestId);
+    await _syncCustomer(db, customerId, customerIsNew, finalTotal, authRequestId: authRequestId, branchId: branch);
     for (final sale in created) {
       SupabaseService.instance.insertSaleToCloud(
           {...sale.toMap(), 'notes': null, if (authRequestId != null) 'auth_request_id': authRequestId});

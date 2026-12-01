@@ -83,6 +83,19 @@ class WhatsNewSheet {
   /// La más nueva primero. Al publicar, se agrega aquí la versión nueva.
   static const entries = <WhatsNewEntry>[
     (
+      version: '0.18.13',
+      title: 'Servicios por sede',
+      items: [
+        'Con sedes: cada sede tiene su propio tablero, cola, citas y asistencia en Servicios.',
+        'Cada persona de Servicios tiene una sede y se puede trasladar; si tiene cuenta en la app, pasa con ella.',
+        'Cada sede puede tener su propio precio en un servicio (también por tipo de vehículo) o no ofrecerlo.',
+        'El cobro, la propina en efectivo y el abono de un trabajo quedan en la caja de su sede.',
+        'Las comisiones se pagan en la sede donde se ganaron.',
+        'Las reservas en línea son de la sede que el cliente elige en la tienda.',
+        'Inicio muestra los fiados de la sede elegida; con «Todas las sedes», los de todo el negocio.',
+      ],
+    ),
+    (
       version: '0.18.12',
       title: 'Banco en la transferencia, avisos de stock y sedes',
       items: [

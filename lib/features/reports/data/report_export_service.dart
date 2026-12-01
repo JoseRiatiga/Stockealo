@@ -1,3 +1,4 @@
+import '../../business/data/branch_repository.dart';
 import '../../suppliers/models/purchase.dart';
 import 'dart:io';
 
@@ -228,7 +229,9 @@ class ReportExportService {
     final names = await _staffNames(db, b);
     List<Map<String, Object?>> rows;
     try {
-      rows = await db.query('work_orders', where: 'business_id = ?', whereArgs: [b.id], orderBy: 'created_at ASC');
+      // La sede elegida, o todas con «Todas las sedes» (Servicios por sede, 0.18.13)
+      rows = await db.query('work_orders',
+          where: 'business_id = ?${BranchRepository.scope()}', whereArgs: [b.id, ...BranchRepository.scopeArgs()], orderBy: 'created_at ASC');
     } on DatabaseException {
       rows = const [];
     }
@@ -283,7 +286,8 @@ class ReportExportService {
     List<Map<String, Object?>> rows;
     Map<String, DateTime> paidAt;
     try {
-      rows = await db.query('commissions', where: 'business_id = ?', whereArgs: [b.id], orderBy: 'date ASC');
+      rows = await db.query('commissions',
+          where: 'business_id = ?${BranchRepository.scope()}', whereArgs: [b.id, ...BranchRepository.scopeArgs()], orderBy: 'date ASC');
       final payouts = await db.query('staff_payouts', columns: ['id', 'paid_at'], where: 'business_id = ?', whereArgs: [b.id]);
       paidAt = {
         for (final r in payouts)

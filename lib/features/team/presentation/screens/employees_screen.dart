@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../../core/utils/app_clipboard.dart';
 import '../../../business/data/branch_repository.dart';
+import '../../../business/presentation/widgets/branch_picker_sheet.dart';
 import 'package:barcode_widget/barcode_widget.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../../core/database/app_database.dart';
@@ -1004,30 +1005,18 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
   Future<void> _editBranch(BusinessMember member) async {
     if (member.role == 'ADMIN') return;
     final branches = BranchRepository.instance;
-    final options = <String?, String>{
-      null: '${branches.mainName} (Principal)',
-      for (final b in branches.openBranches) b.id: b.name,
-    };
-    String? picked = member.branchId;
-    final ok = await AppDialog.show<bool>(
-      context: context,
-      title: 'Sede de ${member.displayName}',
-      content: StatefulBuilder(
-        builder: (ctx, set) => RadioGroup<String?>(
-          groupValue: picked,
-          onChanged: (v) => set(() => picked = v),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            for (final e in options.entries) RadioListTile<String?>(value: e.key, title: Text(e.value), contentPadding: EdgeInsets.zero),
-          ]),
-        ),
-      ),
-      actions: [
-        Builder(builder: (ctx) => TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar'))),
-        Builder(builder: (ctx) => FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Guardar'))),
-      ],
-    );
-    if (ok != true || picked == member.branchId || !mounted) return;
-    await _teamRepo.setMemberBranch(member, picked);
+    final choice = await BranchPickerSheet.chooseWorkplace(context,
+        title: 'Sede de ${member.displayName}',
+        current: member.branchId,
+        notes: const ['Si también hace servicios, pasa con ella a la misma sede.']);
+    if (choice == null || !mounted) return;
+    final picked = choice.id;
+    try {
+      await _teamRepo.setMemberBranch(member, picked);
+    } on StateError catch (e) {
+      if (mounted) AppToast.showWarning(context, e.message);
+      return;
+    }
     await _loadData();
     if (mounted) AppToast.showSuccess(context, '${member.displayName} ahora trabaja en ${branches.nameOf(picked)}.');
   }

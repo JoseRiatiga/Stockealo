@@ -106,6 +106,11 @@ class BranchRepository extends ChangeNotifier {
       instance.viewAll.value ? '' : (active == null ? ' AND $column IS NULL' : ' AND $column = ?');
   static List<Object?> scopeArgs() => instance.viewAll.value || active == null ? const [] : [active];
 
+  /// Solo la sede elegida, aunque esté «Todas las sedes»: donde se trabaja (tablero,
+  /// cola, agenda, asistencia y pagar comisiones de Servicios, 0.18.13)
+  static String here([String column = 'branch_id']) => active == null ? ' AND $column IS NULL' : ' AND $column = ?';
+  static List<Object?> hereArgs() => active == null ? const [] : [active];
+
   void setViewAll(bool value) {
     if (viewAll.value == value || (value && !_canSwitch)) return;
     viewAll.value = value;
@@ -289,6 +294,10 @@ class BranchRepository extends ChangeNotifier {
   /// Cierra una sede: su mercancía, sus lotes y sus personas pasan a [target]
   /// (null = Principal). Nada se borra.
   Future<void> close(Branch b, {String? target}) async {
+    // Servicios por sede (0.18.13): antes que nada, sin trabajos sin entregar
+    if (await _openWorkOrders(b.id)) {
+      throw Exception('${b.name} tiene trabajos de Servicios sin entregar: entrégalos o cancélalos primero.');
+    }
     final client = SupabaseService.instance.client;
     if (client?.auth.currentSession == null) throw Exception('Para cerrar una sede necesitas conexión.');
     if (await openCashSession(b.id)) throw Exception('Primero cierra la caja de ${b.name}.');
@@ -309,6 +318,8 @@ class BranchRepository extends ChangeNotifier {
       await txn.update('branch_stock', {'stock': 0}, where: 'branch_id = ?', whereArgs: [b.id]);
       await txn.update('product_lots', {'branch_id': target}, where: "branch_id = ? AND status = 'ACTIVE'", whereArgs: [b.id]);
       await txn.update('business_members', {'branch_id': target}, where: 'branch_id = ?', whereArgs: [b.id]);
+      // Servicios por sede (0.18.13): sus personas pasan a la misma sede
+      await txn.update('staff', {'branch_id': target}, where: 'branch_id = ?', whereArgs: [b.id]);
     });
     if (current.value == b.id) await choose(target);
     await refresh();
@@ -336,12 +347,23 @@ class BranchRepository extends ChangeNotifier {
     return ((rows.first['n'] as num?) ?? 0) > 0;
   }
 
+  /// La sede tiene trabajos de Servicios sin entregar (0.18.13)
+  static Future<bool> _openWorkOrders(String branchId) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.rawQuery(
+      "SELECT COUNT(*) AS n FROM work_orders WHERE branch_id = ? AND status NOT IN ('ENTREGADA', 'CANCELADA')",
+      [branchId],
+    );
+    return ((rows.first['n'] as num?) ?? 0) > 0;
+  }
+
   /// Mensaje claro para lo que responde la nube
   static String friendlyError(Object e) {
     final t = e.toString();
     if (t.contains('branch_limit')) return 'No tienes cupos libres para otra sede. Pide uno más en Stockealo Pro.';
     if (t.contains('owner_only')) return 'Solo el dueño del negocio puede abrir o cerrar sedes.';
     if (t.contains('cash_open')) return 'Esa sede tiene la caja abierta: ciérrala primero.';
+    if (t.contains('orders_open')) return 'Esa sede tiene trabajos de Servicios sin entregar: entrégalos o cancélalos primero.';
     if (t.contains('branch_closed')) return 'Esa sede ya está cerrada.';
     return t.replaceFirst('Exception: ', '');
   }

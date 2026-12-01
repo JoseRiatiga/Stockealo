@@ -4,9 +4,12 @@ import 'package:uuid/uuid.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../auth/data/auth_repository.dart';
+import '../../business/data/branch_prices.dart';
+import '../../business/data/branch_repository.dart';
 import '../../business/data/business_repository.dart';
 import '../../sales/data/sales_repository.dart';
 import '../../team/data/activity_repository.dart';
+import '../models/appointment.dart';
 import '../models/service_models.dart';
 import 'commissions_repository.dart';
 import 'service_board.dart';
@@ -14,8 +17,28 @@ import '../models/work_schedule.dart';
 import '../models/order_extra.dart';
 import '../../../core/utils/business_clock.dart';
 
+/// Qué personas de Servicios se leen (0.18.13, Servicios por sede)
+enum StaffWhere {
+  /// Las de la sede elegida: donde se trabaja (tablero, agenda)
+  here,
+
+  /// Las de la sede elegida, o todas con «Todas las sedes» (listas para mirar)
+  viewed,
+
+  /// Todas las del negocio (nombres, catálogo)
+  all,
+}
+
+/// Lo que hay que saber antes de trasladar a una persona de Servicios
+typedef StaffTransferCheck = ({bool working, int appointments, double unpaid});
+
 /// Catálogo de servicios, empleados y tablero de órdenes. Todo se guarda primero
 /// en el equipo y sube a la nube con la cola, como el resto de la app.
+///
+/// Servicios por sede (0.18.13, docs/plan-0.18.13.md): trabajos, asistencia, citas y
+/// personas tienen sede (branch_id vacío = Principal). El tablero, la cola, la agenda y
+/// la asistencia son siempre de la sede elegida ([BranchRepository.here]); el historial
+/// de un cliente o una placa es del negocio.
 class ServicesRepository {
   ServicesRepository._();
   static final ServicesRepository instance = ServicesRepository._();
@@ -36,6 +59,19 @@ class ServicesRepository {
       orderBy: 'is_active DESC, sort_order ASC, name COLLATE NOCASE ASC',
     );
     return rows.map(ShopService.fromMap).toList();
+  }
+
+  /// Los servicios como se ofrecen en la sede elegida: con su precio propio y sin
+  /// los que esa sede no ofrece. En la Principal, el catálogo tal cual.
+  Future<List<ShopService>> servicesHere(String businessId, {bool includeInactive = false}) async {
+    final all = await getServices(businessId, includeInactive: includeInactive);
+    final branch = BranchRepository.active;
+    if (branch == null) return all;
+    final own = await BranchPrices.servicesIn(branch);
+    return [
+      for (final s in all)
+        if (own[s.id]?.offered ?? true) s.inBranch(own[s.id]),
+    ];
   }
 
   ShopService newService(String businessId, {String name = '', double price = 0, int? durationMin, double commissionPct = 0}) {
@@ -96,20 +132,150 @@ class ServicesRepository {
   // Empleados
   // ---------------------------------------------------------------------------
 
-  Future<List<StaffMember>> getStaff(String businessId, {bool includeInactive = false}) async {
+  Future<List<StaffMember>> getStaff(String businessId,
+      {bool includeInactive = false, StaffWhere where = StaffWhere.here}) async {
     final db = await _dbProvider.database;
+    final (branchSql, branchArgs) = switch (where) {
+      StaffWhere.here => (BranchRepository.here(), BranchRepository.hereArgs()),
+      StaffWhere.viewed => (BranchRepository.scope(), BranchRepository.scopeArgs()),
+      StaffWhere.all => ('', const <Object?>[]),
+    };
     final rows = await db.query(
       'staff',
-      where: includeInactive ? 'business_id = ?' : 'business_id = ? AND is_active = 1',
-      whereArgs: [businessId],
+      where: '${includeInactive ? 'business_id = ?' : 'business_id = ? AND is_active = 1'}$branchSql',
+      whereArgs: [businessId, ...branchArgs],
       orderBy: 'is_active DESC, name COLLATE NOCASE ASC',
     );
     return rows.map(StaffMember.fromMap).toList();
   }
 
+  /// Persona nueva: trabaja en la sede elegida
   StaffMember newStaff(String businessId, String name) {
     final now = appNow();
-    return StaffMember(id: const Uuid().v4(), businessId: businessId, name: name.trim(), createdAt: now, updatedAt: now);
+    return StaffMember(
+        id: const Uuid().v4(),
+        businessId: businessId,
+        name: name.trim(),
+        branchId: BranchRepository.active,
+        createdAt: now,
+        updatedAt: now);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Trasladar a una persona de Servicios (0.18.13)
+  // ---------------------------------------------------------------------------
+
+  /// Antes de trasladar: si está haciendo un servicio, cuántas citas futuras tiene
+  /// en su sede y cuánto se le debe allá (se le paga en esa sede)
+  Future<StaffTransferCheck> checkTransfer(StaffMember staff, {DateTime? now}) async {
+    final db = await _dbProvider.database;
+    final at = now ?? appNow();
+    final open = await db.query('work_orders',
+        where: "business_id = ? AND status NOT IN ('${WorkOrder.delivered}', '${WorkOrder.cancelled}')",
+        whereArgs: [staff.businessId]);
+    final working = open
+        .map(WorkOrder.fromMap)
+        .any((o) => o.lines.any((l) => l.isInProgress && l.staffIds.contains(staff.id)));
+    final appointments = await _futureAppointments(staff, at);
+    final unpaid = await db.rawQuery(
+      'SELECT COALESCE(SUM(amount), 0) AS t FROM commissions WHERE staff_id = ? AND payout_id IS NULL'
+      '${staff.branchId == null ? ' AND branch_id IS NULL' : ' AND branch_id = ?'}',
+      [staff.id, if (staff.branchId != null) staff.branchId],
+    );
+    return (working: working, appointments: appointments.length, unpaid: (unpaid.first['t'] as num).toDouble());
+  }
+
+  Future<List<Appointment>> _futureAppointments(StaffMember staff, DateTime at) async {
+    final db = await _dbProvider.database;
+    final rows = await db.query('appointments',
+        where: 'staff_id = ? AND status IN (?, ?) AND starts_at >= ?'
+            '${staff.branchId == null ? ' AND branch_id IS NULL' : ' AND branch_id = ?'}',
+        whereArgs: [
+          staff.id,
+          Appointment.pending,
+          Appointment.confirmed,
+          BusinessClock.instantOf(at).toIso8601String(),
+          if (staff.branchId != null) staff.branchId,
+        ]);
+    return rows.map(Appointment.fromMap).toList();
+  }
+
+  /// Pasa a una persona a otra sede ([to] null = Principal). Su asistencia de hoy se va
+  /// con ella; sus citas futuras en la sede vieja quedan para «cualquiera»; sus
+  /// comisiones se quedan donde se ganaron. Si tiene cuenta en la app, la cuenta se
+  /// traslada con ella ([moveAccount]). No se puede si está haciendo un servicio.
+  Future<StaffMember> transferStaff(StaffMember staff, String? to, {bool moveAccount = true, DateTime? now}) async {
+    if (staff.branchId == to) return staff;
+    final at = now ?? appNow();
+    if ((await checkTransfer(staff, now: at)).working) {
+      throw StateError('${staff.name} está haciendo un servicio: termínalo o pásaselo a otra persona primero.');
+    }
+    final db = await _dbProvider.database;
+    final freed = [for (final a in await _futureAppointments(staff, at)) a.copyWith(clearStaff: true, updatedAt: at).toMap()];
+    final today = await _todayOf(staff.businessId, staff.id, at);
+    final attendance = today?.copyWith(branchId: to, mainBranch: to == null, updatedAt: at).toMap();
+    final moved = staff.copyWith(branchId: to, mainBranch: to == null, updatedAt: at);
+    final row = moved.toMap();
+    final memberIds = <String>[];
+    // Todo junto en el celular: o se traslada completo o no cambia nada
+    await db.transaction((txn) async {
+      for (final a in freed) {
+        await txn.update('appointments', a, where: 'id = ?', whereArgs: [a['id']]);
+      }
+      if (attendance != null) {
+        await txn.insert('staff_attendance', attendance, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await txn.update('staff', row, where: 'id = ?', whereArgs: [staff.id]);
+      if (moveAccount && (staff.memberEmail ?? '').isNotEmpty) {
+        final members = await txn.query('business_members',
+            columns: ['id'],
+            where: 'business_id = ? AND LOWER(email) = ?',
+            whereArgs: [staff.businessId, staff.memberEmail!.toLowerCase()]);
+        for (final m in members) {
+          memberIds.add(m['id'] as String);
+          await txn.update('business_members', {'branch_id': to}, where: 'id = ?', whereArgs: [m['id']]);
+        }
+      }
+    });
+    // A la nube por la cola (cada cambio se reintenta solo hasta que sube)
+    for (final a in freed) {
+      _cloud.upsertAppointmentToCloud(a);
+    }
+    if (attendance != null) _cloud.upsertAttendanceToCloud(attendance);
+    _cloud.upsertStaffToCloud(row);
+    for (final id in memberIds) {
+      _cloud.setMemberBranchInCloud(id, to);
+    }
+    ActivityRepository.instance.log(
+      businessId: staff.businessId,
+      action: ActivityAction.staffChange,
+      summary: 'Pasó a ${staff.name} a la sede ${BranchRepository.instance.nameOf(to)}',
+      data: {'staff_id': staff.id, 'branch_id': to},
+    );
+    return moved;
+  }
+
+  /// Desde Equipo: al trasladar una cuenta, la persona de Servicios vinculada va con ella
+  /// (y la cuenta, en la misma transacción)
+  Future<void> transferLinkedStaff(String businessId, String email, String? to) async {
+    for (final s in await _linkedTo(businessId, email)) {
+      await transferStaff(s, to);
+    }
+  }
+
+  /// Nombre de la persona vinculada a esta cuenta si está haciendo un servicio
+  Future<String?> linkedStaffWorking(String businessId, String email) async {
+    for (final s in await _linkedTo(businessId, email)) {
+      if ((await checkTransfer(s)).working) return s.name;
+    }
+    return null;
+  }
+
+  Future<List<StaffMember>> _linkedTo(String businessId, String email) async {
+    final db = await _dbProvider.database;
+    final rows = await db.query('staff',
+        where: 'business_id = ? AND LOWER(member_email) = ?', whereArgs: [businessId, email.toLowerCase()]);
+    return rows.map(StaffMember.fromMap).toList();
   }
 
   Future<void> saveStaff(StaffMember staff) async {
@@ -139,8 +305,9 @@ class ServicesRepository {
     final start = DateTime(today.year, today.month, today.day).toIso8601String();
     final rows = await db.query(
       'work_orders',
-      where: "business_id = ? AND (status NOT IN ('${WorkOrder.delivered}', '${WorkOrder.cancelled}') OR updated_at >= ?)",
-      whereArgs: [businessId, start],
+      where: "business_id = ? AND (status NOT IN ('${WorkOrder.delivered}', '${WorkOrder.cancelled}') OR updated_at >= ?)"
+          '${BranchRepository.here()}',
+      whereArgs: [businessId, start, ...BranchRepository.hereArgs()],
       orderBy: 'created_at ASC',
     );
     return rows.map(WorkOrder.fromMap).toList();
@@ -185,13 +352,13 @@ class ServicesRepository {
     ].take(6).toList();
   }
 
-  /// Número del día: la primera orden de hoy es la 1
+  /// Número del día: la primera orden de hoy es la 1. Cada sede cuenta las suyas (0.18.13).
   Future<String> _nextNumber(String businessId, DateTime now) async {
     final db = await _dbProvider.database;
     final start = DateTime(now.year, now.month, now.day).toIso8601String();
     final rows = await db.rawQuery(
-      'SELECT COUNT(*) AS n FROM work_orders WHERE business_id = ? AND created_at >= ?',
-      [businessId, start],
+      'SELECT COUNT(*) AS n FROM work_orders WHERE business_id = ? AND created_at >= ?${BranchRepository.here()}',
+      [businessId, start, ...BranchRepository.hereArgs()],
     );
     return '${((rows.first['n'] as num?)?.toInt() ?? 0) + 1}';
   }
@@ -223,6 +390,7 @@ class ServicesRepository {
       statusTimes: {WorkOrder.waiting: at},
       total: lines.fold(0.0, (s, l) => s + l.price),
       createdBy: AuthRepository.instance.currentUser?.email,
+      branchId: BranchRepository.active,
       createdAt: at,
       updatedAt: at,
     );
@@ -439,6 +607,7 @@ class ServicesRepository {
       statusTimes: {...order.statusTimes, WorkOrder.ready: at},
       total: order.subtotal,
       createdBy: order.createdBy,
+      branchId: order.branchId,
       createdAt: order.createdAt,
       updatedAt: at,
     );
@@ -530,7 +699,8 @@ class ServicesRepository {
   Future<List<StaffAttendance>> getAttendance(String businessId, {DateTime? day}) async {
     final db = await _dbProvider.database;
     final rows = await db.query('staff_attendance',
-        where: 'business_id = ? AND day = ?', whereArgs: [businessId, StaffAttendance.dayOf(day ?? appNow())]);
+        where: 'business_id = ? AND day = ?${BranchRepository.here()}',
+        whereArgs: [businessId, StaffAttendance.dayOf(day ?? appNow()), ...BranchRepository.hereArgs()]);
     return rows.map(StaffAttendance.fromMap).toList();
   }
 
@@ -543,6 +713,10 @@ class ServicesRepository {
         orderBy: 'day DESC');
     return rows.map(StaffAttendance.fromMap).toList();
   }
+
+  /// Lo que se marca en el tablero queda en la sede elegida (una sola fila por día)
+  static StaffAttendance _here(StaffAttendance a) =>
+      a.copyWith(branchId: BranchRepository.active, mainBranch: BranchRepository.active == null);
 
   Future<StaffAttendance> _saveAttendance(StaffAttendance a) async {
     final db = await _dbProvider.database;
@@ -565,7 +739,7 @@ class ServicesRepository {
   Future<StaffAttendance> markArrived(String businessId, String staffId, {DateTime? now}) async {
     final at = now ?? appNow();
     final current = await _todayOf(businessId, staffId, at);
-    return _saveAttendance(current == null
+    return _saveAttendance(_here(current == null
         ? StaffAttendance(
             id: const Uuid().v4(),
             businessId: businessId,
@@ -580,7 +754,7 @@ class ServicesRepository {
             arrivedAt: current.arrivedAt ?? at,
             clearLeft: true,
             updatedAt: at,
-          ));
+          )));
   }
 
   /// Marca que no vino: no se le puede asignar trabajo hoy
@@ -596,6 +770,7 @@ class ServicesRepository {
       staffId: staffId,
       day: StaffAttendance.dayOf(at),
       status: StaffAttendance.absent,
+      branchId: BranchRepository.active,
       updatedAt: at,
     ));
   }
@@ -667,7 +842,7 @@ class ServicesRepository {
     final results = await Future.wait([
       getBoard(businessId, now: now),
       getStaff(businessId),
-      getServices(businessId, includeInactive: true),
+      servicesHere(businessId, includeInactive: true),
       getAttendance(businessId, day: now),
       multipleServices(businessId),
       globalSchedule(businessId),

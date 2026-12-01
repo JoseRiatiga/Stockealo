@@ -59,8 +59,10 @@ class SupabaseService {
         // ignore: deprecated_member_use
         anonKey: supabaseAnonKey,
         // 0.18.0: esta app sabe de sedes. Sin esta cabecera (app vieja) la nube solo
-        // deja ver y tocar lo de la sede Principal (supabase/migrations/…_branches.sql)
-        headers: const {'x-stockealo-branches': '1'},
+        // deja ver y tocar lo de la sede Principal (supabase/migrations/…_branches.sql).
+        // 0.18.13: «2» = también Servicios por sede (…_services_branches.sql). Se cambia
+        // el valor y no el nombre, para no tocar los CORS de las funciones.
+        headers: const {'x-stockealo-branches': '2'},
       );
       _isInitialized = true;
       debugPrint('Supabase inicializado correctamente.');
@@ -1169,7 +1171,8 @@ class SupabaseService {
           final List<dynamic> rows = await client!.from(table).select();
           for (final row in rows) {
             final map = Map<String, dynamic>.from(row as Map);
-            await db.insert(
+            await insertKnownColumns(
+              db,
               table,
               switch (table) {
                 'work_orders' => workOrderLocalRow(map),
@@ -1179,7 +1182,6 @@ class SupabaseService {
                 'cash_movements' => cashMovementLocalRow(map),
                 _ => intRow(map, bools),
               },
-              conflictAlgorithm: ConflictAlgorithm.replace,
             );
           }
         } catch (e) {
@@ -1283,7 +1285,11 @@ class SupabaseService {
   /// Se vuelve a false al entrar (0.18.6)
   static bool intentionalSignOut = false;
 
-  Future<void> waitForPendingWrites() => Future.wait(_pendingWrites.toList());
+  // Con async el tipo real es Future<void>: así `.timeout(onTimeout: () {})` no falla
+  // en la web (antes era Future<List<void>> y la espera de Pro se caía, 0.18.13)
+  Future<void> waitForPendingWrites() async {
+    await Future.wait(_pendingWrites.toList());
+  }
 
   Future<void> _write(String operation, Map<String, dynamic> payload) {
     final write = _enqueueAndFlush(operation, payload);
@@ -1411,11 +1417,11 @@ class SupabaseService {
       case 'upsert_attendance':
         await db.from('staff_attendance').upsert(attendanceCloudRow(p), onConflict: 'id');
       case 'upsert_commission':
-        await db.from('commissions').upsert(boolRow(p, const []), onConflict: 'id');
+        await db.from('commissions').upsert(mainBranchless(boolRow(p, const [])), onConflict: 'id');
       case 'delete_commission':
         await db.from('commissions').delete().eq('id', p['id'] as String);
       case 'upsert_payout':
-        await db.from('staff_payouts').upsert(boolRow(p, const []), onConflict: 'id');
+        await db.from('staff_payouts').upsert(mainBranchless(boolRow(p, const [])), onConflict: 'id');
       case 'upsert_cash_session':
         await db.from('cash_sessions').upsert(cashSessionCloudRow(p), onConflict: 'id');
       case 'upsert_cash_movement':
@@ -1425,7 +1431,7 @@ class SupabaseService {
       case 'update_store_order':
         await db.from('store_orders').update({'status': p['status']}).eq('id', p['id'] as String);
       case 'upsert_appointment':
-        await db.from('appointments').upsert(boolRow(p, const []), onConflict: 'id');
+        await db.from('appointments').upsert(mainBranchless(boolRow(p, const [])), onConflict: 'id');
       case 'delete_appointment':
         await db.from('appointments').delete().eq('id', p['id'] as String);
       case 'upsert_promotion':
@@ -1449,7 +1455,7 @@ class SupabaseService {
           await db.from('staff').upsert(staffRow, onConflict: 'id');
         }
       case 'upsert_work_order':
-        await db.from('work_orders').upsert(workOrderCloudRow(p), onConflict: 'id');
+        await db.from('work_orders').upsert(mainBranchless(workOrderCloudRow(p)), onConflict: 'id');
       case 'upsert_supplier_order':
         await db.from('supplier_orders').upsert(orderCloudRow(p), onConflict: 'id');
       // Sedes (0.18.0): stock de una sede extra (la Principal sigue con adjust_stock)
@@ -1478,6 +1484,8 @@ class SupabaseService {
             'business_id': p['business_id'],
             'item_id': p['item_id'],
             'price': p['price'],
+            // Servicios por sede (0.18.13): solo viajan si es un servicio
+            if (p.containsKey('is_offered')) ...{'prices': p['prices'], 'is_offered': p['is_offered']},
           }, onConflict: 'branch_id,item_id');
         }
       case 'adjust_variant_stock':
@@ -2218,9 +2226,30 @@ class SupabaseService {
       };
 
   /// Fila de la nube -> local: booleanos a 0/1
+  /// Guarda una fila que bajó de la nube. Si la nube ya tiene una columna que este
+  /// celular todavía no (una versión más nueva la agregó), se guarda lo demás en vez de
+  /// perder toda la tabla (0.18.13).
+  static Future<void> insertKnownColumns(DatabaseExecutor db, String table, Map<String, dynamic> row) async {
+    try {
+      await db.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
+    } on DatabaseException catch (e) {
+      if (!e.toString().contains('no column named')) rethrow;
+      final known = {for (final c in await db.rawQuery('PRAGMA table_info($table)')) c['name'] as String};
+      await db.insert(table, {for (final e in row.entries) if (known.contains(e.key)) e.key: e.value},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+  }
+
   static Map<String, dynamic> intRow(Map<String, dynamic> r, List<String> boolColumns) => {
         for (final e in r.entries) e.key: boolColumns.contains(e.key) ? (e.value == true || e.value == 1 ? 1 : 0) : e.value,
       };
+
+  /// Servicios por sede (0.18.13): lo de la Principal sube sin branch_id, así sigue
+  /// subiendo aunque la nube todavía no tenga la columna. Solo en tablas donde la sede
+  /// no cambia después (trabajos, comisiones, liquidaciones, citas): en personas y
+  /// asistencia, volver a la Principal tiene que mandar branch_id vacío.
+  static Map<String, dynamic> mainBranchless(Map<String, dynamic> row) =>
+      row..removeWhere((k, v) => k == 'branch_id' && (v as String?)?.isEmpty != false);
 
   /// Orden del tablero: los JSON locales (texto) pasan como JSON a la nube
   static Map<String, dynamic> workOrderCloudRow(Map<String, dynamic> r) {
@@ -2339,8 +2368,21 @@ class SupabaseService {
       'set_branch_stock', {'branch_id': branchId, 'product_id': productId, 'variant_key': variantId ?? '', 'stock': stock, 'min_stock': minStock});
 
   /// Precio propio de una sede extra (0.18.12); null = vuelve al precio del negocio
-  Future<void> setBranchPriceInCloud({required String businessId, required String branchId, required String itemId, double? price}) =>
-      _write('set_branch_price', {'business_id': businessId, 'branch_id': branchId, 'item_id': itemId, 'price': price});
+  /// [offered] y [prices]: servicios (0.18.13); los productos no los mandan
+  Future<void> setBranchPriceInCloud(
+          {required String businessId,
+          required String branchId,
+          required String itemId,
+          double? price,
+          Map<String, double>? prices,
+          bool? offered}) =>
+      _write('set_branch_price', {
+        'business_id': businessId,
+        'branch_id': branchId,
+        'item_id': itemId,
+        'price': price,
+        if (offered != null) ...{'prices': prices, 'is_offered': offered},
+      });
 
   /// En qué sede trabaja una persona del equipo (null = Principal)
   Future<void> setMemberBranchInCloud(String memberId, String? branchId) =>

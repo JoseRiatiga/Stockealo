@@ -9,6 +9,7 @@ import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/countries.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../auth/data/auth_repository.dart';
+import '../../business/data/branch_repository.dart';
 import '../../business/models/business.dart';
 import '../../customers/data/debt_reminder.dart';
 import '../../team/data/activity_repository.dart';
@@ -73,7 +74,7 @@ class CommissionsRepository {
     final created = <Commission>[];
     // Quien alquila la silla se queda con todo lo de sus servicios (0.14.0)
     final renters = {
-      for (final s in await ServicesRepository.instance.getStaff(order.businessId, includeInactive: true))
+      for (final s in await ServicesRepository.instance.getStaff(order.businessId, includeInactive: true, where: StaffWhere.all))
         if (s.rentsChair) s.id,
     };
     for (final ch in charged) {
@@ -90,6 +91,7 @@ class CommissionsRepository {
           pct: rents ? 100 : ch.line.commissionPct,
           amount: rents ? part.base : part.amount,
           date: at,
+          branchId: order.branchId,
           updatedAt: at,
         ));
       }
@@ -107,6 +109,7 @@ class CommissionsRepository {
           label: 'Propina',
           amount: share,
           date: at,
+          branchId: order.branchId,
           updatedAt: at,
         ));
       }
@@ -136,6 +139,7 @@ class CommissionsRepository {
           label: 'Anulación: ${c.label}',
           amount: -c.amount,
           date: at,
+          branchId: c.branchId,
           updatedAt: at,
         ));
       }
@@ -161,6 +165,7 @@ class CommissionsRepository {
           label: 'Anulación: propina',
           amount: -c.amount,
           date: at,
+          branchId: c.branchId,
           updatedAt: at,
         ));
       }
@@ -168,10 +173,12 @@ class CommissionsRepository {
   }
 
   /// Lo pendiente de cada persona entre [from] y [to] (incluidos). Sin fechas: todo lo pendiente.
+  /// Servicios por sede (0.18.13): lo de la sede elegida; con «Todas las sedes», todo
+  /// (solo para mirar: se paga dentro de cada sede).
   Future<List<StaffEarnings>> pending(String businessId, {DateTime? from, DateTime? to}) async {
     final db = await _dbProvider.database;
-    final where = StringBuffer('business_id = ? AND payout_id IS NULL');
-    final args = <Object>[businessId];
+    final where = StringBuffer('business_id = ? AND payout_id IS NULL${BranchRepository.scope()}');
+    final args = <Object?>[businessId, ...BranchRepository.scopeArgs()];
     if (from != null) {
       where.write(' AND date >= ?');
       args.add(from.toIso8601String());
@@ -188,12 +195,15 @@ class CommissionsRepository {
     return [for (final e in byStaff.entries) StaffEarnings(e.key, e.value)];
   }
 
-  /// Lo que hizo cada persona en un periodo (pagado o no), para el cierre del día
-  Future<List<StaffEarnings>> earnedBetween(String businessId, DateTime from, DateTime to) async {
+  /// Lo que hizo cada persona en un periodo (pagado o no), para el cierre del día.
+  /// Es de una sede: la elegida, o [branch] (la de la caja que se cierra).
+  Future<List<StaffEarnings>> earnedBetween(String businessId, DateTime from, DateTime to,
+      {({String? id})? branch}) async {
     final db = await _dbProvider.database;
+    final branchId = branch == null ? BranchRepository.active : branch.id;
     final rows = await db.query('commissions',
-        where: 'business_id = ? AND date >= ? AND date < ?',
-        whereArgs: [businessId, from.toIso8601String(), to.toIso8601String()],
+        where: 'business_id = ? AND date >= ? AND date < ?${branchId == null ? ' AND branch_id IS NULL' : ' AND branch_id = ?'}',
+        whereArgs: [businessId, from.toIso8601String(), to.toIso8601String(), if (branchId != null) branchId],
         orderBy: 'date ASC');
     final byStaff = <String, List<Commission>>{};
     for (final c in rows.map(Commission.fromMap)) {
@@ -222,7 +232,11 @@ class CommissionsRepository {
 
   /// Descuenta el alquiler de la silla antes de pagar: queda como un ajuste negativo
   /// («Alquiler de silla · 2 semanas») dentro de lo que se paga
+  ///
+  /// Servicios por sede (0.18.13): el alquiler se descuenta una sola vez, en la sede
+  /// donde la persona trabaja ahora. Lo que se le paga en otra sede va sin descuento.
   Future<StaffEarnings> withChairRent(String businessId, StaffEarnings earnings, StaffMember staff, {DateTime? now}) async {
+    if (staff.branchId != BranchRepository.active) return earnings;
     final rent = chairRentFor(staff, earnings);
     if (rent.amount <= 0) return earnings;
     final at = now ?? appNow();
@@ -234,6 +248,7 @@ class CommissionsRepository {
       label: 'Alquiler de silla · ${rent.periods} ${staff.rentPeriodLabel}${rent.periods == 1 ? '' : (staff.rentPeriod == 'MES' ? 'es' : 's')}',
       amount: -rent.amount,
       date: at,
+      branchId: BranchRepository.active,
       updatedAt: at,
     );
     await _insert(adj);
@@ -242,6 +257,11 @@ class CommissionsRepository {
 
   Future<StaffPayout> pay(String businessId, StaffEarnings earnings, {String? staffName, DateTime? now}) async {
     if (earnings.items.isEmpty) throw StateError('No hay nada pendiente por pagar.');
+    // Cada sede paga lo que se ganó allá (0.18.13)
+    final branch = BranchRepository.active;
+    if (BranchRepository.instance.viewAll.value || earnings.items.any((c) => c.branchId != branch)) {
+      throw StateError('Se paga dentro de cada sede: elige la sede donde se ganó.');
+    }
     final at = now ?? appNow();
     final dates = earnings.items.map((c) => c.date).toList()..sort();
     final payout = StaffPayout(
@@ -254,6 +274,7 @@ class CommissionsRepository {
       tips: _round(earnings.tips),
       paidAt: at,
       paidBy: AuthRepository.instance.currentUser?.email,
+      branchId: branch,
     );
     final db = await _dbProvider.database;
     final row = payout.toMap();
@@ -277,8 +298,8 @@ class CommissionsRepository {
   Future<List<StaffPayout>> payouts(String businessId, {String? staffId, int limit = 50}) async {
     final db = await _dbProvider.database;
     final rows = await db.query('staff_payouts',
-        where: staffId == null ? 'business_id = ?' : 'business_id = ? AND staff_id = ?',
-        whereArgs: [businessId, if (staffId != null) staffId],
+        where: '${staffId == null ? 'business_id = ?' : 'business_id = ? AND staff_id = ?'}${BranchRepository.scope()}',
+        whereArgs: [businessId, if (staffId != null) staffId, ...BranchRepository.scopeArgs()],
         orderBy: 'paid_at DESC',
         limit: limit);
     return rows.map(StaffPayout.fromMap).toList();

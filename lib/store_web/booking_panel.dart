@@ -64,6 +64,7 @@ class _BookingPanelState extends State<BookingPanel> {
         staffId: _staffId,
         // La hora elegida es la del negocio: se guarda la hora real con su zona
         startsAt: widget.booking.instantOf(_slot!),
+        branchId: widget.booking.branchId,
       );
       if (mounted) setState(() => _done = true);
     } on BookingException catch (e) {

@@ -313,7 +313,7 @@ class _AppointmentEditorState extends State<AppointmentEditor> {
 
   Future<void> _loadCatalog() async {
     final repo = ServicesRepository.instance;
-    final all = await repo.getServices(widget.business.id);
+    final all = await repo.servicesHere(widget.business.id);
     final people = (await repo.getStaff(widget.business.id)).where((s) => s.isActive).toList();
     if (mounted) {
       setState(() {

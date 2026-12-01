@@ -27,6 +27,9 @@ class Commission {
 
   /// Liquidación en la que se pagó (null = pendiente)
   final String? payoutId;
+
+  /// Sede donde se ganó (0.18.13); null = Principal. Se paga en esa sede.
+  final String? branchId;
   final DateTime updatedAt;
 
   const Commission({
@@ -42,6 +45,7 @@ class Commission {
     required this.amount,
     required this.date,
     this.payoutId,
+    this.branchId,
     required this.updatedAt,
   });
 
@@ -61,6 +65,7 @@ class Commission {
         amount: amount,
         date: date,
         payoutId: payoutId ?? this.payoutId,
+        branchId: branchId,
         updatedAt: updatedAt ?? this.updatedAt,
       );
 
@@ -77,6 +82,7 @@ class Commission {
         'amount': amount,
         'date': date.toIso8601String(),
         'payout_id': payoutId,
+        'branch_id': branchId,
         'updated_at': updatedAt.toIso8601String(),
       };
 
@@ -93,6 +99,7 @@ class Commission {
         amount: (m['amount'] as num?)?.toDouble() ?? 0,
         date: DateTime.tryParse('${m['date']}')?.toLocal() ?? DateTime.now(),
         payoutId: m['payout_id'] as String?,
+        branchId: m['branch_id'] as String?,
         updatedAt: DateTime.tryParse('${m['updated_at']}') ?? DateTime.now(),
       );
 }
@@ -109,6 +116,9 @@ class StaffPayout {
   final DateTime paidAt;
   final String? paidBy;
 
+  /// Sede donde se pagó (0.18.13); null = Principal
+  final String? branchId;
+
   const StaffPayout({
     required this.id,
     required this.businessId,
@@ -119,6 +129,7 @@ class StaffPayout {
     required this.tips,
     required this.paidAt,
     this.paidBy,
+    this.branchId,
   });
 
   double get total => commissions + tips;
@@ -134,6 +145,7 @@ class StaffPayout {
         'total': total,
         'paid_at': paidAt.toIso8601String(),
         'paid_by': paidBy,
+        'branch_id': branchId,
       };
 
   factory StaffPayout.fromMap(Map<String, dynamic> m) => StaffPayout(
@@ -146,6 +158,7 @@ class StaffPayout {
         tips: (m['tips'] as num?)?.toDouble() ?? 0,
         paidAt: DateTime.tryParse('${m['paid_at']}')?.toLocal() ?? DateTime.now(),
         paidBy: m['paid_by'] as String?,
+        branchId: m['branch_id'] as String?,
       );
 }
 

@@ -718,7 +718,7 @@ actions: [
       if (o.vehicleKind != null) _t.vehicleLabel(o.vehicleKind),
       if ((o.customerName ?? '').isNotEmpty && o.title != o.customerName) o.customerName!,
       if (turn != null) 'turno $turn',
-      if (!l.isDone) (minutes < 1 ? 'ahora' : 'hace $minutes min'),
+      if (!l.isDone) ServiceBoard.waited(minutes),
     ].join(' · ');
     final (tone, statusText) = switch (l.status) {
       WorkOrderLine.inProgress => (AppTone.info, who == null ? _t.inProgress : 'Lo hace $who'),
@@ -837,7 +837,7 @@ actions: [
       if ((o.customerName ?? '').isNotEmpty && o.title != o.customerName) o.customerName!,
       o.statusLabelFor(_t),
       if (turn != null) wait == null ? 'turno $turn' : 'turno $turn, unos $wait min',
-      minutes < 1 ? 'ahora' : 'hace $minutes min',
+      ServiceBoard.waited(minutes),
     ].join(' · ');
 
     return AppCard(

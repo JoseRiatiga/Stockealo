@@ -15,6 +15,7 @@ import 'package:stockealo/features/business/data/branch_repository.dart';
 import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/services/data/appointments_repository.dart';
+import 'package:stockealo/features/services/data/service_board.dart';
 import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/appointment.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
@@ -123,6 +124,14 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
+  test('cuánto lleva esperando: minutos, horas o días', () {
+    expect(ServiceBoard.waited(0), 'ahora');
+    expect(ServiceBoard.waited(40), 'hace 40 min');
+    expect(ServiceBoard.waited(60), 'hace 1 h');
+    expect(ServiceBoard.waited(1513), 'hace 1 día');
+    expect(ServiceBoard.waited(3 * 24 * 60), 'hace 3 días');
+  });
+
   group('horas de la Agenda', () {
     final monday = DateTime(2026, 12, 7);
 
@@ -216,6 +225,9 @@ void main() {
     expect(find.text('Cualquiera'), findsOneWidget, reason: 'Luis no tiene barbero');
     expect(find.text('Pedro · Corte'), findsOneWidget);
     expect(find.text('Libre · agendar'), findsWidgets);
+    // Las columnas llenan el ancho (antes cada una medía 220 px y sobraba media pantalla)
+    final free = find.ancestor(of: find.text('Libre · agendar').first, matching: find.byType(TextButton));
+    expect(tester.getSize(free).width, greaterThan(300));
     expect(find.text('+ Nueva cita'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await drain(tester);

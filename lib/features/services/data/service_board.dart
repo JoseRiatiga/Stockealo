@@ -45,6 +45,16 @@ typedef LineRef = ({WorkOrder order, int index});
 ///   • Cuando alguien se libera, se le sugiere el primer servicio de la cola que
 ///     puede hacer (el cajero confirma).
 class ServiceBoard {
+  /// How long a job has been waiting, short: «ahora», «hace 40 min», «hace 3 h»,
+  /// «hace 2 días» (0.18.15; before it said «hace 1513 min»)
+  static String waited(int minutes) {
+    if (minutes < 1) return 'ahora';
+    if (minutes < 60) return 'hace $minutes min';
+    if (minutes < 24 * 60) return 'hace ${minutes ~/ 60} h';
+    final days = minutes ~/ (24 * 60);
+    return days == 1 ? 'hace 1 día' : 'hace $days días';
+  }
+
   final List<WorkOrder> orders;
   final List<StaffMember> staff;
   final List<ShopService> services;

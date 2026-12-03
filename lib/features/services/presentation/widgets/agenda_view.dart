@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/business_clock.dart';
 import '../../../business/models/ticket_info.dart';
@@ -396,12 +398,14 @@ class _AgendaViewState extends State<AgendaView> {
         borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(color: c.line),
       ),
-      child: SingleChildScrollView(
+      // Columns share the full width; with many employees it scrolls sideways
+      child: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: 72.0 + cols.length * 200),
+        child: SizedBox(
+          width: math.max(box.maxWidth, 72.0 + cols.length * 200),
           child: Table(
-            defaultColumnWidth: const FixedColumnWidth(220),
+            defaultColumnWidth: const FlexColumnWidth(),
             columnWidths: const {0: FixedColumnWidth(72)},
             border: TableBorder(horizontalInside: BorderSide(color: c.line)),
             children: [
@@ -430,6 +434,7 @@ class _AgendaViewState extends State<AgendaView> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

@@ -24,6 +24,29 @@ class ShiftTime {
   /// El mismo turno con otro descanso (null = sin descanso)
   ShiftTime withBreak(int? from, int? to) => ShiftTime(start, end, breakStart: from, breakEnd: to);
 
+  /// Another entry or exit time, keeping the lunch. Null if the exit is not after the
+  /// entry or the lunch would fall outside the shift.
+  ShiftTime? moved({int? start, int? end}) {
+    final next = ShiftTime(start ?? this.start, end ?? this.end, breakStart: breakStart, breakEnd: breakEnd);
+    if (next.end <= next.start) return null;
+    if (next.hasBreak && (next.breakStart! < next.start || next.breakEnd! > next.end)) return null;
+    return next;
+  }
+
+  /// The same shift with lunch from [from] to [to] (both null = no lunch). Null if the
+  /// lunch does not end after it starts or falls outside the shift.
+  ShiftTime? withLunch(int? from, int? to) {
+    if (from == null || to == null) return ShiftTime(start, end);
+    if (to <= from || from < start || to > end) return null;
+    return withBreak(from, to);
+  }
+
+  /// One hour of lunch from 12:00 p. m. (or from the entry, if later); null if it does not fit
+  ShiftTime? get suggestedLunch {
+    final from = start > 720 ? start : 720;
+    return withLunch(from, from + 60);
+  }
+
   static String clock(int minutes) {
     final h24 = minutes ~/ 60, m = minutes % 60;
     final h = h24 % 12 == 0 ? 12 : h24 % 12;

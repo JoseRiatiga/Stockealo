@@ -18,6 +18,7 @@ import '../../models/appointment.dart';
 import '../../models/service_models.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
+import 'service_picker_sheet.dart';
 
 /// Servicios › Agenda (0.14.0): las citas del día por hora. Se agendan aquí o llegan
 /// como reserva en línea; cuando el cliente llega, la cita pasa al tablero.
@@ -27,7 +28,10 @@ class AgendaView extends StatefulWidget {
   /// Lleva al tablero (después de «Llegó»)
   final VoidCallback? onOpenBoard;
 
-  const AgendaView({super.key, required this.business, this.onOpenBoard});
+  /// Día que se abre (para pruebas); null = hoy
+  final DateTime? initialDay;
+
+  const AgendaView({super.key, required this.business, this.onOpenBoard, this.initialDay});
 
   @override
   State<AgendaView> createState() => _AgendaViewState();
@@ -35,7 +39,8 @@ class AgendaView extends StatefulWidget {
 
 class _AgendaViewState extends State<AgendaView> {
   final _repo = AppointmentsRepository.instance;
-  DateTime _day = appNow();
+  late DateTime _day = widget.initialDay ?? appNow();
+  late final ServiceTemplate _template = ServiceTemplate.of(widget.business.serviceType);
   List<Appointment>? _list;
   Map<String, StaffMember> _staff = const {};
   bool _busy = false;
@@ -101,6 +106,60 @@ class _AgendaViewState extends State<AgendaView> {
     }
   }
 
+  /// Agregar, quitar o cambiar servicios antes de que llegue (0.18.15): nombres y
+  /// duración se recalculan; si ahora se cruza con otra cita, se avisa
+  Future<void> _changeServices(Appointment a) async {
+    if (!PermissionGuard.check(context, Perm.appointments)) return;
+    final pick = await ServicePickerSheet.show(
+      context,
+      businessId: widget.business.id,
+      template: _template,
+      title: 'Servicios de ${a.customerName}',
+      subtitle: 'El precio se cobra en el tablero cuando llegue.',
+      selected: a.serviceIds.toSet(),
+      allowEmpty: true,
+      showKinds: false,
+    );
+    if (pick == null || !mounted) return;
+    final updated = AppointmentsRepository.withServices(a, pick.services);
+    final clash = await _repo.conflictWith(updated);
+    if (clash != null && mounted) {
+      final ok = await AppDialog.confirm(
+        context: context,
+        title: 'Ahora se cruza con otra cita',
+        message: '${clash.customerName} tiene cita a las ${clockText(clash.startsAt)} con la misma persona. ¿La guardas igual?',
+        confirmText: 'Guardar igual',
+      );
+      if (!ok) return;
+    }
+    await _run(() => _repo.save(updated), done: 'Servicios cambiados.');
+  }
+
+  /// Llegó: si la cita no tiene servicios (o en el salón, que se elige el largo), se
+  /// eligen aquí antes de pasarla al tablero
+  Future<void> _arrive(Appointment a) async {
+    final known = await _repo.servicesOf(a);
+    if (!mounted) return;
+    ServicePick? pick;
+    final lengths = _template.usesVehicleKinds && !_template.kindsAreVehicles && known.any((s) => s.prices.isNotEmpty);
+    if (known.isEmpty || lengths) {
+      pick = await ServicePickerSheet.show(
+        context,
+        businessId: widget.business.id,
+        template: _template,
+        title: '${a.customerName} llegó',
+        subtitle: known.isEmpty ? 'Elige los servicios que se va a hacer.' : 'Elige el largo para cobrar el precio que es.',
+        selected: {for (final s in known) s.id},
+        action: 'Pasar al tablero',
+      );
+      if (pick == null || !mounted) return;
+    }
+    await _run(() async {
+      await _repo.arrive(a, services: pick?.services, kind: pick?.kind);
+      widget.onOpenBoard?.call();
+    }, done: '${a.customerName} pasó al tablero.');
+  }
+
   /// Recordatorio por WhatsApp con la hora de la cita
   Future<void> _remind(Appointment a) async {
     final phone = (a.customerPhone ?? '').replaceAll(RegExp(r'[^0-9]'), '');
@@ -109,7 +168,7 @@ class _AgendaViewState extends State<AgendaView> {
     final address = TicketInfo.of(widget.business).address;
     final text = 'Hola ${a.customerName.split(' ').first}, te recordamos tu cita en ${widget.business.name} '
         'el ${_dayFmt.format(a.startsAt)} a las ${_hour.format(a.startsAt)}'
-        '${a.serviceNames.isEmpty ? '' : ' (${a.serviceNames})'}. ¡Te esperamos!'
+        '${a.serviceIds.isEmpty ? '' : ' (${a.serviceNames})'}. ¡Te esperamos!'
         '${address == null ? '' : '\nDirección: $address\nCómo llegar: ${PublicStore.mapsUrl(address, businessName: widget.business.name)}'}';
     final number = phone.length == 10 ? '57$phone' : phone;
     await launchUrl(Uri.parse('https://wa.me/$number?text=${Uri.encodeComponent(text)}'), mode: LaunchMode.externalApplication);
@@ -228,20 +287,21 @@ class _AgendaViewState extends State<AgendaView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      // En el celular las etiquetas bajan de línea si no caben (0.18.15)
+                      Wrap(
+                        spacing: AppSpace.xs,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Flexible(child: Text(a.customerName, style: AppText.bodyLarge(context, weight: FontWeight.w700))),
-                          const SizedBox(width: AppSpace.xs),
+                          Text(a.customerName, style: AppText.bodyLarge(context, weight: FontWeight.w700)),
                           StatusPill(a.statusLabel, tone: tone, compact: true),
-                          if (a.source == Appointment.sourceOnline) ...[
-                            const SizedBox(width: AppSpace.xs),
+                          if (a.source == Appointment.sourceOnline)
                             const StatusPill('En línea', tone: AppTone.accent, compact: true),
-                          ],
                         ],
                       ),
                       Text(
                         [
-                          if (a.serviceNames.isNotEmpty) a.serviceNames,
+                          a.servicesLabel,
                           staff == null ? 'Cualquiera la atiende' : 'Con $staff',
                           if ((a.customerPhone ?? '').isNotEmpty) a.customerPhone!,
                         ].join(' · '),
@@ -252,11 +312,9 @@ class _AgendaViewState extends State<AgendaView> {
                         children: [
                           if (a.status == Appointment.pending)
                             action('Confirmar', () => _repo.setStatus(a, Appointment.confirmed), done: 'Cita confirmada.'),
+                          if (a.isOpen) TextButton(onPressed: _busy ? null : () => _arrive(a), child: const Text('Llegó')),
                           if (a.isOpen)
-                            action('Llegó', () async {
-                              await _repo.arrive(a);
-                              widget.onOpenBoard?.call();
-                            }, done: '${a.customerName} pasó al tablero.'),
+                            TextButton(onPressed: _busy ? null : () => _changeServices(a), child: const Text('Cambiar servicios')),
                           if (a.isOpen && (a.customerPhone ?? '').isNotEmpty)
                             TextButton(onPressed: () => _remind(a), child: const Text('Recordar por WhatsApp')),
                           if (a.isOpen) action('No vino', () => _repo.setStatus(a, Appointment.noShow)),

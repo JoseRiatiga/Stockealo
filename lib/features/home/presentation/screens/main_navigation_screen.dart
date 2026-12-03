@@ -48,6 +48,7 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../store/data/store_orders_repository.dart';
 import 'package:intl/intl.dart';
 import '../../../services/data/appointments_repository.dart';
+import '../../../services/models/appointment.dart';
 import '../../../services/models/service_template.dart';
 import '../../../team/data/roles_repository.dart';
 import '../../../../core/permissions/permissions.dart';
@@ -231,11 +232,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
       final when = DateFormat("EEE d, h:mm a", 'es_CO').format(a.startsAt);
       NotificationService.instance.addNotification(
         title: 'Nueva reserva de ${a.customerName}',
-        message: '$when · ${a.serviceNames}. Confírmala en Servicios › Agenda.',
+        message: '$when · ${a.bookingAlert}',
         type: NotificationType.order,
         data: {'business_id': businessId, 'appointment_id': a.id},
       );
-      PhoneAlertsService.instance.showBooking(id: a.id, name: a.customerName, when: when, services: a.serviceNames);
+      PhoneAlertsService.instance.showBooking(id: a.id, name: a.customerName, when: when, services: a.servicesLabel,
+          confirmed: a.status == Appointment.confirmed);
     };
     NotificationService.instance.onStoreOrder = () async {
       await StoreOrdersRepository.instance.pull(businessId);

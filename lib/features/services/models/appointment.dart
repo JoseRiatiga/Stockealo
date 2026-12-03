@@ -82,18 +82,34 @@ class Appointment {
         _ => status,
       };
 
-  Appointment copyWith(
-          {String? status, String? workOrderId, DateTime? startsAt, DateTime? updatedAt, bool clearStaff = false}) =>
+  /// Los servicios en palabras; una reserva «Lo decido en el local» (0.18.15) no tiene
+  String get servicesLabel => serviceIds.isEmpty ? 'Sin definir' : serviceNames;
+
+  /// Texto del aviso de una reserva nueva de la tienda (0.18.15: puede llegar confirmada)
+  String get bookingAlert => status == confirmed
+      ? '$servicesLabel. Ya quedó confirmada: mírala en Servicios › Agenda.'
+      : '$servicesLabel. Confírmala en Servicios › Agenda.';
+
+  Appointment copyWith({
+    String? status,
+    String? workOrderId,
+    DateTime? startsAt,
+    DateTime? updatedAt,
+    bool clearStaff = false,
+    List<String>? serviceIds,
+    String? serviceNames,
+    int? durationMin,
+  }) =>
       Appointment(
         id: id,
         businessId: businessId,
         customerName: customerName,
         customerPhone: customerPhone,
-        serviceIds: serviceIds,
-        serviceNames: serviceNames,
+        serviceIds: serviceIds ?? this.serviceIds,
+        serviceNames: serviceNames ?? this.serviceNames,
         staffId: clearStaff ? null : staffId,
         startsAt: startsAt ?? this.startsAt,
-        durationMin: durationMin,
+        durationMin: durationMin ?? this.durationMin,
         status: status ?? this.status,
         source: source,
         notes: notes,

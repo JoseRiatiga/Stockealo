@@ -14,6 +14,7 @@ import '../../models/phase_messages.dart';
 import '../../models/service_models.dart';
 import 'checkout_sheet.dart';
 import 'receive_sheet.dart';
+import 'service_picker_sheet.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../sales/presentation/widgets/sale_document.dart';
@@ -286,6 +287,24 @@ actions: [
     final text = note.text;
     note.dispose();
     if (ok == true) await _run(() => _repo.revertLine(order, index, board: board, note: text));
+  }
+
+  /// Agregar, quitar o cambiar servicios de un trabajo que ya llegó (0.18.15). Lo que ya
+  /// empezó no se quita; precio y estado se recalculan. En el salón aquí se elige el largo.
+  Future<void> _changeServices(WorkOrder order) async {
+    final pick = await ServicePickerSheet.show(
+      context,
+      businessId: widget.business.id,
+      template: _t,
+      title: 'Servicios de ${order.title}',
+      subtitle: 'Lo que ya empezó no se puede quitar.',
+      selected: {for (final l in order.lines) l.serviceId},
+      locked: {for (final l in order.lines) if (!l.isPending) l.serviceId},
+      kind: order.vehicleKind,
+    );
+    if (pick == null || !mounted) return;
+    final updated = await _run(() => _repo.changeServices(order, pick.services, kind: pick.kind));
+    if (updated != null && mounted) AppToast.showSuccess(context, 'Servicios de ${order.title} actualizados.');
   }
 
   Future<void> _cancel(WorkOrder order) async {
@@ -708,12 +727,15 @@ actions: [
                   tooltip: 'Más opciones',
                   onSelected: (v) => switch (v) {
                     'revert' => _revert(o),
+                    'services' => _changeServices(o),
                     'cancel' => _cancel(o),
                     'message' => _chooseMessage(o),
                     _ => _onExtra(o, v),
                   },
                   itemBuilder: (_) => [
                     ..._extraMenu(o),
+                    // Por kilos (lavandería) los servicios se ponen al recibir
+                    if (!_t.byWeight) const PopupMenuItem(value: 'services', child: Text('Cambiar servicios')),
                     const PopupMenuItem(value: 'revert', child: Text('Retroceder un servicio')),
                     const PopupMenuItem(value: 'message', child: Text('Enviar mensaje por WhatsApp')),
                     PopupMenuItem(value: 'cancel', child: Text('Cancelar ${o.title}')),
@@ -788,11 +810,14 @@ actions: [
                 tooltip: 'Más opciones',
                 onSelected: (v) => switch (v) {
                   'revert' => _revert(o),
+                  'services' => _changeServices(o),
                   'cancel' => _cancel(o),
                   'message' => _chooseMessage(o),
                   _ => null,
                 },
                 itemBuilder: (_) => [
+                  // Por kilos (lavandería) los servicios se ponen al recibir
+                  if (!_t.byWeight) const PopupMenuItem(value: 'services', child: Text('Cambiar servicios')),
                   const PopupMenuItem(value: 'revert', child: Text('Retroceder un servicio')),
                   const PopupMenuItem(value: 'message', child: Text('Enviar mensaje por WhatsApp')),
                   const PopupMenuItem(value: 'cancel', child: Text('Cancelar trabajo')),

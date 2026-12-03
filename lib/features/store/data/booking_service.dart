@@ -41,6 +41,44 @@ class BookingRules {
         autoConfirm: j['auto_confirm'] == true,
         openMin: (j['open_min'] as num?)?.toInt() ?? 30,
       );
+
+  BookingRules copyWith({int? leadMin, int? maxDays, bool? autoConfirm, int? openMin}) => BookingRules(
+        on: on,
+        leadMin: leadMin ?? this.leadMin,
+        maxDays: maxDays ?? this.maxDays,
+        autoConfirm: autoConfirm ?? this.autoConfirm,
+        openMin: openMin ?? this.openMin,
+      );
+
+  /// Parameters of `save_my_store_booking`
+  Map<String, dynamic> toParams(String businessId) => {
+        'p_business_id': businessId,
+        'p_lead_min': leadMin,
+        'p_max_days': maxDays,
+        'p_auto_confirm': autoConfirm,
+        'p_open_min': openMin,
+      };
+
+  /// «30 min», «1 h», «1 día»
+  static String minutesText(int m) => m >= 1440 && m % 1440 == 0
+      ? '${m ~/ 1440} ${m == 1440 ? 'día' : 'días'}'
+      : m >= 60 && m % 60 == 0
+          ? '${m ~/ 60} h'
+          : '$m min';
+
+  /// One line for the owner: «Con 1 h de anticipación · hasta 30 días · las confirmas tú»
+  String get summary => 'Con ${minutesText(leadMin)} de anticipación · hasta $maxDays días · '
+      '${autoConfirm ? 'se confirman solas' : 'las confirmas tú'}';
+
+  /// What the «Confirmar las reservas automáticamente» switch does, for each case
+  static String autoConfirmHelp(bool on) => on
+      ? 'Encendido: la cita queda confirmada de una y el cliente lo ve al reservar. Revisa la Agenda seguido.'
+      : 'Apagado: la cita llega «Por confirmar»; tú la confirmas en la Agenda y le avisas al cliente por WhatsApp.';
+
+  /// Is there any schedule (the business's or an employee's)? Without one, once the rules
+  /// are on, the store offers no hours.
+  static bool anySchedule(WorkSchedule? business, Iterable<WorkSchedule?> staff) =>
+      (business != null && !business.isEmpty) || staff.any((s) => s != null && !s.isEmpty);
 }
 
 /// Quien atiende en la tienda: su horario propio, o null si usa el del negocio
@@ -265,6 +303,44 @@ class BookingService {
       return null;
     }
   }
+
+  /// Ajustes de las reservas de mi tienda (0.18.15). null = todavía no hay tienda.
+  Future<BookingRules?> mine(String businessId) async {
+    final client = _client;
+    if (client == null || client.auth.currentSession == null) {
+      throw const BookingException('Necesitas iniciar sesión y tener internet.');
+    }
+    await SupabaseService.instance.ensureFreshSession();
+    try {
+      final data = await client.rpc('get_my_store_booking', params: {'p_business_id': businessId});
+      return data == null ? null : BookingRules.fromJson(Map<String, dynamic>.from(data as Map));
+    } on PostgrestException catch (e) {
+      throw BookingException(_settingsError(e.message));
+    }
+  }
+
+  /// Guarda los ajustes. Desde ese momento la nube exige margen, límite y horario
+  /// en esta tienda (`booking_rules_on`).
+  Future<BookingRules> saveMine(String businessId, BookingRules rules) async {
+    final client = _client;
+    if (client == null || client.auth.currentSession == null) {
+      throw const BookingException('Necesitas iniciar sesión y tener internet.');
+    }
+    await SupabaseService.instance.ensureFreshSession();
+    try {
+      final data = await client.rpc('save_my_store_booking', params: rules.toParams(businessId));
+      return BookingRules.fromJson(Map<String, dynamic>.from(data as Map));
+    } on PostgrestException catch (e) {
+      throw BookingException(_settingsError(e.message));
+    }
+  }
+
+  static String _settingsError(String m) => switch (m) {
+        _ when m.contains('not_allowed') => 'Solo el dueño o un administrador cambia las reservas.',
+        _ when m.contains('not_member') => 'No tienes acceso a este negocio.',
+        _ when m.contains('store_not_found') => 'Primero publica tu tienda.',
+        _ => 'No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.',
+      };
 
   /// Pide la cita. Devuelve true si quedó confirmada sola (el negocio confirma
   /// automáticamente) y false si queda por confirmar. Sin servicios = «Lo decido en el local».

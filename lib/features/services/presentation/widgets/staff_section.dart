@@ -188,9 +188,10 @@ class _StaffEditorState extends State<StaffEditor> {
     final picked = await ScheduleEditor.show(
       context,
       title: 'Horario propio',
-      subtitle: 'Reemplaza al horario del negocio solo para esta persona.',
+      subtitle: 'Reemplaza al horario del negocio solo para esta persona. Con almuerzo, la tienda no ofrece esas horas.',
       initial: _schedule,
       removeLabel: 'Usar el horario del negocio',
+      lunch: true,
     );
     if (picked != null && mounted) setState(() => _schedule = picked.isEmpty ? null : picked);
   }

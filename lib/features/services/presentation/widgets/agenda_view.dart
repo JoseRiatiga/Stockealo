@@ -457,7 +457,8 @@ class _AgendaViewState extends State<AgendaView> {
         onTap: () => AppSidePanel.show<void>(
           context: context,
           title: a.customerName,
-          builder: (_) => _card(a),
+          // Se cierra al actuar: la cita del panel queda vieja y otro «Llegó» crearía otra orden
+          builder: (panel) => _card(a, close: () => Navigator.pop(panel)),
         ).then((_) => _load()),
         child: Padding(
           padding: const EdgeInsets.all(AppSpace.sm),
@@ -475,7 +476,8 @@ class _AgendaViewState extends State<AgendaView> {
     );
   }
 
-  Widget _card(Appointment a) {
+  /// [close]: en el panel del computador, se cierra antes de cada acción que cambia la cita
+  Widget _card(Appointment a, {VoidCallback? close}) {
     final c = context.colors;
     final tone = switch (a.status) {
       Appointment.pending => AppTone.warning,
@@ -484,8 +486,13 @@ class _AgendaViewState extends State<AgendaView> {
       _ => AppTone.neutral,
     };
     final staff = a.staffId == null ? null : _staff[a.staffId]?.name;
+    void then(Future<void> Function() run) {
+      close?.call();
+      run();
+    }
+
     Widget action(String label, Future<void> Function() run, {String? done}) =>
-        TextButton(onPressed: _busy ? null : () => _run(run, done: done), child: Text(label));
+        TextButton(onPressed: _busy ? null : () => then(() => _run(run, done: done)), child: Text(label));
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpace.sm),
@@ -541,9 +548,9 @@ class _AgendaViewState extends State<AgendaView> {
                         children: [
                           if (a.status == Appointment.pending)
                             action('Confirmar', () => _repo.setStatus(a, Appointment.confirmed), done: 'Cita confirmada.'),
-                          if (a.isOpen) TextButton(onPressed: _busy ? null : () => _arrive(a), child: const Text('Llegó')),
+                          if (a.isOpen) TextButton(onPressed: _busy ? null : () => then(() => _arrive(a)), child: const Text('Llegó')),
                           if (a.isOpen)
-                            TextButton(onPressed: _busy ? null : () => _changeServices(a), child: const Text('Cambiar servicios')),
+                            TextButton(onPressed: _busy ? null : () => then(() => _changeServices(a)), child: const Text('Cambiar servicios')),
                           if (a.isOpen && (a.customerPhone ?? '').isNotEmpty)
                             TextButton(onPressed: () => _remind(a), child: const Text('Recordar por WhatsApp')),
                           if (a.isOpen) action('No vino', () => _repo.setStatus(a, Appointment.noShow)),

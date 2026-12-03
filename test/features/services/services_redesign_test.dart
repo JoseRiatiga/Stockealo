@@ -233,6 +233,36 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('computador: al tocar «Llegó» en el panel de la cita, el panel se cierra', (tester) async {
+    size(tester, 1280);
+    await tester.runAsync(() async {
+      final (carlos, _, corte) = await team();
+      await agenda.save(cita('Pedro', 9, staffId: carlos.id, service: corte));
+    });
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.build(Brightness.dark),
+      home: ServicesTab(business: business, userRole: 'OWNER'),
+    ));
+    await waitFor(tester, find.text('Agenda'));
+    await tester.tap(find.text('Agenda'));
+    await waitFor(tester, find.text('Pedro · Corte'));
+    await tester.tap(find.text('Pedro · Corte'));
+    await waitFor(tester, find.widgetWithText(TextButton, 'Llegó'));
+    await tester.pump(const Duration(seconds: 1)); // el panel termina de entrar
+    await tester.tap(find.widgetWithText(TextButton, 'Llegó'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    await tester.pump(const Duration(seconds: 1)); // el panel termina de salir
+    // Si el panel siguiera abierto con la cita vieja, otro «Llegó» crearía una segunda orden
+    expect(find.widgetWithText(TextButton, 'Llegó'), findsNothing, reason: 'el panel se cerró');
+    final orders = await tester.runAsync(() => ServicesRepository.instance.getBoard(businessId));
+    expect(orders, hasLength(1));
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
   testWidgets('tablero: En espera, En proceso y Por cobrar; «Empezar con» quien está libre', (tester) async {
     size(tester, 390);
     await tester.runAsync(() async {

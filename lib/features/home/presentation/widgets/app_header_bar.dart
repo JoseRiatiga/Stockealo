@@ -1,3 +1,4 @@
+import '../../../business/data/branch_repository.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/utils/clock_text.dart';
 
@@ -282,6 +283,9 @@ class _CashPillState extends State<CashPill> {
   CashSession? _open;
   bool _loaded = false;
 
+  /// Con «Todas las sedes» (0.18.14): cuántas cajas hay abiertas; null = una sede
+  int? _allOpen;
+
   @override
   void initState() {
     super.initState();
@@ -306,10 +310,13 @@ class _CashPillState extends State<CashPill> {
       if (mounted) setState(() => _loaded = true);
       return;
     }
-    final open = await CashRegisterRepository.instance.getOpenSession(widget.business.id);
+    final all = BranchRepository.instance.viewAll.value;
+    final open = all ? null : await CashRegisterRepository.instance.getOpenSession(widget.business.id);
+    final count = all ? (await CashRegisterRepository.instance.openSessions(widget.business.id)).length : null;
     if (mounted) {
       setState(() {
         _open = open;
+        _allOpen = count;
         _loaded = true;
       });
     }
@@ -318,6 +325,12 @@ class _CashPillState extends State<CashPill> {
   @override
   Widget build(BuildContext context) {
     if (!_loaded || !widget.business.cashRegisterEnabled) return const SizedBox.shrink();
+    // «Todas las sedes»: antes decía «Caja abierta» sin decir de cuál sede
+    final count = _allOpen;
+    if (count != null) {
+      final text = count == 0 ? 'Cajas cerradas' : (count == 1 ? '1 caja abierta' : '$count cajas abiertas');
+      return _pill(text, '$text en todas las sedes', count > 0);
+    }
     final open = _open;
     final full = open == null ? 'Caja cerrada' : 'Caja abierta desde ${clockText(open.openedAt)}';
     // En el celular o con poco ancho, sin la hora para que no se corte (0.16.7, hallazgo 60)

@@ -1,3 +1,4 @@
+import '../../../../core/utils/business_clock.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/status_pill.dart';
@@ -48,7 +49,7 @@ class _EmployeesViewState extends State<EmployeesView> {
   Future<void> _load() async {
     final id = widget.business.id;
     final board = await _repo.loadBoard(id);
-    final now = DateTime.now();
+    final now = appNow();
     final earned = await CommissionsRepository.instance
         .earnedBetween(id, DateTime(now.year, now.month, now.day), now.add(const Duration(seconds: 1)));
     if (!mounted) return;
@@ -215,7 +216,7 @@ class _EmployeesViewState extends State<EmployeesView> {
     final a = board.attendance[staffId];
     final active = board.activeLinesOf(staffId);
     final earned = _today[staffId];
-    final now = DateTime.now();
+    final now = appNow();
     final schedule = board.scheduleOf(staffId);
     final todayShift = schedule?.on(now);
     final warning = board.shiftWarning(staffId, now);

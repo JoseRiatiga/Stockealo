@@ -33,6 +33,9 @@ class _CatalogViewState extends State<CatalogView> {
   List<StaffMember> _staff = const [];
   bool _loading = true;
 
+  /// Lo de la sede elegida (0.18.14): la lista muestra el precio que se cobra ahí
+  Map<String, BranchServicePrice> _here = const {};
+
   ServiceTemplate get _t => widget.template;
 
   @override
@@ -46,8 +49,11 @@ class _CatalogViewState extends State<CatalogView> {
       _repo.getServices(widget.business.id, includeInactive: true),
       _repo.getStaff(widget.business.id, where: StaffWhere.all),
     ]);
+    final branch = BranchRepository.active;
+    final here = branch == null || BranchRepository.instance.viewAll.value ? const <String, BranchServicePrice>{} : await BranchPrices.servicesIn(branch);
     if (!mounted) return;
     setState(() {
+      _here = here;
       _services = results[0] as List<ShopService>;
       _staff = results[1] as List<StaffMember>;
       _loading = false;
@@ -72,11 +78,14 @@ class _CatalogViewState extends State<CatalogView> {
   }
 
   String _priceText(ShopService s) {
-    if (!_t.usesVehicleKinds || s.prices.isEmpty) return CurrencyFormatter.format(s.price);
+    final own = _here[s.id];
+    if (own != null && !own.offered) return 'No se ofrece en ${BranchRepository.instance.nameOf(BranchRepository.active)}';
+    final mark = own != null ? ' · precio de ${BranchRepository.instance.nameOf(BranchRepository.active)}' : '';
+    if (!_t.usesVehicleKinds || s.prices.isEmpty) return CurrencyFormatter.format(own?.price ?? s.price) + mark;
     return [
       for (final k in _t.vehicleKinds)
-        if (s.priceFor(k.code) case final p?) '${k.label} ${CurrencyFormatter.format(p)}',
-    ].join(' · ');
+        if (own?.prices[k.code] ?? s.priceFor(k.code) case final p?) '${k.label} ${CurrencyFormatter.format(p)}',
+    ].join(' · ') + mark;
   }
 
   @override
@@ -297,16 +306,46 @@ class _BranchServicePricesState extends State<BranchServicePrices> {
           borderRadius: BorderRadius.circular(AppRadius.small),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: [
-                Expanded(child: Text(name, style: AppText.body(context))),
-                if (tag != null) ...[
-                  Text(tag, style: AppText.caption(context).copyWith(color: c.accent, fontWeight: FontWeight.w600)),
-                  const SizedBox(width: AppSpace.sm),
-                ],
-                Flexible(child: Text(value, textAlign: TextAlign.end, style: AppText.body(context, weight: FontWeight.w600))),
-                if (onTap != null) Icon(Icons.chevron_right_outlined, size: 18, color: c.inkMuted),
-              ],
+            // En el celular (0.18.14): la sede y su estado arriba, los precios abajo en
+            // un renglón. Antes el precio se partía en 4 renglones con el texto en medio.
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final narrow = box.maxWidth < 480;
+                final tagText = tag == null
+                    ? null
+                    : Text(tag, style: AppText.caption(context).copyWith(color: c.accent, fontWeight: FontWeight.w600));
+                final arrow = onTap == null ? null : Icon(Icons.chevron_right_outlined, size: 18, color: c.inkMuted);
+                if (narrow) {
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(child: Text(name, style: AppText.body(context, weight: FontWeight.w600))),
+                                if (tagText != null) ...[const SizedBox(width: AppSpace.sm), tagText],
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(value, style: AppText.small(context)),
+                          ],
+                        ),
+                      ),
+                      if (arrow != null) arrow,
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: Text(name, style: AppText.body(context))),
+                    if (tagText != null) ...[tagText, const SizedBox(width: AppSpace.sm)],
+                    Flexible(child: Text(value, textAlign: TextAlign.end, style: AppText.body(context, weight: FontWeight.w600))),
+                    if (arrow != null) arrow,
+                  ],
+                );
+              },
             ),
           ),
         );

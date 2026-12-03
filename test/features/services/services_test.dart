@@ -182,7 +182,8 @@ void main() {
     await tester.pump();
     expect(find.text('¿Qué tipo de negocio es?'), findsOneWidget);
     expect(find.text('Lavadero de motos y carros'), findsOneWidget);
-    expect(find.text('Barbería o peluquería'), findsOneWidget);
+    expect(find.text('Barbería'), findsOneWidget);
+    expect(find.text('Salón de belleza o peluquería'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

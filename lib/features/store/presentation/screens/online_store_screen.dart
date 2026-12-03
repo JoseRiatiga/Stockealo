@@ -26,6 +26,7 @@ import '../../../../core/design/app_card.dart';
 import '../../../../store_web/store_page.dart';
 import '../../../products/data/product_repository.dart';
 import '../../../../core/services/maintenance_service.dart';
+import '../../../services/models/work_schedule.dart';
 import '../../../../core/design/app_time_picker.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../products/data/product_templates.dart';
@@ -458,6 +459,17 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
               trailing: const Icon(Icons.chevron_right),
               onTap: _editSchedule,
             ),
+            // De dónde salen las horas de las reservas (0.18.14): antes no se decía en ningún lado
+            if (ProService.instance.status.value.services)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.event_available_outlined),
+                title: Text('Horas de las reservas en línea', style: AppText.body(context)),
+                subtitle: Text(
+                  _bookingHoursText(WorkSchedule.decode(widget.business.servicesSchedule)),
+                  style: AppText.small(context),
+                ),
+              ),
           ],
         ),
         _section(
@@ -815,22 +827,40 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
         ),
       ];
 
+  /// Las reservas usan el horario del negocio de Servicios (o el propio de cada empleado)
+  static String _bookingHoursText(WorkSchedule? schedule) => schedule == null || schedule.isEmpty
+      ? 'Sin horario: hoy se ofrecen todos los días de 8:00 a. m. a 6:00 p. m. Ponlo en Servicios › Empleados › Horario del negocio.'
+      : '${schedule.describe()}. Se cambia en Servicios › Empleados › Horario del negocio.';
+
   /// Barra fija de abajo (0.18.10): «Vista previa» y «Guardar cambios», siempre a la vista
   Widget _bottomBar(StockealoColors c) => Container(
         decoration: BoxDecoration(color: c.surface, border: Border(top: BorderSide(color: c.line))),
-        padding: EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg, AppSpace.sm + MediaQuery.paddingOf(context).bottom),
+        // En el celular, a la derecha queda el espacio del muñequito de Stocky (0.18.14)
+        padding: EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg + (MediaQuery.sizeOf(context).width < 520 ? 72 : 0),
+            AppSpace.sm + MediaQuery.paddingOf(context).bottom),
+        // heightFactor 1 (0.18.14): sin esto el Center toma todo el alto y tapa la pantalla
         child: Center(
+          heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: ContentWidth.max),
+            // En el celular «Vista previa» es solo el ícono: con texto quedaba aplastado
+            // en tres renglones (0.18.14)
             child: Row(
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
+                if (MediaQuery.sizeOf(context).width < 520)
+                  IconButton.outlined(
+                    tooltip: 'Vista previa',
                     onPressed: _preview,
-                    icon: const Icon(Icons.visibility_outlined, size: 18),
-                    label: const Text('Vista previa'),
+                    icon: const Icon(Icons.visibility_outlined),
+                  )
+                else
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _preview,
+                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                      label: const Text('Vista previa'),
+                    ),
                   ),
-                ),
                 const SizedBox(width: AppSpace.sm),
                 Expanded(
                   flex: 3,
@@ -1021,7 +1051,12 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
             else if (unsaved)
               const Padding(padding: EdgeInsets.only(right: AppSpace.md), child: StatusPill('Sin guardar', tone: AppTone.warning)),
           ]),
-          body: StorePage(slug: store.slug, loader: (_) async => store, maintenanceLoader: () async => MaintenanceState.none),
+          body: StorePage(
+            slug: store.slug,
+            loader: (_) async => store,
+            maintenanceLoader: () async => MaintenanceState.none,
+            bookingPreview: _saved?.enabled == true,
+          ),
         ),
       ),
     );
@@ -1203,12 +1238,20 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
                     final base = snap.data;
                     if (base == null) return Container(color: c.paper, child: const Center(child: CircularProgressIndicator()));
                     final store = _withChanges(base);
-                    return StorePage(
-                      // Se vuelve a armar cuando cambia algo de lo que se ve
-                      key: ValueKey(_signature),
-                      slug: store.slug,
-                      loader: (_) async => store,
-                      maintenanceLoader: () async => MaintenanceState.none,
+                    // La tienda se arma con el ancho de la pantalla; aquí debe creer que mide
+                    // lo que mide el recuadro, si no arma la cabecera del computador (0.18.14)
+                    return LayoutBuilder(
+                      builder: (context, box) => MediaQuery(
+                        data: MediaQuery.of(context).copyWith(size: box.biggest),
+                        child: StorePage(
+                          // Se vuelve a armar cuando cambia algo de lo que se ve
+                          key: ValueKey(_signature),
+                          slug: store.slug,
+                          loader: (_) async => store,
+                          maintenanceLoader: () async => MaintenanceState.none,
+                          bookingPreview: _saved?.enabled == true,
+                        ),
+                      ),
                     );
                   },
                 ),

@@ -151,22 +151,41 @@ class ServiceTemplate {
     ],
   );
 
+  /// Barbería (0.18.14, pedido del dueño): un precio por servicio. En una barbería de
+  /// caballeros un motilado cuesta lo mismo; corto, medio y largo es del salón de belleza.
   static const barberia = ServiceTemplate(
     code: 'BARBERIA',
-    label: 'Barbería o peluquería',
+    label: 'Barbería',
     unit: 'Cliente',
     unitPlural: 'Clientes',
     identifier: IdentifierKind.none,
     inProgress: 'Atendiendo',
-    // Precio según el largo del cabello (opcional al recibir)
-    vehicleKinds: [VehicleKind('CORTO', 'Corto'), VehicleKind('MEDIO', 'Medio'), VehicleKind('LARGO', 'Largo')],
-    kindsTitle: 'Largo del cabello',
-    kindsAreVehicles: false,
     examples: [
       TemplateExample('Corte', 30, 50, price: 15000),
       TemplateExample('Corte y barba', 45, 50, price: 22000),
       TemplateExample('Barba', 20, 50, price: 10000),
       TemplateExample('Cejas', 10, 50, price: 5000),
+      TemplateExample('Mascarilla', 20, 50, price: 10000),
+    ],
+  );
+
+  /// Salón de belleza o peluquería (0.18.14): el precio cambia con el largo del cabello.
+  /// El largo se acuerda en el local: se elige al recibir o al cobrar (es opcional).
+  static const salon = ServiceTemplate(
+    code: 'SALON',
+    label: 'Salón de belleza o peluquería',
+    unit: 'Cliente',
+    unitPlural: 'Clientes',
+    identifier: IdentifierKind.none,
+    inProgress: 'Atendiendo',
+    vehicleKinds: [VehicleKind('CORTO', 'Corto'), VehicleKind('MEDIO', 'Medio'), VehicleKind('LARGO', 'Largo')],
+    kindsTitle: 'Largo del cabello',
+    kindsAreVehicles: false,
+    examples: [
+      TemplateExample('Corte', 40, 40, prices: {'CORTO': 20000, 'MEDIO': 25000, 'LARGO': 30000}),
+      TemplateExample('Cepillado', 40, 40, prices: {'CORTO': 20000, 'MEDIO': 25000, 'LARGO': 35000}),
+      TemplateExample('Tinte', 90, 40, prices: {'CORTO': 60000, 'MEDIO': 80000, 'LARGO': 100000}),
+      TemplateExample('Cejas', 15, 40, price: 8000),
     ],
   );
 
@@ -238,14 +257,15 @@ class ServiceTemplate {
     inProgress: 'En proceso',
   );
 
-  static const all = [lavadero, barberia, spa, taller, tecnico, lavanderia, otro];
+  static const all = [lavadero, barberia, salon, spa, taller, tecnico, lavanderia, otro];
 
   /// La plantilla que se sugiere según lo que el negocio respondió en «¿Para qué usarás
   /// Stockealo?» al crearse (su tipo, guardado en `icon`). null si es un negocio de
   /// productos (licorera, tienda…): entonces no se marca ninguna.
   static ServiceTemplate? suggestedFor(String? businessKind) => switch (businessKind) {
         'lavadero' => lavadero,
-        'barberia' || 'belleza' => barberia,
+        'barberia' => barberia,
+        'belleza' || 'peluqueria' => salon,
         'spa' || 'unas' => spa,
         'taller' || 'llantas' || 'motos' || 'bicicletas' => taller,
         'servicio_tecnico' || 'celulares' || 'computadores' || 'electronica' => tecnico,

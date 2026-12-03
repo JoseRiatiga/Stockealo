@@ -51,3 +51,6 @@ app.*.map.json
 
 # Salida de graphify
 /graphify-out/
+
+# Documentos de trabajo (planes y notas): no se suben a GitHub (pedido del dueño, 2 dic)
+/docs/

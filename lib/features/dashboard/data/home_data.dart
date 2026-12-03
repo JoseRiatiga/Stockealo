@@ -226,14 +226,41 @@ class HomeRepository {
 
     // Stock: agotados (los que más se venden primero) y los que están por acabarse
     final weekAgo = today.subtract(const Duration(days: 6));
-    final stockRows = await db.rawQuery('''
+    // 0.18.14: el stock de la sede elegida (o la suma de todas); antes era siempre el de
+    // la Principal, y en Norte no salía el Aceite con 2 de mínimo 5
+    final branchScope = BranchRepository.instance;
+    final perBranch = branchScope.viewAll.value && branchScope.hasBranches
+        ? [for (final b in branchScope.branches) await BranchRepository.stockIn(b.id)]
+        : null;
+    final hereStock = perBranch == null && BranchRepository.active != null ? await BranchRepository.stockIn(BranchRepository.active!) : null;
+    final candidates = await db.rawQuery('''
       SELECT p.id, p.name, p.stock, p.min_stock, p.supplier_id,
         (SELECT COALESCE(SUM(s.quantity), 0) FROM sales_here s WHERE s.product_id = p.id AND s.date >= ?) AS sold_week,
         (SELECT MAX(m.date) FROM stock_movements m WHERE m.product_id = p.id AND m.type LIKE 'ENTRADA%') AS last_entry
       FROM products p
-      WHERE p.business_id = ? AND p.is_active = 1 AND ${StockAlerts.sqlNeedsRestock('p')}
-      ORDER BY p.stock <= 0 DESC, sold_week DESC, p.stock ASC
+      WHERE p.business_id = ? AND p.is_active = 1 AND ${perBranch == null && hereStock == null ? StockAlerts.sqlNeedsRestock('p') : StockAlerts.sqlOn('p')}
     ''', [weekAgo.toIso8601String(), businessId]);
+    final stockRows = <Map<String, Object?>>[];
+    for (final r in candidates) {
+      final id = '${r['id']}';
+      var units = (r['stock'] as num?)?.toInt() ?? 0;
+      var min = (r['min_stock'] as num?)?.toInt() ?? 0;
+      if (perBranch != null) {
+        units = perBranch.fold<int>(units, (t, m) => t + (m[id]?.stock ?? 0));
+      } else if (hereStock != null) {
+        units = hereStock[id]?.stock ?? 0;
+        min = hereStock[id]?.minStock ?? min;
+      }
+      if (units > min) continue;
+      // Solo para el aviso (no escribe stock): las unidades de la sede que se mira
+      stockRows.add({...r, 'stock': units, 'min_stock': min});
+    }
+    stockRows.sort((a, b) {
+      final sa = a['stock'] as int, sb = b['stock'] as int;
+      if ((sa <= 0) != (sb <= 0)) return sa <= 0 ? -1 : 1;
+      final w = ((b['sold_week'] as num?) ?? 0).compareTo((a['sold_week'] as num?) ?? 0);
+      return w != 0 ? w : sa.compareTo(sb);
+    });
     final out = <AttentionItem>[];
     final low = <AttentionItem>[];
     final reminders = await SoldOutPrefs.reminders(businessId);
@@ -256,9 +283,16 @@ class HomeRepository {
     // Caja que quedó abierta de un día anterior
     final cash = <AttentionItem>[];
     try {
-      final session = await CashRegisterRepository.instance.getOpenSession(businessId);
-      if (session != null && session.openedAt.isBefore(today)) {
-        cash.add(AttentionItem(kind: AttentionKind.cashLeftOpen, refId: session.id, name: 'Caja', since: session.openedAt));
+      // Con «Todas las sedes», las cajas de todas (0.18.14); antes solo la de la última sede
+      final branches = BranchRepository.instance;
+      final here = branches.viewAll.value ? null : await CashRegisterRepository.instance.getOpenSession(businessId);
+      final sessions = branches.viewAll.value
+          ? await CashRegisterRepository.instance.openSessions(businessId)
+          : [if (here != null) here];
+      for (final session in sessions) {
+        if (!session.openedAt.isBefore(today)) continue;
+        final name = branches.hasBranches ? 'Caja · ${branches.nameOf(session.branchId)}' : 'Caja';
+        cash.add(AttentionItem(kind: AttentionKind.cashLeftOpen, refId: session.id, name: name, since: session.openedAt));
       }
     } catch (_) {}
 

@@ -155,7 +155,7 @@ class _AppMenuState extends State<AppMenu> {
                             ? () => BranchPickerSheet.show(context, onOtherBusiness: widget.onSelectBusiness)
                             : widget.onSelectBusiness,
                       ),
-                      if (showList) _BranchList(business: widget.business!, isOwner: isOwner),
+                      if (showList) _BranchList(business: widget.business!, isOwner: isOwner, inDrawer: widget.inDrawer),
                     ],
                   );
                 },
@@ -417,7 +417,9 @@ class _BranchList extends StatelessWidget {
   final Business business;
   final bool isOwner;
 
-  const _BranchList({required this.business, required this.isOwner});
+  /// En el celular el menú es un cajón: al elegir sede se cierra solo (0.18.14)
+  final bool inDrawer;
+  const _BranchList({required this.business, required this.isOwner, this.inDrawer = false});
 
   static const maxShown = 4;
 
@@ -486,8 +488,10 @@ class _BranchList extends StatelessWidget {
                       selected: !all && BranchRepository.active == null,
                       onTap: canChoose
                           ? () async {
+                              final nav = Navigator.of(context);
                               repo.setViewAll(false);
                               await repo.choose(null);
+                              if (inDrawer) nav.maybePop();
                             }
                           : null,
                     ),
@@ -498,8 +502,10 @@ class _BranchList extends StatelessWidget {
                       selected: !all && BranchRepository.active == b.id,
                       onTap: canChoose
                           ? () async {
+                              final nav = Navigator.of(context);
                               repo.setViewAll(false);
                               await repo.choose(b.id);
+                              if (inDrawer) nav.maybePop();
                             }
                           : null,
                     ),
@@ -516,12 +522,16 @@ class _BranchList extends StatelessWidget {
                       selected: all,
                       icon: Icons.grid_view_outlined,
                       color: all ? c.accent : null,
-                      onTap: () => repo.setViewAll(true),
+                      onTap: () {
+                        repo.setViewAll(true);
+                        if (inDrawer) Navigator.of(context).maybePop();
+                      },
                     ),
                 ],
                 if (isOwner)
                   row(
-                    label: 'Abrir una sede',
+                    // Sin cupos de Pro se dice antes de tocar (0.18.14)
+                    label: repo.allowance == 0 ? 'Abrir una sede · Pro' : 'Abrir una sede',
                     selected: false,
                     icon: Icons.add,
                     color: c.accent,

@@ -199,10 +199,11 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
       _selectedCategory = 'Todos';
     }
 
-    final rawProducts = await _repository.searchProducts(
-      _searchController.text.trim(),
+    // Con «Todas las sedes», el stock sumado (0.18.14); antes salía el de la última sede
+    final rawProducts = await _repository.productsForView(
+      businessId,
+      query: _searchController.text.trim(),
       category: _selectedCategory,
-      businessId: businessId,
     );
     final stats = await _repository.getInventoryStats(businessId);
     // Lo que hay en las otras sedes, en letra pequeña (0.18.1)
@@ -411,12 +412,13 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
             return CustomScrollView(
               controller: _scrollController,
               slivers: [
-                if (isDesktop && canEditProducts && !_stockMode)
+                // También en el celular (0.18.14): flotante tapaba las categorías y «Editar»
+                if (canEditProducts && !_stockMode)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(hPadding, AppSpace.lg, hPadding, 0),
                       child: Align(
-                        alignment: Alignment.centerRight,
+                        alignment: isDesktop ? Alignment.centerRight : Alignment.centerLeft,
                         child: PrimaryActionButton(label: 'Nuevo producto', onPressed: _openNewProduct),
                       ),
                     ),
@@ -765,15 +767,6 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
           },
         ),
       ),
-      // El botón principal va a la izquierda: a la derecha está Stocky
-      floatingActionButtonLocation: FloatingActionButtonLocation.startFloat,
-      floatingActionButton: canEditProducts && !isDesktop && !_stockMode
-          ? Padding(
-              // A la altura de la pastilla de Stocky en Inicio, justo encima de la barra
-              padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
-              child: PrimaryActionButton(label: 'Producto', onPressed: _openNewProduct),
-            )
-          : null,
     );
   }
 

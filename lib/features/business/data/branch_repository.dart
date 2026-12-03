@@ -116,7 +116,10 @@ class BranchRepository extends ChangeNotifier {
     viewAll.value = value;
     _saveScope();
     notifyListeners();
+    // Productos, Caja y el resto también cambian con «Todas las sedes» (0.18.14)
+    DataEvents.instance.productsChanged();
     DataEvents.instance.salesChanged();
+    DataEvents.instance.cashChanged();
   }
 
   /// La sede elegida, para la vista «sales_here» de la base del celular
@@ -147,6 +150,13 @@ class BranchRepository extends ChangeNotifier {
 
   /// «Centro», «Norte»…
   String nameOf(String? branchId) => branchId == null ? mainName : (byId(branchId)?.name ?? 'Sede');
+
+  /// Qué se está mirando (0.18.14): «Norte», «Principal» o «Todas las sedes»
+  String get scopeName => viewAll.value ? 'Todas las sedes' : nameOf(active);
+
+  /// «LAVADERO · Norte» cuando el negocio tiene sedes; si no, solo el nombre (0.18.14).
+  /// Va en el encabezado y en Reportes, para no vender ni leer en la sede equivocada.
+  String withScope(String businessName) => hasBranches ? '$businessName · $scopeName' : businessName;
 
   /// La sede para el tiquete (0.18.1): null si el negocio no tiene sedes abiertas y el
   /// tiquete es de la Principal, para que el recibo de un solo local quede como siempre
@@ -491,6 +501,26 @@ class BranchRepository extends ChangeNotifier {
       }
     }
     return {for (final e in parts.entries) e.key: e.value.join(' · ')};
+  }
+
+  /// Stock de la Principal más el de cada sede (0.18.14). Antes «Todas las sedes»
+  /// mostraba el stock y el precio de la última sede elegida.
+  static Future<List<Product>> withAllBranchStock(List<Product> products) async {
+    if (products.isEmpty) return products;
+    final perBranch = [for (final b in instance.branches) await stockIn(b.id)];
+    return [
+      for (final p in products)
+        () {
+          final variants = [
+            for (final ProductVariant v in p.variants)
+              v.copyWith(stock: perBranch.fold<int>(v.stock, (t, m) => t + (m[p.id]?.variants[v.id] ?? 0))),
+          ];
+          final total = p.hasVariants && p.variants.isNotEmpty
+              ? variants.fold<int>(0, (t, v) => t + v.stock)
+              : perBranch.fold<int>(p.stock, (t, m) => t + (m[p.id]?.stock ?? 0));
+          return p.copyWith(stock: total, variants: variants);
+        }(),
+    ];
   }
 
     /// Los productos con el stock de la sede [branchId] en vez del de la Principal.

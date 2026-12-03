@@ -1,3 +1,4 @@
+import '../../../../core/utils/clock_text.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
@@ -136,7 +137,7 @@ actions: [
           customerName: name,
           closing: '${e.services} ${e.services == 1 ? 'servicio' : 'servicios'} · comisiones ${CurrencyFormatter.format(e.commissions)}'
               '${e.tips != 0 ? ' · propinas ${CurrencyFormatter.format(e.tips)}' : ''}',
-          stamp: TicketStamp('PAGADO', detail: '${now.day}/${now.month}/${now.year}', tone: AppTone.success),
+          stamp: TicketStamp('PAGADO', detail: dayText(now), tone: AppTone.success),
         ),
         headline: 'Pago registrado',
         headlineTone: AppTone.success,
@@ -178,7 +179,7 @@ actions: [
                   children: [
                     Expanded(
                       child: Text(
-                        '${item.date.day}/${item.date.month} · ${item.label}'
+                        '${dayText(item.date)} · ${item.label}'
                         '${item.kind == Commission.kindService ? ' (${item.pct.toStringAsFixed(item.pct % 1 == 0 ? 0 : 1)} % de ${CurrencyFormatter.format(item.base)})' : ''}',
                         style: TextStyle(fontSize: AppText.sizeSmall, color: c.ink),
                       ),
@@ -276,7 +277,7 @@ actions: [
                     children: [
                       Expanded(
                         child: Text(
-                          '${p.paidAt.day}/${p.paidAt.month}/${p.paidAt.year} · ${_name(p.staffId)}',
+                          '${dayText(p.paidAt)} · ${_name(p.staffId)}',
                           style: TextStyle(color: c.ink),
                         ),
                       ),

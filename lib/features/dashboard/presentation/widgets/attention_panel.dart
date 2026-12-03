@@ -41,7 +41,8 @@ extension AttentionLook on AttentionItem {
         AttentionKind.outOfStock => 'Se acabó $name',
         AttentionKind.lowStock => 'Quedan $stock de $name',
         AttentionKind.overdueDebt => '$name debe ${CurrencyFormatter.format(amount)}',
-        AttentionKind.cashLeftOpen => 'La caja quedó abierta',
+        // «Caja · Norte» con sedes (0.18.14): dice de qué sede es
+        AttentionKind.cashLeftOpen => name.startsWith('Caja · ') ? 'La caja de ${name.substring(7)} quedó abierta' : 'La caja quedó abierta',
         AttentionKind.storeOrders =>
           count == 1 ? '1 pedido de la tienda por confirmar' : '$count pedidos de la tienda por confirmar',
         AttentionKind.toDeliver => count == 1 ? '1 pedido por entregar' : '$count pedidos por entregar',

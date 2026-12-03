@@ -1,3 +1,4 @@
+import '../../../business/data/branch_repository.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -527,6 +528,11 @@ actions: [
   }
 
   Future<void> _save() async {
+    // Con «Todas las sedes» solo se mira (0.18.14): el stock se mueve en una sede
+    if (BranchRepository.instance.viewAll.value) {
+      AppToast.showWarning(context, 'Estás viendo todas las sedes. Para mover stock, elige una sede en el menú.');
+      return;
+    }
     final items = [for (final l in _lines) ...l.items];
     if (items.isEmpty) {
       AppToast.showWarning(context, 'Escribe cuántas unidades llegaron.');

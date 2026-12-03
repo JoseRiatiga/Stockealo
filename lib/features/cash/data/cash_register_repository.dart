@@ -54,6 +54,14 @@ class CashRegisterRepository {
     return rows.isEmpty ? null : CashSession.fromMap(rows.first);
   }
 
+  /// Las cajas abiertas de todas las sedes (0.18.14), para «Todas las sedes»
+  Future<List<CashSession>> openSessions(String businessId) async {
+    final db = await _dbProvider.database;
+    final rows = await db.query('cash_sessions',
+        where: 'business_id = ? AND closed_at IS NULL', whereArgs: [businessId], orderBy: 'opened_at');
+    return rows.map(CashSession.fromMap).toList();
+  }
+
   Future<void> _store(CashSession s, {bool insert = false}) async {
     final db = await _dbProvider.database;
     final row = s.toMap();

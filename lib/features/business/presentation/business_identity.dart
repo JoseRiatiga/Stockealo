@@ -340,7 +340,8 @@ class _BusinessIconPickerSheetState extends State<BusinessIconPickerSheet> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text('Elegir ícono', style: TextStyle(fontSize: AppText.sizeHeading, fontWeight: FontWeight.w700, color: c.ink)),
+                  // El tipo de negocio y su ícono son lo mismo: «Elegir ícono» confundía (0.18.14)
+                  child: Text('¿Qué tipo de negocio es?', style: TextStyle(fontSize: AppText.sizeHeading, fontWeight: FontWeight.w700, color: c.ink)),
                 ),
                 IconButton(
                   tooltip: 'Cerrar',

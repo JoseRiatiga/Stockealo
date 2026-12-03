@@ -1,3 +1,4 @@
+import '../../../../core/utils/business_clock.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
@@ -540,10 +541,16 @@ actions: [
     final c = context.colors;
     final people = board.staff.where((s) => s.isActive).toList();
     if (people.isEmpty) {
+      // Se puede tocar (0.18.14): lleva a Empleados
       return AppCard(
         color: c.warningSoft,
-        child: Text('Aún no hay empleados. Agrégalos en Servicios › Empleados.',
-            style: TextStyle(color: c.ink)),
+        onTap: widget.onOpenAttendance,
+        child: Row(
+          children: [
+            Expanded(child: Text('Aún no hay empleados. Toca aquí para agregarlos en Empleados.', style: TextStyle(color: c.ink))),
+            if (widget.onOpenAttendance != null) Icon(Icons.chevron_right_outlined, color: c.inkMuted),
+          ],
+        ),
       );
     }
     return Wrap(
@@ -566,7 +573,7 @@ actions: [
               child: Text(
                 '${s.name.split(' ').first} · ${active.isNotEmpty && state == StaffState.available ? 'Con ${active.length}' : state.label}'
                 '${active.isEmpty ? '' : ' (${active.map((r) => r.order.title).join(', ')})'}'
-                '${board.outOfShift(s.id, DateTime.now()) ? ' · fuera de turno' : ''}',
+                '${board.outOfShift(s.id, appNow()) ? ' · fuera de turno' : ''}',
                 style: TextStyle(fontSize: AppText.sizeSmall, fontWeight: FontWeight.w600, color: fg),
               ),
             );
@@ -604,7 +611,7 @@ actions: [
       ];
 
   Future<void> _onExtra(WorkOrder o, String v) async {
-    final now = DateTime.now();
+    final now = appNow();
     final when = '${now.day}/${now.month} ${now.hour}:${now.minute.toString().padLeft(2, '0')}';
     if (v == 'quote_send') {
       final lines = [for (final l in o.lines) '• ${l.name}${l.quantityLabel == null ? '' : ' (${l.quantityLabel})'}: ${CurrencyFormatter.format(l.price)}'];
@@ -635,7 +642,7 @@ actions: [
   /// Etiquetas del taller: presupuesto, estado propio y entrega
   List<Widget> _extraPills(WorkOrder o) {
     final x = o.extra;
-    final now = DateTime.now();
+    final now = appNow();
     return [
       if (x.awaitingApproval) const StatusPill('Presupuesto por aprobar', tone: AppTone.warning, compact: true),
       if (x.quoteStatus == OrderExtra.quoteRejected) const StatusPill('Presupuesto rechazado', tone: AppTone.danger, compact: true),
@@ -654,10 +661,12 @@ actions: [
   Widget _serviceCard(ServiceBoard board, WorkOrder o, int i) {
     final c = context.colors;
     final l = o.lines[i];
-    final delay = board.delayOf(l, DateTime.now());
+    final delay = board.delayOf(l, appNow());
     final turn = l.isPending && o.status == WorkOrder.waiting ? board.turnOf(o) : null;
     final since = l.startedAt ?? o.since;
-    final minutes = DateTime.now().difference(since).inMinutes;
+    // Hora del negocio contra hora del negocio (0.18.14): con el reloj del equipo, un
+    // equipo en otra zona veía «hace 300 min» (5 horas de diferencia con Colombia)
+    final minutes = appNow().difference(since).inMinutes;
     final missing = l.isDone ? [for (final x in o.lines) if (!x.isDone) x.name] : const <String>[];
     final who = l.staffIds.isEmpty ? null : _names(l.staffIds);
     final detail = [
@@ -749,7 +758,7 @@ actions: [
     final c = context.colors;
     final turn = o.status == WorkOrder.inProgress ? null : board.turnOf(o);
     final wait = turn == null ? null : board.estimatedWait(o);
-    final minutes = DateTime.now().difference(o.since).inMinutes;
+    final minutes = appNow().difference(o.since).inMinutes;
     final subtitle = [
       if (o.vehicleKind != null) _t.vehicleLabel(o.vehicleKind),
       if ((o.customerName ?? '').isNotEmpty && o.title != o.customerName) o.customerName!,
@@ -810,7 +819,7 @@ actions: [
   Widget _lineRow(ServiceBoard board, WorkOrder o, int i) {
     final c = context.colors;
     final l = o.lines[i];
-    final delay = board.delayOf(l, DateTime.now());
+    final delay = board.delayOf(l, appNow());
     final (icon, color, status) = switch (l.status) {
       WorkOrderLine.inProgress => (Icons.timelapse_outlined, c.info, '${_t.inProgress} · ${_names(l.staffIds)}'),
       WorkOrderLine.done => (Icons.check_circle_outlined, c.success, 'Terminado · ${_names(l.staffIds)}'),

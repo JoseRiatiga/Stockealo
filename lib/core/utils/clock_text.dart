@@ -16,7 +16,13 @@ String whenText(DateTime d, {DateTime? now}) {
   final diff = today.difference(day).inDays;
   if (diff == 0) return 'hoy ${clockText(d)}';
   if (diff == 1) return 'ayer ${clockText(d)}';
+  return '${dayText(d, now: n)} · ${clockText(d)}';
+}
+
+/// El día como en toda la app (0.18.14): «1 dic», y con el año si no es este año
+/// («1 dic 2025»). Comisiones decía «1/12/2026».
+String dayText(DateTime d, {DateTime? now}) {
   const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-  final year = d.year == n.year ? '' : ' ${d.year}';
-  return '${d.day} ${months[d.month - 1]}$year · ${clockText(d)}';
+  final year = d.year == (now ?? DateTime.now()).year ? '' : ' ${d.year}';
+  return '${d.day} ${months[d.month - 1]}$year';
 }

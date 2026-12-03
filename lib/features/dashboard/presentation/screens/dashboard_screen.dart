@@ -1,3 +1,5 @@
+import '../../../../core/utils/business_clock.dart';
+import '../../../business/data/branch_repository.dart';
 import 'dart:math' as math;
 import '../../../../core/utils/clock_text.dart';
 
@@ -71,6 +73,9 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
   // Partes que solo se ven si el negocio las usa
   CashSession? _cash;
   CashSummary? _cashSummary;
+
+  /// Con «Todas las sedes»: la caja abierta de cada sede (0.18.14)
+  List<({String name, CashSummary summary})>? _cashAll;
   List<WorkOrder>? _board;
   List<ActivityEntry>? _activity;
 
@@ -146,16 +151,28 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
 
     CashSession? cash;
     CashSummary? cashSummary;
+    // «Todas las sedes» (0.18.14): la caja de cada sede abierta; antes salía solo la última
+    final all = BranchRepository.instance.viewAll.value;
+    final cashAll = <({String name, CashSummary summary})>[];
     if (biz.cashRegisterEnabled) {
       try {
-        cash = await CashRegisterRepository.instance.getOpenSession(biz.id);
-        if (cash != null) cashSummary = await CashRegisterRepository.instance.summarize(cash);
+        if (all) {
+          for (final session in await CashRegisterRepository.instance.openSessions(biz.id)) {
+            cashAll.add((
+              name: BranchRepository.instance.nameOf(session.branchId),
+              summary: await CashRegisterRepository.instance.summarize(session),
+            ));
+          }
+        } else {
+          cash = await CashRegisterRepository.instance.getOpenSession(biz.id);
+          if (cash != null) cashSummary = await CashRegisterRepository.instance.summarize(cash);
+        }
       } catch (_) {}
     }
     List<WorkOrder>? board;
     if (biz.servicesEnabled) {
       try {
-        board = await ServicesRepository.instance.getBoard(biz.id);
+        board = await ServicesRepository.instance.getBoard(biz.id, allBranches: all);
       } catch (_) {}
     }
     if (!mounted) return;
@@ -165,6 +182,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
       _data = data;
       _cash = cash;
       _cashSummary = cashSummary;
+      _cashAll = all ? cashAll : null;
       _board = board;
       _loading = false;
     });
@@ -342,7 +360,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
   }
 
   Widget _greeting(bool wide) {
-    final date = toBeginningOfSentenceCase(DateFormat("EEEE d 'de' MMMM", 'es_CO').format(DateTime.now()));
+    final date = toBeginningOfSentenceCase(DateFormat("EEEE d 'de' MMMM", 'es_CO').format(appNow())); // la fecha del negocio (0.18.14), no la del equipo
     final n = _data.attention.length;
     final parts = [
       date,
@@ -365,7 +383,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
   Widget _figures(bool wide, double width) {
     final d = _data;
     final today = d.todayChange;
-    final weekday = DateFormat('EEEE', 'es_CO').format(DateTime.now());
+    final weekday = DateFormat('EEEE', 'es_CO').format(appNow());
     final sales = StatCard(
       filled: true,
       title: 'Ventas de hoy',
@@ -393,7 +411,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
       if (_can(Perm.profits))
         StatCard(
           compact: compact,
-          title: 'Ganancia de ${DateFormat('MMMM', 'es_CO').format(DateTime.now())}',
+          title: 'Ganancia de ${DateFormat('MMMM', 'es_CO').format(appNow())}',
           value: CurrencyFormatter.format(d.monthProfit),
           delta: profit == null ? null : '${profit >= 0 ? '↑' : '↓'} ${profit.abs().toStringAsFixed(0)} %',
           deltaTone: (profit ?? 0) >= 0 ? AppTone.success : AppTone.danger,
@@ -451,6 +469,30 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
       Container(height: 8, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(AppRadius.pill)));
 
   Widget _cashCard(bool compact) {
+    final all = _cashAll;
+    if (all != null) {
+      if (all.isEmpty) {
+        return StatCard(
+          compact: compact,
+          title: 'Efectivo en caja',
+          value: 'Cerradas',
+          detail: 'Ninguna sede tiene la caja abierta',
+          actionLabel: 'Ver Caja',
+          onTap: () => _go(AppPlace.caja),
+        );
+      }
+      final detail = all.map((c) => '${c.name} ${_can(Perm.cashExpected) ? CurrencyFormatter.format(c.summary.expected) : 'abierta'}').join(' · ');
+      return StatCard(
+        compact: compact,
+        title: 'Efectivo en caja · todas las sedes',
+        value: _can(Perm.cashExpected)
+            ? CurrencyFormatter.format(all.fold<double>(0, (t, c) => t + c.summary.expected))
+            : '${all.length} ${all.length == 1 ? 'abierta' : 'abiertas'}',
+        detail: detail,
+        actionLabel: 'Ver Caja',
+        onTap: () => _go(AppPlace.caja),
+      );
+    }
     final s = _cashSummary;
     if (_cash == null || s == null) {
       return StatCard(
@@ -699,7 +741,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
     int count(String status) => board.where((o) => o.status == status).length;
     final delivered = count(WorkOrder.delivered);
     return _card(
-      title: 'Servicios de hoy',
+      title: BranchRepository.instance.viewAll.value ? 'Servicios de hoy · todas las sedes' : 'Servicios de hoy',
       trailing: _link('Abrir tablero', () => _go(AppPlace.servicios)),
       children: [
         Row(

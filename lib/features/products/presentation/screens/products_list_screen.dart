@@ -7,6 +7,7 @@ import '../../../../core/design/primary_action_button.dart';
 import '../../../../core/design/quick_access_row.dart';
 import '../../../../core/design/skeleton.dart';
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/design/status_pill.dart';
 import '../widgets/restock_order_modal.dart';
 import '../widgets/quick_stock_dialog.dart';
 import '../widgets/product_sort_filter_sheet.dart';
@@ -412,6 +413,18 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
             return CustomScrollView(
               controller: _scrollController,
               slivers: [
+                // «Todas las sedes» (0.18.15): the list shows the business prices, a branch may have its own
+                SliverToBoxAdapter(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: BranchRepository.instance.viewAll,
+                    builder: (context, all, _) => all
+                        ? Padding(
+                            padding: EdgeInsets.fromLTRB(hPadding, AppSpace.lg, hPadding, 0),
+                            child: const AllBranchesPricesNote(),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ),
                 // También en el celular (0.18.14): flotante tapaba las categorías y «Editar»
                 if (canEditProducts && !_stockMode)
                   SliverToBoxAdapter(
@@ -924,5 +937,31 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
       default:
         return 'A - Z';
     }
+  }
+}
+
+/// Short note for Productos with «Todas las sedes» (0.18.15): the prices on screen are
+/// the business ones; a branch can have its own, shown in the product detail.
+class AllBranchesPricesNote extends StatelessWidget {
+  const AllBranchesPricesNote({super.key});
+
+  static const text = 'Estás viendo todas las sedes: los precios son los del negocio. '
+      'Una sede puede tener su propio precio; lo ves al abrir el producto.';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = ToneColors.of(context, AppTone.info);
+    return Container(
+      padding: const EdgeInsets.all(AppSpace.md),
+      decoration: BoxDecoration(color: t.soft, borderRadius: BorderRadius.circular(AppRadius.control)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.sell_outlined, color: t.strong, size: 20),
+          const SizedBox(width: AppSpace.sm),
+          Expanded(child: Text(text, style: AppText.small(context, color: context.colors.ink))),
+        ],
+      ),
+    );
   }
 }

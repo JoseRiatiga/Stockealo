@@ -136,8 +136,9 @@ void main() {
       expect(s.offeredFor('CARRO'), isFalse);
     });
 
-    test('barbería: precio según el largo del cabello, opcional al recibir (0.14.0)', () {
-      const t = ServiceTemplate.barberia;
+    // 0.18.14: el precio por largo pasó de la barbería al salón de belleza
+    test('salón de belleza: precio según el largo del cabello, opcional al recibir (0.14.0)', () {
+      const t = ServiceTemplate.salon;
       expect(t.usesVehicleKinds, isTrue);
       expect(t.kindsRequired, isFalse);
       expect(t.kindsTitle, 'Largo del cabello');

@@ -1504,15 +1504,18 @@ class SupabaseService {
       case 'delete_sale':
         await db.from('sales').delete().eq('id', p['id'] as String);
       case 'upsert_business':
-        Future<List<dynamic>> update() => db
+        Future<List<dynamic>> update({bool stamp = true}) => db
             .from('businesses')
-            .update({..._businessCloudFields(p), if (editedAt != null) 'updated_at': editedAt})
+            .update({..._businessCloudFields(p), if (stamp && editedAt != null) 'updated_at': editedAt})
             .eq('id', p['id'] as String)
             .select('id');
         if ((await update()).isEmpty) {
           // Es nuevo: se crea con su dueño y luego se completan país, ícono, color...
           await _createBusinessWithOwner(db, p);
-          await update();
+          // Sin la hora del equipo (0.18.14): la nube acaba de poner la suya al crearlo y,
+          // con el reloj del celular unos segundos atrás, descartaba este cambio por
+          // «viejo». Así se perdían el ícono y el color del negocio nuevo.
+          await update(stamp: false);
         }
       case 'update_business_deleted':
         await db.from('businesses').update({

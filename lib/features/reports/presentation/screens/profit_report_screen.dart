@@ -9,6 +9,8 @@ import '../../../sales/models/payment_method.dart';
 import '../../../../core/design/filter_tabs.dart';
 import '../../../sales/data/promotions_repository.dart';
 import '../../../home/navigation/app_pane.dart';
+import '../../../business/data/branch_repository.dart';
+import '../../../../core/services/data_events.dart';
 
 /// Reporte de ganancias y pérdidas del negocio por periodo
 class ProfitReportScreen extends StatefulWidget {
@@ -35,6 +37,26 @@ class _ProfitReportScreenState extends State<ProfitReportScreen> {
   late Future<ProfitReport> _report = _load();
 
   Future<ProfitReport> _load() => ProfitReportRepository.instance.build(widget.business.id, _period, now: widget.now);
+
+  @override
+  void initState() {
+    super.initState();
+    // Al cambiar de sede o elegir «Todas las sedes» se vuelve a calcular (0.18.14):
+    // antes seguía mostrando la sede anterior
+    DataEvents.instance.salesVersion.addListener(_reload);
+    BranchRepository.instance.addListener(_reload);
+  }
+
+  @override
+  void dispose() {
+    DataEvents.instance.salesVersion.removeListener(_reload);
+    BranchRepository.instance.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() {
+    if (mounted) setState(() => _report = _load());
+  }
 
   void _select(ReportPeriod period) {
     if (period == _period) return;
@@ -72,7 +94,7 @@ class _ProfitReportScreenState extends State<ProfitReportScreen> {
                           children: [
                             Text('Ganancias y pérdidas',
                                 style: TextStyle(fontSize: AppText.sizeHeading, fontWeight: FontWeight.w800, color: c.ink)),
-                            Text(widget.business.name,
+                            Text(BranchRepository.instance.withScope(widget.business.name),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),

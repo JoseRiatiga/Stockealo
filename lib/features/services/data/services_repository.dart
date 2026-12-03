@@ -299,15 +299,16 @@ class ServicesRepository {
   // ---------------------------------------------------------------------------
 
   /// Órdenes abiertas y las que se entregaron o cancelaron hoy
-  Future<List<WorkOrder>> getBoard(String businessId, {DateTime? now}) async {
+  /// [allBranches] (0.18.14): el resumen de Inicio con «Todas las sedes» cuenta todas
+  Future<List<WorkOrder>> getBoard(String businessId, {DateTime? now, bool allBranches = false}) async {
     final db = await _dbProvider.database;
     final today = now ?? appNow();
     final start = DateTime(today.year, today.month, today.day).toIso8601String();
     final rows = await db.query(
       'work_orders',
       where: "business_id = ? AND (status NOT IN ('${WorkOrder.delivered}', '${WorkOrder.cancelled}') OR updated_at >= ?)"
-          '${BranchRepository.here()}',
-      whereArgs: [businessId, start, ...BranchRepository.hereArgs()],
+          '${allBranches ? '' : BranchRepository.here()}',
+      whereArgs: [businessId, start, if (!allBranches) ...BranchRepository.hereArgs()],
       orderBy: 'created_at ASC',
     );
     return rows.map(WorkOrder.fromMap).toList();

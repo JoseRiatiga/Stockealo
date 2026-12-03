@@ -159,8 +159,8 @@ class AuthRepository {
     return user;
   }
 
-  /// Inicia sesión con Supabase Auth. Las cuentas creadas antes de la migración
-  /// se trasladan a Supabase Auth en el primer inicio de sesión.
+  /// Inicia sesión con Supabase Auth. (La entrada de las cuentas del sistema anterior
+  /// se retiró en la 0.18.14.)
   Future<AppUser> login(String email, String password) async {
     final cleanEmail = _validateEmail(email);
     final auth = await _requireAuth();
@@ -168,15 +168,8 @@ class AuthRepository {
     try {
       await auth.signInWithPassword(email: cleanEmail, password: password);
     } on AuthException catch (e) {
-      if (!_isInvalidCredentials(e)) throw Exception(_translateAuthError(e));
-
-      final migrated = await _migrateLegacyAccount(cleanEmail, password);
-      if (!migrated) throw Exception('Correo o contraseña incorrectos.');
-      try {
-        await auth.signInWithPassword(email: cleanEmail, password: password);
-      } catch (e) {
-        throw Exception(_translateAuthError(e));
-      }
+      if (_isInvalidCredentials(e)) throw Exception('Correo o contraseña incorrectos.');
+      throw Exception(_translateAuthError(e));
     } catch (e) {
       throw Exception(_translateAuthError(e));
     }
@@ -578,24 +571,6 @@ class AuthRepository {
       throw Exception('No hay conexión con el servidor. Verifica tu internet e inténtalo de nuevo.');
     }
     return client.auth;
-  }
-
-  /// Traslada a Supabase Auth una cuenta creada antes de la migración.
-  /// La Edge Function `legacy-login` valida el hash antiguo en el servidor.
-  Future<bool> _migrateLegacyAccount(String email, String password) async {
-    final client = SupabaseService.instance.client;
-    if (client == null) return false;
-    try {
-      final response = await client.functions.invoke(
-        'legacy-login',
-        body: {'email': email, 'password': password},
-      );
-      final data = response.data;
-      return data is Map && data['migrated'] == true;
-    } catch (e) {
-      debugPrint('Migración de cuenta antigua no disponible: $e');
-      return false;
-    }
   }
 
   /// Busca el perfil de la app para el correo verificado, creándolo si no existe

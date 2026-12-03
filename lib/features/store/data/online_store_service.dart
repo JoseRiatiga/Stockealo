@@ -1072,7 +1072,9 @@ class OnlineStoreService {
   ///
   /// Con cupón (0.16.0) la nube lo revisa y descuenta; si el cupón no sirve devuelve el
   /// motivo en `error` y el pedido NO se guarda (para que el comprador lo corrija).
-  Future<({String? code, String? error})> createOrder({
+  /// [blocked]: el pedido no se puede mandar (límite o producto que ya no está); [error]
+  /// sin [blocked] es del cupón.
+  Future<({String? code, String? error, bool blocked})> createOrder({
     required String slug,
     required String customerName,
     String? customerPhone,
@@ -1083,7 +1085,7 @@ class OnlineStoreService {
     String? branchId,
   }) async {
     final client = _client;
-    if (client == null) return (code: null, error: null);
+    if (client == null) return (code: null, error: null, blocked: false);
     try {
       final data = await client.rpc('create_store_order', params: {
         'p_slug': slug,
@@ -1107,14 +1109,21 @@ class OnlineStoreService {
         // Solo con sedes (0.18.3): la nube vieja no conoce este dato
         if (branchId != null) 'p_branch_id': branchId,
       });
-      return (code: (data as Map)['code'] as String?, error: null);
+      return (code: (data as Map)['code'] as String?, error: null, blocked: false);
     } on PostgrestException catch (e) {
-      if (e.message.contains('coupon_')) return (code: null, error: CouponText.error(e.message, money: money));
+      if (e.message.contains('coupon_')) return (code: null, error: CouponText.error(e.message, money: money), blocked: false);
+      // Muchos pedidos seguidos o productos que ya no están (0.18.14)
+      if (e.message.contains('too_many_attempts')) {
+        return (code: null, error: 'Ya hiciste varios pedidos seguidos. Inténtalo más tarde o escríbele al negocio.', blocked: true);
+      }
+      if (e.message.contains('product_not_found')) {
+        return (code: null, error: 'Algo de tu pedido ya no está en la tienda. Recarga la página y vuelve a armarlo.', blocked: true);
+      }
       debugPrint('No se pudo guardar el pedido: $e');
-      return (code: null, error: null);
+      return (code: null, error: null, blocked: false);
     } catch (e) {
       debugPrint('No se pudo guardar el pedido: $e');
-      return (code: null, error: null);
+      return (code: null, error: null, blocked: false);
     }
   }
 

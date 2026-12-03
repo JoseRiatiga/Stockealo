@@ -63,6 +63,12 @@ class SellScreen extends StatefulWidget {
   /// Agrega un producto a la cuenta de Vender y lleva allá (desde el detalle de
   /// un producto o el buscador). Pregunta la talla o el color si hace falta.
   static Future<void> sell(BuildContext context, Product product, {ProductVariant? variant}) async {
+    // Todas las entradas al carrito pasan por aquí (escáner, búsqueda, accesos): con
+    // «Todas las sedes» no se arma el carrito con precios y stock de otra sede (0.18.14)
+    if (BranchRepository.instance.viewAll.value && !SellCart.instance.practice) {
+      AppToast.showWarning(context, 'Estás viendo todas las sedes. Para vender, elige una sede en el menú.');
+      return;
+    }
     var v = variant;
     if (product.hasVariants && v == null) {
       v = await VariantPicker.pick(context, product);
@@ -695,7 +701,11 @@ class _SellScreenState extends State<SellScreen> {
           ),
         ),
         Expanded(
-          child: _loading
+          // «Todas las sedes» (0.18.14): no se arma el carrito con precios y stock de otra
+          // sede; antes dejaba armarlo y solo frenaba al cobrar
+          child: BranchRepository.instance.viewAll.value && !_cart.practice
+              ? const SizedBox.shrink()
+              : _loading
               ? const Center(child: CircularProgressIndicator())
               : products.isEmpty
                   ? _emptyProducts()
@@ -1603,7 +1613,13 @@ class _ProductPicture extends StatelessWidget {
     }
     const tones = [AppTone.warning, AppTone.info, AppTone.accent, AppTone.success, AppTone.danger, AppTone.neutral];
     final t = ToneColors.of(context, tones[product.name.hashCode.abs() % tones.length]);
-    final words = product.name.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).take(2);
+    // Solo palabras con letra o número: «Aceite (Prueba)» da «AP», no «A(» (0.18.14)
+    final words = product.name
+        .replaceAll(RegExp(r'[^\p{L}\p{N}\s]', unicode: true), ' ')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .take(2);
     return ExcludeSemantics(
       child: Container(
         width: width,

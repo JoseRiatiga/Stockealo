@@ -69,6 +69,18 @@ jobs:
           body: |
             ## Novedades de la versión ${{ github.ref_name }}
 
+            ### Tienda en línea, sedes y barbería (0.18.14)
+            - La tienda en línea ya se configura bien en el celular y en el computador: antes la pantalla salía en blanco.
+            - La vista previa de la tienda muestra «Reservar cita» como la ven tus clientes.
+            - Con sedes, el encabezado dice en qué sede estás trabajando.
+            - Con «Todas las sedes»: Inicio y Caja muestran la caja de cada sede, Productos suma el stock de todas y cada venta dice su sede. Para vender, atender o abrir caja se elige una sede.
+            - Reportes se actualiza al cambiar de sede y dice de cuál es.
+            - El aviso de stock de Inicio usa el stock de la sede elegida.
+            - Barbería: un precio por servicio. Nuevo tipo «Salón de belleza o peluquería» con precio según corto, medio y largo.
+            - En el tablero de Servicios, el tiempo de espera sale bien aunque el equipo tenga otra zona horaria.
+            - Reservas en línea más seguras: con «Cualquiera» no quedan dos citas a la misma hora con una sola persona libre.
+            - Mejoras de seguridad en la tienda en línea.
+
             ### Servicios por sede (0.18.13)
             - Con sedes: cada sede tiene su propio tablero, cola, citas y asistencia en Servicios.
             - Cada persona de Servicios tiene una sede y se puede trasladar; si tiene cuenta en la app, pasa con ella.

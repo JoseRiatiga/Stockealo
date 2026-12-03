@@ -1,3 +1,4 @@
+import '../core/widgets/app_toast.dart';
 import 'dart:math' as math;
 import '../features/products/presentation/category_icons.dart';
 import 'dart:ui' show ImageFilter;
@@ -106,6 +107,10 @@ class StorePage extends StatefulWidget {
   /// viene del servidor; las pruebas y la vista previa no cuentan.
   final void Function(String slug, String kind, String? productId)? tracker;
 
+  /// Vista previa del dueño (0.18.14): muestra «Reservar cita» como lo ven los clientes,
+  /// pero al tocarlo no abre la reserva, para no crear citas de prueba.
+  final bool bookingPreview;
+
   const StorePage({
     super.key,
     required this.slug,
@@ -114,6 +119,7 @@ class StorePage extends StatefulWidget {
     this.sharedProductId,
     this.source,
     this.tracker,
+    this.bookingPreview = false,
   });
 
   static Future<MaintenanceState> _serverMaintenance() async {
@@ -167,6 +173,10 @@ class _StorePageState extends State<StorePage> {
   Future<void> _openBooking(PublicStore store) async {
     final booking = _booking;
     if (booking == null) return;
+    if (widget.bookingPreview) {
+      AppToast.showInfo(context, 'Así ven tus clientes «Reservar cita». En la vista previa no se crean citas.');
+      return;
+    }
     await AppSidePanel.show<void>(
       context: _themed ?? context,
       title: 'Reservar una cita',
@@ -229,7 +239,7 @@ class _StorePageState extends State<StorePage> {
         });
       }
       // Después de elegir la sede: la reserva es de esa sede (0.18.13)
-      if (store != null && widget.loader == null) _loadBooking(slug);
+      if (store != null && (widget.loader == null || widget.bookingPreview)) _loadBooking(slug);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -306,7 +316,7 @@ class _StorePageState extends State<StorePage> {
     });
     saveStoreBranch(store.slug, id);
     // Las reservas también son de la sede (0.18.13)
-    if (widget.loader == null) _loadBooking(store.slug);
+    if (widget.loader == null || widget.bookingPreview) _loadBooking(store.slug);
   }
 
   /// «Estás viendo: Norte ▾», su dirección, su teléfono y «Cómo llegar» (0.18.3); si
@@ -568,37 +578,49 @@ class _StorePageState extends State<StorePage> {
     );
   }
 
-  Widget _classicHeader(StockealoColors c, PublicStore store, double side) => Container(
-        color: c.accent,
-        padding: EdgeInsets.fromLTRB(side, AppSpace.xl, side, AppSpace.xl),
-        child: Row(
-          children: [
-            _Logo(store: store, size: 56),
-            const SizedBox(width: AppSpace.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(store.businessName, style: AppText.page(context, color: c.onAccent)),
-                  if (store.welcome?.isNotEmpty == true) ...[
-                    const SizedBox(height: AppSpace.xs),
-                    Text(store.welcome!, style: AppText.body(context, color: c.onAccent)),
+  Widget _classicHeader(StockealoColors c, PublicStore store, double side) {
+    // En el celular «Reservar cita» va debajo del nombre: al lado lo partía a la mitad (0.18.14)
+    final narrow = MediaQuery.sizeOf(context).width < 520;
+    final book = _booking == null
+        ? null
+        : FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: c.onAccent, foregroundColor: c.accent),
+            onPressed: () => _openBooking(store),
+            icon: const Icon(Icons.event_available_outlined, size: 18),
+            label: const Text('Reservar cita'),
+          );
+    return Container(
+      color: c.accent,
+      padding: EdgeInsets.fromLTRB(side, AppSpace.xl, side, AppSpace.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _Logo(store: store, size: 56),
+              const SizedBox(width: AppSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(store.businessName, style: AppText.page(context, color: c.onAccent)),
+                    if (store.welcome?.isNotEmpty == true) ...[
+                      const SizedBox(height: AppSpace.xs),
+                      Text(store.welcome!, style: AppText.body(context, color: c.onAccent)),
+                    ],
+                    if (store.look.schedule != null) ...[const SizedBox(height: AppSpace.sm), _openPill(store, onAccent: true)],
                   ],
-                  if (store.look.schedule != null) ...[const SizedBox(height: AppSpace.sm), _openPill(store, onAccent: true)],
-                ],
+                ),
               ),
-            ),
-            // Reservas en línea (Pro Servicios)
-            if (_booking != null)
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: c.onAccent, foregroundColor: c.accent),
-                onPressed: () => _openBooking(store),
-                icon: const Icon(Icons.event_available_outlined, size: 18),
-                label: const Text('Reservar cita'),
-              ),
-          ],
-        ),
-      );
+              // Reservas en línea (Pro Servicios)
+              if (book != null && !narrow) book,
+            ],
+          ),
+          if (book != null && narrow) ...[const SizedBox(height: AppSpace.md), book],
+        ],
+      ),
+    );
+  }
 
   /// Foto de portada propia del negocio, ancha y baja
   Widget _coverImage(StockealoColors c, PublicStore store, {required double height}) => ClipRRect(
@@ -2251,6 +2273,11 @@ class _CartFormState extends State<_CartForm> {
         branchId: widget.branchId,
       );
       if (!mounted) return;
+      if (saved.blocked) {
+        setState(() => _sending = false);
+        AppToast.showWarning(context, saved.error ?? 'No se pudo mandar el pedido.');
+        return;
+      }
       if (saved.error != null) {
         setState(() {
           _sending = false;

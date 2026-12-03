@@ -174,7 +174,10 @@ void main() {
     test('venta, fiado, abono, propina y comisiones quedan en Norte', () async {
       await BranchRepository.instance.choose(norte);
       final juan = await person('Juan');
-      final session = await CashRegisterRepository.instance.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana');
+      // La caja se abre antes del cobro (0.18.14): sin «now» se abría con la hora real y la
+      // prueba caducó el 1 dic a las 9 a. m.
+      final session = await CashRegisterRepository.instance
+          .openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: now.subtract(const Duration(hours: 1)));
       final order = await repo.createOrder(businessId: businessId, lines: [lavado(juan.id)], customerName: 'Carlos', now: now);
       final sales = await SalesRepository.instance.recordServiceSale(
           order: order, paymentMethod: 'FIADO', customerName: 'Carlos', tipAmount: 2000, now: now);

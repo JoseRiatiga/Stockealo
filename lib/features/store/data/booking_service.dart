@@ -147,6 +147,8 @@ class BookingService {
       final m = e.message;
       throw BookingException(switch (m) {
         _ when m.contains('slot_taken') => 'Esa hora se acaba de ocupar. Elige otra.',
+        // Muchas reservas seguidas (0.18.14)
+        _ when m.contains('too_many_attempts') => 'Ya pediste varias citas seguidas. Inténtalo más tarde o escríbele al negocio.',
         _ when m.contains('past_time') => 'Esa hora ya pasó. Elige otra.',
         _ when m.contains('phone_required') => 'Escribe tu celular para confirmarte la cita.',
         _ when m.contains('name_required') => 'Escribe tu nombre.',

@@ -1,3 +1,4 @@
+import '../../../business/presentation/widgets/branch_picker_sheet.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
@@ -135,6 +136,20 @@ class _ServicesTabState extends State<ServicesTab> {
               listenable: BranchRepository.instance,
               builder: (context, _) {
                 final at = '${BranchRepository.active}-${BranchRepository.instance.viewAll.value}';
+                // «Todas las sedes» (0.18.14): mirar sí, operar no. Antes el tablero, la
+                // agenda y la asistencia eran de la última sede, sin decirlo
+                if (BranchRepository.instance.viewAll.value &&
+                    const {ServicesSection.board, ServicesSection.agenda, ServicesSection.employees}.contains(_section)) {
+                  return const Padding(
+                    padding: EdgeInsets.all(AppSpace.lg),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: AllBranchesNotice(
+                        text: 'Estás viendo todas las sedes. Para atender, agendar o marcar asistencia, elige una sede.',
+                      ),
+                    ),
+                  );
+                }
                 return switch (_section) {
               ServicesSection.board => ServiceBoardView(
                   key: ValueKey('board-${b.id}-$at'),

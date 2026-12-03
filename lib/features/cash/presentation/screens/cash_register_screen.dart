@@ -137,6 +137,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   List<CashMovement> _movements = const [];
   List<CashSession> _history = const [];
 
+  /// Con «Todas las sedes»: la caja abierta de cada sede y cuánto hay (0.18.14)
+  List<({String name, CashSession session, CashSummary summary})> _allOpen = const [];
+
   @override
   void initState() {
     super.initState();
@@ -160,8 +163,15 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final summary = open != null ? await _repo.summarize(open) : null;
     final moves = open != null ? await _repo.movements(open) : const <CashMovement>[];
     final history = await _repo.getClosedSessions(widget.businessId);
+    final allOpen = <({String name, CashSession session, CashSummary summary})>[];
+    if (BranchRepository.instance.viewAll.value) {
+      for (final s in await _repo.openSessions(widget.businessId)) {
+        allOpen.add((name: BranchRepository.instance.nameOf(s.branchId), session: s, summary: await _repo.summarize(s)));
+      }
+    }
     if (!mounted) return;
     setState(() {
+      _allOpen = allOpen;
       _open = open;
       _summary = summary;
       _movements = moves;
@@ -379,8 +389,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         // «Todas las sedes» solo mira el historial (0.18.1): abrir, cerrar y mover es en una sede
-                        if (BranchRepository.instance.viewAll.value)
-                          const AllBranchesNotice(text: 'Estás viendo todas las sedes. Para abrir, cerrar o mover la caja, elige una sede.')
+                        if (BranchRepository.instance.viewAll.value) ...[
+                          const AllBranchesNotice(text: 'Estás viendo todas las sedes. Para abrir, cerrar o mover la caja, elige una sede.'),
+                          const SizedBox(height: AppSpace.lg),
+                          _allOpenCard(),
+                        ]
                         else if (_open == null)
                           _closedView()
                         else
@@ -408,6 +421,46 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         border: Border.all(color: c.line),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    );
+  }
+
+  /// Cajas abiertas de todas las sedes (0.18.14): antes no se veía ninguna
+  Widget _allOpenCard() {
+    final c = context.colors;
+    final canSee = !_blind;
+    return _card(
+        children: [
+          Text('Cajas abiertas', style: AppText.title(context)),
+          const SizedBox(height: AppSpace.sm),
+          if (_allOpen.isEmpty)
+            Text('Ninguna sede tiene la caja abierta.', style: AppText.small(context, color: c.inkMuted))
+          else ...[
+            for (final o in _allOpen)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text('${o.name} · abierta desde las ${_hour(o.session.openedAt)}',
+                          style: AppText.body(context)),
+                    ),
+                    Text(canSee ? CurrencyFormatter.format(o.summary.expected) : 'Abierta',
+                        style: AppText.body(context, weight: FontWeight.w700)),
+                  ],
+                ),
+              ),
+            if (canSee && _allOpen.length > 1) ...[
+              const Divider(),
+              Row(
+                children: [
+                  Expanded(child: Text('Total en efectivo', style: AppText.body(context, weight: FontWeight.w700))),
+                  Text(CurrencyFormatter.format(_allOpen.fold<double>(0, (t, o) => t + o.summary.expected)),
+                      style: AppText.body(context, weight: FontWeight.w800)),
+                ],
+              ),
+            ],
+          ],
+        ],
     );
   }
 

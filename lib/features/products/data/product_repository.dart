@@ -39,6 +39,17 @@ class ProductRepository {
     );
   }
 
+  /// Solo para mirar (0.18.14): con «Todas las sedes», el stock sumado de todas; si no,
+  /// el de la sede elegida. Nunca para escribir: un conteo o una entrada guardaría la
+  /// suma en una sola sede. La lista de Productos y su resumen usan esta.
+  Future<List<Product>> productsForView(String businessId, {String query = '', String? category}) async {
+    final here = await _search(query, category: category, businessId: businessId, branchId: null);
+    if (!(BranchRepository.instance.viewAll.value && BranchRepository.instance.hasBranches)) {
+      return BranchRepository.withBranchStock(here, BranchRepository.active);
+    }
+    return BranchRepository.withAllBranchStock(here);
+  }
+
   /// Búsqueda predictiva aislada por empresa (con soporte de variantes)
   Future<List<Product>> searchProducts(
     String query, {
@@ -715,7 +726,7 @@ class ProductRepository {
 
   /// Resumen estadístico del inventario de la empresa
   Future<Map<String, dynamic>> getInventoryStats(String businessId) async {
-    final products = await getAllProducts(businessId);
+    final products = await productsForView(businessId);
     int totalCount = products.length;
     int outOfStock = 0;
     int lowStock = 0;

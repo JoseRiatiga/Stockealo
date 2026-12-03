@@ -134,7 +134,7 @@ void main() {
     Purchase entry(String id, String supplier, int day, double cost, {bool credit = false}) => Purchase(
           id: id, businessId: 'b1', supplierId: supplier, supplierName: supplier == 's1' ? 'El Sol' : 'La Luna',
           invoiceNumber: 'F-$id', date: DateTime(2026, 11, day), createdAt: DateTime(2026, 11, day),
-          paymentTerms: credit ? 'CREDITO' : 'CONTADO', isPaid: !credit, dueDate: credit ? DateTime(2026, 12, 1) : null,
+          paymentTerms: credit ? 'CREDITO' : 'CONTADO', isPaid: !credit, dueDate: credit ? DateTime(2100, 12, 1) : null, // lejos: con el 1 dic la prueba caducó
           items: [
             PurchaseItem(productId: 'p1', productName: 'Pijama', variantId: 'v1', variantName: 'M · Rojo', quantity: 2, unitCost: cost),
             PurchaseItem(productId: 'p1', productName: 'Pijama', variantId: 'v2', variantName: 'L · Azul', quantity: 1, unitCost: cost),

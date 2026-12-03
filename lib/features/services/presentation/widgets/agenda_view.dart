@@ -1,3 +1,4 @@
+import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/business_clock.dart';
 import '../../../business/models/ticket_info.dart';
 import '../../../store/data/online_store_service.dart';
@@ -425,7 +426,10 @@ class _AppointmentEditorState extends State<AppointmentEditor> {
             children: [
               for (final s in _all)
                 FilterChip(
-                  label: Text(s.name),
+                  // Con su precio (0.18.14); con precio por largo, «desde» el más bajo: el
+                  // largo se acuerda en el local
+                  label: Text('${s.name} · ${s.prices.isEmpty ? '' : 'desde '}'
+                      '${CurrencyFormatter.format(s.prices.isEmpty ? s.price : s.prices.values.reduce((a, b) => a < b ? a : b))}'),
                   selected: _services.contains(s.id),
                   onSelected: (v) => setState(() => v ? _services.add(s.id) : _services.remove(s.id)),
                 ),

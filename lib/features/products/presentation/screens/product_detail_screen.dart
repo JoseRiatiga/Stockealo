@@ -71,7 +71,8 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     }
   }
 
-  bool get canEdit => Permissions.can(_userRole, Perm.productsEdit);
+  // Con «Todas las sedes» solo se mira (0.18.14): editar o ajustar el stock es en una sede
+  bool get canEdit => Permissions.can(_userRole, Perm.productsEdit) && !BranchRepository.instance.viewAll.value;
   bool get canViewCosts => Permissions.can(_userRole, Perm.costs);
 
   bool get _withVariants => _product.hasVariants && _product.variants.isNotEmpty;
@@ -309,7 +310,8 @@ actions: [
     return Scaffold(
       backgroundColor: c.paper,
       appBar: AppBar(
-        title: const Text('Detalle de producto'),
+        // «Producto» (0.18.14): «Detalle de producto» se cortaba en el celular con los 4 botones
+        title: const Text('Producto'),
         actions: [
           IconButton(
             icon: const Icon(Icons.qr_code_2_outlined),
@@ -858,14 +860,21 @@ actions: [
           ),
           if (canViewCosts) ...[
             Divider(height: 24, color: c.line),
-            _row('Costo de compra', CurrencyFormatter.format(_product.purchasePrice)),
+            _row('Costo de compra', _product.purchasePrice > 0 ? CurrencyFormatter.format(_product.purchasePrice) : 'Sin costo'),
             const SizedBox(height: 10),
-            _row(
-              'Ganancia por unidad',
-              '${CurrencyFormatter.format(_product.profit)} (${_product.profitMarginLabel(decimals: 1)})',
-              valueColor: _product.profit >= 0 ? c.success : c.danger,
-              bold: true,
-            ),
+            // Sin costo no hay ganancia que mostrar (0.18.14): antes decía «+100 %»
+            if (_product.purchasePrice <= 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Pon el costo para ver la ganancia.', style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
+              )
+            else
+              _row(
+                'Ganancia por unidad',
+                '${CurrencyFormatter.format(_product.profit)} (${_product.profitMarginLabel(decimals: 1)})',
+                valueColor: _product.profit >= 0 ? c.success : c.danger,
+                bold: true,
+              ),
             if (_product.sellsBelowCost) ...[
               const SizedBox(height: 6),
               Align(

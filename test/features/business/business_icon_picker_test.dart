@@ -83,7 +83,7 @@ void main() {
 
     await tester.tap(find.byType(BusinessIconField));
     await tester.pumpAndSettle();
-    expect(find.text('Elegir ícono'), findsOneWidget);
+    expect(find.text('¿Qué tipo de negocio es?'), findsOneWidget);
 
     expect(find.text('TIENDAS'), findsOneWidget); // rubros dentro de la cuadrícula
     expect(find.byType(ChoiceChip), findsNothing);
@@ -94,7 +94,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(selected, 'mascotas');
-    expect(find.text('Elegir ícono'), findsNothing);
+    expect(find.text('¿Qué tipo de negocio es?'), findsNothing);
     expect(find.text('Mascotas'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

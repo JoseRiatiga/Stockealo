@@ -83,6 +83,22 @@ class WhatsNewSheet {
   /// La más nueva primero. Al publicar, se agrega aquí la versión nueva.
   static const entries = <WhatsNewEntry>[
     (
+      version: '0.18.14',
+      title: 'Tienda en línea, sedes y barbería',
+      items: [
+        'La tienda en línea ya se configura bien en el celular y en el computador: antes la pantalla salía en blanco.',
+        'La vista previa de la tienda muestra «Reservar cita» como la ven tus clientes.',
+        'Con sedes, el encabezado dice en qué sede estás trabajando.',
+        'Con «Todas las sedes»: Inicio y Caja muestran la caja de cada sede, Productos suma el stock de todas y cada venta dice su sede. Para vender, atender o abrir caja se elige una sede.',
+        'Reportes se actualiza al cambiar de sede y dice de cuál es.',
+        'El aviso de stock de Inicio usa el stock de la sede elegida.',
+        'Barbería: un precio por servicio. Nuevo tipo «Salón de belleza o peluquería» con precio según corto, medio y largo.',
+        'En el tablero de Servicios, el tiempo de espera sale bien aunque el equipo tenga otra zona horaria.',
+        'Reservas en línea más seguras: con «Cualquiera» no quedan dos citas a la misma hora con una sola persona libre.',
+        'Mejoras de seguridad en la tienda en línea.',
+      ],
+    ),
+    (
       version: '0.18.13',
       title: 'Servicios por sede',
       items: [

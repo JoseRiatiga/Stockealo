@@ -1,3 +1,4 @@
+import '../../../business/data/branch_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -118,6 +119,11 @@ class _StockCountScreenState extends State<StockCountScreen> {
   }
 
   Future<void> _finish() async {
+    // Con «Todas las sedes» solo se mira (0.18.14): el stock se mueve en una sede
+    if (BranchRepository.instance.viewAll.value) {
+      AppToast.showWarning(context, 'Estás viendo todas las sedes. Para mover stock, elige una sede en el menú.');
+      return;
+    }
     final count = _count!;
     if (count.lines.isEmpty) {
       AppToast.showWarning(context, 'Todavía no has contado nada.');

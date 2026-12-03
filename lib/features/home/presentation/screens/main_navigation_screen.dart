@@ -672,11 +672,20 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     final showStocky = _currentIndex != AppPlace.ajustes && _currentIndex != AppPlace.reportes;
     final title = _currentIndex == AppPlace.inicio ? (_activeBusiness?.name ?? 'Inicio') : current.label;
 
+    // La sede a la vista (0.18.14): con sedes, el encabezado dice en cuál se está trabajando
+    String? subtitle() {
+      final branches = BranchRepository.instance;
+      if (!branches.hasBranches || _activeBusiness == null) return current.subtitle;
+      return _currentIndex == AppPlace.inicio
+          ? '${branches.scopeName} · ${current.subtitle}'
+          : branches.withScope(_activeBusiness!.name);
+    }
+
     Widget header(bool compact) => AnimatedBuilder(
-          animation: NotificationService.instance,
+          animation: Listenable.merge([NotificationService.instance, BranchRepository.instance]),
           builder: (context, _) => AppHeaderBar(
             title: title,
-            subtitle: current.subtitle,
+            subtitle: subtitle(),
             compact: compact,
             business: _activeBusiness,
             alertCount: NotificationService.instance.unreadCount,

@@ -12,6 +12,13 @@ import '../../models/transfer_info.dart';
 import '../../models/sale.dart';
 import 'digital_ticket_modal.dart';
 import '../../data/sales_repository.dart';
+import '../../../business/data/branch_repository.dart';
+
+/// Con «Todas las sedes», de qué sede es la venta (0.18.14); si no, nada
+String? _branchOf(String? branchId) {
+  final b = BranchRepository.instance;
+  return b.viewAll.value && b.hasBranches ? b.nameOf(branchId) : null;
+}
 
 /// Venta en una fila compacta (foto, producto, hora y forma de pago, total). Al
 /// tocarla se abre el detalle con cantidades, ganancia, comprobante y anular.
@@ -134,6 +141,7 @@ class SaleCard extends StatelessWidget {
       whenText(sale.date),
       TransferInfo.paymentLabel(sale.paymentMethod, sale.transferBank, null),
       if (isFiado && sale.customerName != null && sale.customerName!.trim().isNotEmpty) sale.customerName!,
+      if (_branchOf(sale.branchId) case final b?) b,
     ].join(' · ');
     final radius = BorderRadius.circular(AppRadius.control + 2);
 
@@ -253,6 +261,7 @@ class SaleGroupCard extends StatelessWidget {
       whenText(_first.date),
       TransferInfo.paymentLabel(_first.paymentMethod, _first.transferBank, null),
       if (PaymentMethod.creditPart(_first.paymentMethod, _first.totalAmount, _first.paymentSplit) != 0 && customer.isNotEmpty) customer,
+      if (_branchOf(_first.branchId) case final b?) b,
     ].join(' · ');
   }
 

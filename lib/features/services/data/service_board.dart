@@ -169,13 +169,13 @@ class ServiceBoard {
     if (person == null || !person.isActive) return '$name ya no está en el equipo.';
     if (!canDo(staffId, line.serviceId)) return '$name no hace ${line.name}.';
     return switch (stateOf(staffId)) {
-      StaffState.notMarked => 'Primero marca la llegada de $name en Empleados.',
+      StaffState.notMarked => 'Primero marca la llegada de $name en Equipo.',
       StaffState.absent => '$name no vino hoy.',
       StaffState.left => '$name ya se fue.',
       StaffState.paused => '$name está en pausa.',
       StaffState.busy => maxPerStaff == null
           ? '$name ya está haciendo otro servicio.'
-          : '$name ya tiene $maxPerStaff servicios a la vez. Si hay mucha cola, activa «Habilitar múltiples servicios» en Empleados.',
+          : '$name ya tiene $maxPerStaff servicios a la vez. Si hay mucha cola, activa «Habilitar múltiples servicios» en Equipo.',
       StaffState.available => null,
     };
   }

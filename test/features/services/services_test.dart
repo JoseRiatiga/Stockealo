@@ -221,12 +221,14 @@ void main() {
           expect(find.text(title), findsWidgets);
           expect(tester.takeException(), isNull, reason: 'tablero de ${t.code}');
 
-          await tester.tap(find.text('Recibir').first);
+          await tester.tap(find.text('+ Recibir ${t.unit.toLowerCase()}'));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull, reason: 'recibir de ${t.code}');
           await tester.tapAt(const Offset(5, 5));
           await tester.pumpAndSettle();
 
+          await tester.tap(find.text('Más'));
+          await tester.pumpAndSettle();
           await tester.tap(find.text('Catálogo y precios'));
           await settle(tester, find.text((await tester.runAsync(() => repo.getServices(businessId)))!.first.name));
           expect(tester.takeException(), isNull, reason: 'catálogo de ${t.code}');
@@ -281,7 +283,8 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // Recibir: los precios cambian según el tipo de vehículo
-      await tester.tap(find.text('Recibir').first);
+      // Rediseño 0.18.15: el botón principal (abajo en el celular, arriba en el computador)
+      await tester.tap(find.text('+ Recibir vehículo'));
       await settle(tester, find.text('Tipo de vehículo'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Carro'));
@@ -292,17 +295,21 @@ void main() {
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Empleados'));
+      await tester.tap(find.text('Equipo'));
       await settle(tester, find.text('Juan Gómez'));
       expect(find.text('Llegó'), findsOneWidget);
       expect(find.text('No vino'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
+      await tester.tap(find.text('Más'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Historial'));
       await settle(tester, find.textContaining('ABC12D'));
       expect(find.textContaining('ABC12D'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
+      await tester.tap(find.text('Más: Historial'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Catálogo y precios'));
       await settle(tester, find.textContaining('Camioneta'));
       expect(find.text('Moto \$15.000 · Carro \$30.000 · Camioneta \$35.000'), findsOneWidget);

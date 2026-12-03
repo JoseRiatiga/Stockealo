@@ -212,7 +212,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
         context: context,
         title: '¿Guardar sin horario?',
         message: 'La tienda no ofrecerá horas para reservar hasta que pongas el horario del negocio o de tus empleados '
-            'en Servicios › Empleados.',
+            'en Servicios › Equipo.',
         confirmText: 'Guardar igual',
       );
       if (!ok || !mounted) return;
@@ -907,7 +907,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
   String _bookingText() {
     if (_saved == null) return 'Publica tu tienda para recibir citas.';
     if (!_hasSchedule) {
-      return 'Sin horario: pon el del negocio o el de tus empleados en Servicios › Empleados para que la tienda ofrezca horas.';
+      return 'Sin horario: pon el del negocio o el de tus empleados en Servicios › Equipo para que la tienda ofrezca horas.';
     }
     return '${(_booking ?? const BookingRules()).summary}. Las horas salen del horario de cada empleado.';
   }

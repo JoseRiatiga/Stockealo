@@ -19,6 +19,8 @@ import '../../models/service_models.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
 import 'service_picker_sheet.dart';
+import 'services_actions.dart';
+import '../../models/work_schedule.dart';
 
 /// Servicios › Agenda (0.14.0): las citas del día por hora. Se agendan aquí o llegan
 /// como reserva en línea; cuando el cliente llega, la cita pasa al tablero.
@@ -31,7 +33,32 @@ class AgendaView extends StatefulWidget {
   /// Día que se abre (para pruebas); null = hoy
   final DateTime? initialDay;
 
-  const AgendaView({super.key, required this.business, this.onOpenBoard, this.initialDay});
+  /// Rediseño 0.18.15: «+ Nueva cita» está en la pestaña Servicios y llega por aquí.
+  /// Sin esto, la Agenda muestra su propio botón.
+  final ServicesActions? actions;
+
+  const AgendaView({super.key, required this.business, this.onOpenBoard, this.initialDay, this.actions});
+
+  /// Las horas que muestra la Agenda un día (0.18.15): del horario del negocio o de
+  /// los empleados (la más temprana a la más tarde); sin horario, de 8 a. m. a 6 p. m.
+  /// Siempre caben las citas del día. Devuelve [desde, hasta) en horas enteras.
+  static (int, int) hourRange(Iterable<WorkSchedule?> schedules, DateTime day, Iterable<Appointment> list) {
+    var from = 24 * 60, to = 0;
+    for (final s in schedules) {
+      final shift = s?.on(day);
+      if (shift == null) continue;
+      if (shift.start < from) from = shift.start;
+      if (shift.end > to) to = shift.end;
+    }
+    if (to <= from) (from, to) = (8 * 60, 18 * 60);
+    for (final a in list) {
+      final start = a.startsAt.hour * 60 + a.startsAt.minute;
+      final end = start + a.durationMin;
+      if (start < from) from = start;
+      if (end > to) to = end;
+    }
+    return (from ~/ 60, ((to + 59) ~/ 60).clamp(from ~/ 60 + 1, 24));
+  }
 
   @override
   State<AgendaView> createState() => _AgendaViewState();
@@ -43,7 +70,11 @@ class _AgendaViewState extends State<AgendaView> {
   late final ServiceTemplate _template = ServiceTemplate.of(widget.business.serviceType);
   List<Appointment>? _list;
   Map<String, StaffMember> _staff = const {};
+  WorkSchedule? _businessSchedule;
   bool _busy = false;
+
+  /// Filtro por empleado (boceto 0.18.15); null = todos
+  String? _only;
 
   static final _dayFmt = DateFormat("EEEE d 'de' MMMM", 'es_CO');
   static final _hour = DateFormat('h:mm a', 'es_CO');
@@ -51,16 +82,31 @@ class _AgendaViewState extends State<AgendaView> {
   @override
   void initState() {
     super.initState();
+    widget.actions?.addListener(_onAction);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.actions?.removeListener(_onAction);
+    super.dispose();
+  }
+
+  void _onAction() {
+    if (mounted && (widget.actions?.take(ServicesAction.newAppointment) ?? false)) _new();
   }
 
   Future<void> _load() async {
     final list = await _repo.forDay(widget.business.id, _day);
-    final staff = await ServicesRepository.instance.getStaff(widget.business.id);
+    final repo = ServicesRepository.instance;
+    final staff = (await repo.getStaff(widget.business.id)).where((s) => s.isActive);
+    final schedule = await repo.globalSchedule(widget.business.id);
     if (!mounted) return;
     setState(() {
       _list = list;
       _staff = {for (final s in staff) s.id: s};
+      _businessSchedule = schedule;
+      if (_only != null && !_staff.containsKey(_only)) _only = null;
     });
   }
 
@@ -87,9 +133,14 @@ class _AgendaViewState extends State<AgendaView> {
     _load();
   }
 
-  Future<void> _new() async {
-    final start = DateTime(_day.year, _day.month, _day.day, appNow().hour + 1);
-    if (await AppointmentEditor.show(context, business: widget.business, startsAt: start) == true) await _load();
+  /// Nueva cita: a la hora que se tocó («Libre · tocar para agendar») o la próxima
+  Future<void> _new({int? hour, String? staffId}) async {
+    final start = DateTime(_day.year, _day.month, _day.day, hour ?? appNow().hour + 1);
+    if (await AppointmentEditor.show(context,
+            business: widget.business, startsAt: start, staffId: staffId ?? _only) ==
+        true) {
+      await _load();
+    }
   }
 
   Future<void> _run(Future<void> Function() action, {String? done}) async {
@@ -174,73 +225,246 @@ class _AgendaViewState extends State<AgendaView> {
     await launchUrl(Uri.parse('https://wa.me/$number?text=${Uri.encodeComponent(text)}'), mode: LaunchMode.externalApplication);
   }
 
+  /// Cómo se le dice al equipo en la línea del día
+  String get _people => _template.code == 'BARBERIA' ? 'barberos' : 'empleados';
+
+  List<Appointment> get _shown => [
+        for (final a in _list ?? const <Appointment>[])
+          if (_only == null || a.staffId == _only) a,
+      ];
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final list = _list;
-    final isToday = DateUtils.isSameDay(_day, DateTime.now());
+    final isToday = DateUtils.isSameDay(_day, appNow());
+    final open = list?.where((a) => a.isOpen).length ?? 0;
     return ColoredBox(
       color: c.paper,
-      child: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.xs, AppSpace.lg, AppSpace.xxl),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 760),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        IconButton(tooltip: 'Día anterior', onPressed: () => _move(-1), icon: const Icon(Icons.chevron_left_outlined)),
-                        Expanded(
-                          child: InkWell(
-                            onTap: _pickDay,
-                            borderRadius: BorderRadius.circular(AppRadius.control),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: AppSpace.sm),
-                              child: Column(
-                                children: [
-                                  Text(isToday ? 'Hoy' : _dayFmt.format(_day), style: AppText.title(context)),
-                                  if (isToday) Text(_dayFmt.format(_day), style: AppText.small(context)),
-                                ],
+      child: LayoutBuilder(builder: (context, constraints) {
+        // En el computador, una columna por empleado (boceto 0.18.15)
+        final wide = constraints.maxWidth >= 900 && _staff.isNotEmpty;
+        return RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.xs, AppSpace.lg, AppSpace.xxl),
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: wide ? 1400 : 760),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          IconButton(tooltip: 'Día anterior', onPressed: () => _move(-1), icon: const Icon(Icons.chevron_left_outlined)),
+                          Expanded(
+                            child: InkWell(
+                              onTap: _pickDay,
+                              borderRadius: BorderRadius.circular(AppRadius.control),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: AppSpace.sm),
+                                child: Column(
+                                  children: [
+                                    Text(isToday ? 'Hoy, ${_dayFmt.format(_day)}' : _dayFmt.format(_day),
+                                        textAlign: TextAlign.center, style: AppText.title(context)),
+                                    Text(
+                                      '$open ${open == 1 ? 'cita' : 'citas'}'
+                                      '${_staff.isEmpty ? '' : ' · ${_staff.length} ${_staff.length == 1 ? _people.substring(0, _people.length - 1) : _people}'}',
+                                      style: AppText.small(context),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        IconButton(tooltip: 'Día siguiente', onPressed: () => _move(1), icon: const Icon(Icons.chevron_right_outlined)),
-                        const SizedBox(width: AppSpace.sm),
-                        FilledButton.icon(
-                          onPressed: _new,
-                          icon: const Icon(Icons.add_outlined, size: 18),
-                          label: const Text('Nueva cita'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpace.md),
-                    if (list == null)
-                      const Padding(padding: EdgeInsets.all(AppSpace.xl), child: Center(child: CircularProgressIndicator()))
-                    else if (list.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: AppSpace.xxl),
-                        child: Column(
+                          IconButton(tooltip: 'Día siguiente', onPressed: () => _move(1), icon: const Icon(Icons.chevron_right_outlined)),
+                          if (widget.actions == null) ...[
+                            const SizedBox(width: AppSpace.sm),
+                            FilledButton.icon(
+                              onPressed: _new,
+                              icon: const Icon(Icons.add_outlined, size: 18),
+                              label: const Text('Nueva cita'),
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (_staff.length > 1 && !wide) ...[
+                        const SizedBox(height: AppSpace.xs),
+                        Wrap(
+                          spacing: AppSpace.xs,
+                          runSpacing: AppSpace.xs,
                           children: [
-                            Icon(Icons.event_available_outlined, size: 44, color: c.inkFaint),
-                            const SizedBox(height: AppSpace.sm),
-                            Text('No hay citas este día.', style: AppText.body(context, color: c.inkMuted)),
-                            Text('Toca «Nueva cita» para agendar una.', style: AppText.small(context)),
+                            ChoiceChip(label: const Text('Todos'), selected: _only == null, onSelected: (_) => setState(() => _only = null)),
+                            for (final s in _staff.values)
+                              ChoiceChip(
+                                label: Text(s.name.split(' ').first),
+                                selected: _only == s.id,
+                                onSelected: (_) => setState(() => _only = s.id),
+                              ),
                           ],
                         ),
-                      )
-                    else
-                      for (final a in list) _card(a),
-                  ],
+                      ],
+                      const SizedBox(height: AppSpace.md),
+                      if (list == null)
+                        const Padding(padding: EdgeInsets.all(AppSpace.xl), child: Center(child: CircularProgressIndicator()))
+                      else if (wide)
+                        _columns(list)
+                      else
+                        ..._hours(),
+                    ],
+                  ),
                 ),
               ),
+            ],
+          ),
+        );
+      }),
+    );
+  }
+
+  (int, int) get _range => AgendaView.hourRange(
+        [_businessSchedule, for (final s in _staff.values) if (_only == null || s.id == _only) WorkSchedule.decode(s.schedule)],
+        _day,
+        _shown,
+      );
+
+  static String _hourLabel(int h) => '${h % 12 == 0 ? 12 : h % 12}:00';
+
+  /// Celular: una fila por hora; la cita en su hora, y las horas sin cita «Libre»
+  List<Widget> _hours() {
+    final c = context.colors;
+    final (from, to) = _range;
+    final shown = _shown;
+    return [
+      for (var h = from; h < to; h++)
+        Builder(builder: (context) {
+          final here = [for (final a in shown) if (a.startsAt.hour == h) a];
+          return Container(
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+            padding: const EdgeInsets.only(top: AppSpace.xs),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 48,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: AppSpace.xs),
+                    child: Text(_hourLabel(h), style: AppText.small(context)),
+                  ),
+                ),
+                Expanded(
+                  child: here.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpace.xs),
+                          child: OutlinedButton(
+                            onPressed: () => _new(hour: h),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size.fromHeight(44),
+                              foregroundColor: c.inkMuted,
+                              side: BorderSide(color: c.line),
+                            ),
+                            child: const Text('Libre · tocar para agendar'),
+                          ),
+                        )
+                      : Column(children: [for (final a in here) _card(a)]),
+                ),
+              ],
             ),
-          ],
+          );
+        }),
+    ];
+  }
+
+  /// Computador: una columna por empleado (y «Cualquiera» si hay citas sin asignar)
+  Widget _columns(List<Appointment> list) {
+    final c = context.colors;
+    final (from, to) = _range;
+    final loose = list.any((a) => a.staffId == null || !_staff.containsKey(a.staffId));
+    final cols = <(String?, String)>[
+      for (final s in _staff.values) (s.id, s.name.split(' ').first.toUpperCase()),
+      if (loose) (null, 'Cualquiera'),
+    ];
+    List<Appointment> at(String? id, int h) => [
+          for (final a in list)
+            if (a.startsAt.hour == h && (id == null ? a.staffId == null || !_staff.containsKey(a.staffId) : a.staffId == id)) a,
+        ];
+    Widget cell(Widget child) => Padding(padding: const EdgeInsets.all(4), child: child);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: c.line),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: 72.0 + cols.length * 200),
+          child: Table(
+            defaultColumnWidth: const FixedColumnWidth(220),
+            columnWidths: const {0: FixedColumnWidth(72)},
+            border: TableBorder(horizontalInside: BorderSide(color: c.line)),
+            children: [
+              TableRow(children: [
+                const SizedBox(),
+                for (final (_, name) in cols)
+                  Padding(padding: const EdgeInsets.all(AppSpace.sm), child: Text(name, style: AppText.body(context, weight: FontWeight.w700))),
+              ]),
+              for (var h = from; h < to; h++)
+                TableRow(children: [
+                  Padding(padding: const EdgeInsets.all(AppSpace.sm), child: Text(_hourLabel(h), style: AppText.small(context))),
+                  for (final (id, _) in cols)
+                    cell(Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final a in at(id, h)) _cell(a),
+                        if (at(id, h).isEmpty)
+                          TextButton(
+                            onPressed: () => _new(hour: h, staffId: id),
+                            style: TextButton.styleFrom(foregroundColor: c.inkFaint, minimumSize: const Size.fromHeight(44)),
+                            child: const Text('Libre · agendar'),
+                          ),
+                      ],
+                    )),
+                ]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Una cita en la columna: corta; al tocarla se abre con todas sus acciones
+  Widget _cell(Appointment a) {
+    final c = context.colors;
+    final online = a.source == Appointment.sourceOnline;
+    final (bg, fg) = switch (a.status) {
+      Appointment.pending => (c.warningSoft, c.warning),
+      Appointment.arrived => (c.successSoft, c.success),
+      _ when !a.isOpen => (c.surfaceMuted, c.inkMuted),
+      _ => (online ? c.accent.withValues(alpha: 0.14) : c.infoSoft, c.ink),
+    };
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        onTap: () => AppSidePanel.show<void>(
+          context: context,
+          title: a.customerName,
+          builder: (_) => _card(a),
+        ).then((_) => _load()),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpace.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${a.customerName} · ${a.servicesLabel}',
+                  maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.small(context, weight: FontWeight.w700, color: c.ink)),
+              Text('${clockText(a.startsAt)}–${clockText(a.endsAt)}${online ? ' · en línea' : ''} · ${a.statusLabel}',
+                  style: AppText.caption(context, color: fg)),
+            ],
+          ),
         ),
       ),
     );
@@ -338,15 +562,18 @@ class AppointmentEditor extends StatefulWidget {
   final Business business;
   final DateTime startsAt;
 
-  const AppointmentEditor({super.key, required this.business, required this.startsAt});
+  /// Con quién (la columna o el filtro de la Agenda); null = cualquiera
+  final String? staffId;
+
+  const AppointmentEditor({super.key, required this.business, required this.startsAt, this.staffId});
 
   /// true si se guardó
-  static Future<bool?> show(BuildContext context, {required Business business, required DateTime startsAt}) =>
+  static Future<bool?> show(BuildContext context, {required Business business, required DateTime startsAt, String? staffId}) =>
       AppSidePanel.show<bool>(
         context: context,
         title: 'Nueva cita',
         subtitle: 'Cuando el cliente llegue, la pasas al tablero con «Llegó».',
-        builder: (_) => AppointmentEditor(business: business, startsAt: startsAt),
+        builder: (_) => AppointmentEditor(business: business, startsAt: startsAt, staffId: staffId),
       );
 
   @override
@@ -359,7 +586,7 @@ class _AppointmentEditorState extends State<AppointmentEditor> {
   final _notes = TextEditingController();
   late DateTime _start = widget.startsAt;
   final Set<String> _services = {};
-  String? _staffId;
+  late String? _staffId = widget.staffId;
   List<ShopService> _all = const [];
   List<StaffMember> _people = const [];
   bool _saving = false;

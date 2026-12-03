@@ -15,6 +15,7 @@ import '../../models/service_models.dart';
 import 'checkout_sheet.dart';
 import 'receive_sheet.dart';
 import 'service_picker_sheet.dart';
+import 'services_actions.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../sales/presentation/widgets/sale_document.dart';
@@ -27,7 +28,12 @@ class ServiceBoardView extends StatefulWidget {
   final ServiceTemplate template;
   final VoidCallback? onOpenAttendance;
 
-  const ServiceBoardView({super.key, required this.business, required this.template, this.onOpenAttendance});
+  /// Rediseño 0.18.15: el botón principal («+ Recibir cliente») está en la pestaña
+  /// Servicios y llega por aquí. Sin esto, el tablero muestra su propio botón.
+  final ServicesActions? actions;
+
+  const ServiceBoardView(
+      {super.key, required this.business, required this.template, this.onOpenAttendance, this.actions});
 
   @override
   State<ServiceBoardView> createState() => _ServiceBoardViewState();
@@ -43,7 +49,20 @@ class _ServiceBoardViewState extends State<ServiceBoardView> {
   @override
   void initState() {
     super.initState();
+    widget.actions?.addListener(_onAction);
     _load();
+    // «Llegó sin cita» desde la Agenda: el tablero se abre y recibe de una
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onAction());
+  }
+
+  @override
+  void dispose() {
+    widget.actions?.removeListener(_onAction);
+    super.dispose();
+  }
+
+  void _onAction() {
+    if (mounted && (widget.actions?.take(ServicesAction.receive) ?? false)) _receive();
   }
 
   Future<void> _load() async {
@@ -112,7 +131,7 @@ actions: [
         if (PhaseMessages.of(widget.business.serviceMessages, _t).phases[p]!.enabled) p,
     ];
     if (enabled.isEmpty) {
-      AppToast.showWarning(context, 'Todos los mensajes están apagados. Enciéndelos en Servicios › Mensajes.');
+      AppToast.showWarning(context, 'Todos los mensajes están apagados. Enciéndelos en Servicios › Más › Mensajes.');
       return;
     }
     final phase = await showModalBottomSheet<MessagePhase>(
@@ -185,10 +204,11 @@ actions: [
     );
   }
 
-  Future<void> _start(WorkOrder order, int index) async {
+  /// Empezar: con [who] (el botón «Empezar con ANDRÉS», 0.18.15) o eligiendo quién
+  Future<void> _start(WorkOrder order, int index, {String? who}) async {
     final board = _board;
     if (board == null) return;
-    final chosen = await _pickStaff(order, index, board);
+    final chosen = who != null ? [who] : await _pickStaff(order, index, board);
     if (chosen == null || chosen.isEmpty) return;
     final updated = await _run(() => _repo.startLine(order, index, chosen, board: board));
     // El primer servicio que empieza: mensaje «En proceso»
@@ -356,7 +376,7 @@ actions: [
 title: 'Nadie libre para este servicio',
 content: Text(
             reasons.isEmpty
-                ? 'Agrega a los empleados en Servicios › Empleados.'
+                ? 'Agrega a los empleados en Servicios › Equipo.'
                 : '${line.name} queda en cola y se le sugiere a quien se libere primero.\n\n${reasons.join('\n')}',
           ),
 actions: [
@@ -366,7 +386,7 @@ actions: [
                   Navigator.pop(ctx);
                   widget.onOpenAttendance!();
                 },
-                child: const Text('Ir a Empleados'),
+                child: const Text('Ir a Equipo'),
               ),
             FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Entendido')),
           ],
@@ -449,7 +469,7 @@ actions: [
       (_t.waitingLabel, pending.length, [for (final (o, i) in pending) _serviceCard(board, o, i)]),
       (_t.inProgress, working.length, [for (final (o, i) in working) _serviceCard(board, o, i)]),
       (
-        '${_t.readyLabel}s para cobrar',
+        'Por cobrar',
         ready.length,
         [
           for (final o in ready) _orderCard(board, o),
@@ -479,7 +499,7 @@ actions: [
                           Icon(Icons.how_to_reg_outlined, color: c.warning),
                           const SizedBox(width: AppSpace.md),
                           Expanded(
-                            child: Text('Marca quién vino hoy en Empleados: sin eso nadie puede empezar servicios.',
+                            child: Text('Marca quién vino hoy en Equipo: sin eso nadie puede empezar servicios.',
                                 style: TextStyle(color: c.ink)),
                           ),
                           Icon(Icons.chevron_right_outlined, color: c.inkFaint),
@@ -532,7 +552,7 @@ actions: [
                     )
                   else
                     for (final (title, count, cards) in columns)
-                      if (cards.isNotEmpty) Padding(
+                      Padding(
                         padding: const EdgeInsets.only(bottom: AppSpace.md),
                         child: _column(title, count, cards),
                       ),
@@ -547,11 +567,12 @@ actions: [
             },
           ),
         ),
-        Positioned(
-          left: AppSpace.lg,
-          bottom: MediaQuery.of(context).padding.bottom + AppSpace.lg,
-          child: PrimaryActionButton(label: 'Recibir', onPressed: _busy ? null : _receive),
-        ),
+        if (widget.actions == null)
+          Positioned(
+            left: AppSpace.lg,
+            bottom: MediaQuery.of(context).padding.bottom + AppSpace.lg,
+            child: PrimaryActionButton(label: 'Recibir', onPressed: _busy ? null : _receive),
+          ),
       ],
     );
   }
@@ -566,7 +587,7 @@ actions: [
         onTap: widget.onOpenAttendance,
         child: Row(
           children: [
-            Expanded(child: Text('Aún no hay empleados. Toca aquí para agregarlos en Empleados.', style: TextStyle(color: c.ink))),
+            Expanded(child: Text('Aún no hay empleados. Toca aquí para agregarlos en Equipo.', style: TextStyle(color: c.ink))),
             if (widget.onOpenAttendance != null) Icon(Icons.chevron_right_outlined, color: c.inkMuted),
           ],
         ),
@@ -612,6 +633,11 @@ actions: [
               style: TextStyle(fontSize: AppText.sizeCaption, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: c.inkFaint)),
         ),
         for (final card in cards) ...[card, const SizedBox(height: AppSpace.sm)],
+        if (cards.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpace.xs, 0, 0, AppSpace.sm),
+            child: Text('Nada por ahora.', style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
+          ),
       ],
     );
   }
@@ -759,11 +785,7 @@ actions: [
               Padding(
                 padding: const EdgeInsets.only(top: AppSpace.sm, right: AppSpace.md),
                 child: l.isPending
-                    ? FilledButton.tonalIcon(
-                        onPressed: _busy ? null : () => _start(o, i),
-                        icon: const Icon(Icons.play_arrow_outlined, size: 18),
-                        label: const Text('Empezar'),
-                      )
+                    ? _startButtons(board, o, i)
                     : FilledButton.icon(
                         onPressed: _busy ? null : () => _finish(o, i),
                         icon: const Icon(Icons.check_outlined, size: 18),
@@ -773,6 +795,35 @@ actions: [
           ],
         ),
       ),
+    );
+  }
+
+  /// «Empezar con ANDRÉS» cuando alguien que vino está libre y lo hace (boceto 0.18.15);
+  /// «Otro» para elegir a otra persona. Si nadie puede, «Empezar» explica por qué.
+  Widget _startButtons(ServiceBoard board, WorkOrder o, int i) {
+    final eligible = board.eligibleFor(o, i);
+    if (eligible.isEmpty) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.tonalIcon(
+          onPressed: _busy ? null : () => _start(o, i),
+          icon: const Icon(Icons.play_arrow_outlined, size: 18),
+          label: const Text('Empezar'),
+        ),
+      );
+    }
+    final first = eligible.first;
+    return Wrap(
+      spacing: AppSpace.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        FilledButton.icon(
+          onPressed: _busy ? null : () => _start(o, i, who: first.id),
+          icon: const Icon(Icons.play_arrow_outlined, size: 18),
+          label: Text('Empezar con ${first.name.split(' ').first}'),
+        ),
+        if (eligible.length > 1) TextButton(onPressed: _busy ? null : () => _start(o, i), child: const Text('Otro')),
+      ],
     );
   }
 

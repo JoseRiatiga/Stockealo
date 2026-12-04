@@ -423,14 +423,48 @@ class ServicesRepository {
     return updated;
   }
 
-  /// Guarda cambios de la orden (servicios, empleados, datos del cliente)
-  Future<WorkOrder> updateOrder(WorkOrder order) async {
-    final updated = order.copyWith(
-      total: order.lines.fold<double>(0, (s, l) => s + l.price),
-      updatedAt: appNow(),
-    );
-    await _store(updated);
-    return updated;
+  /// Guarda cambios de la orden (servicios, empleados, datos del cliente): recalcula el
+  /// total y el estado que toca por sus servicios (0.18.15: un servicio nuevo en un
+  /// trabajo «Listo» lo devuelve a «En espera»)
+  Future<WorkOrder> updateOrder(WorkOrder order, {DateTime? now}) =>
+      _saveDerived(order.copyWith(total: order.lines.fold<double>(0, (s, l) => s + l.price)), now ?? appNow());
+
+  /// Precio de un servicio para el tipo de vehículo o el largo del cabello [kind]
+  /// (lo mismo al recibir que al cambiar servicios)
+  static double linePrice(ShopService s, String? kind) => s.priceFor(kind) ?? s.price;
+
+  /// Cambia los servicios de un trabajo del tablero (0.18.15): lo que ya empezó o terminó
+  /// se queda igual; se quitan los pendientes que no están en [chosen] y se agregan los
+  /// nuevos como pendientes. Con otro [kind] (largo del salón, tipo de vehículo) se
+  /// recalculan los precios. Lanza [StateError] si se quita algo que ya empezó o si el
+  /// trabajo queda sin servicios. Un servicio que ya no está en el catálogo de la sede
+  /// (desactivado o borrado) no se ve en la hoja: su línea se queda como está.
+  Future<WorkOrder> changeServices(WorkOrder order, List<ShopService> chosen, {String? kind, DateTime? now}) async {
+    final ids = {for (final s in chosen) s.id};
+    final known = {for (final s in await servicesHere(order.businessId)) s.id};
+    final nextKind = kind ?? order.vehicleKind;
+    final byId = {for (final s in chosen) s.id: s};
+    final lines = <WorkOrderLine>[];
+    for (final l in order.lines) {
+      if (!known.contains(l.serviceId) && !ids.contains(l.serviceId)) {
+        lines.add(l);
+        continue;
+      }
+      if (!ids.contains(l.serviceId)) {
+        if (!l.isPending) throw StateError('${l.name} ya empezó: no se puede quitar.');
+        continue;
+      }
+      final s = byId[l.serviceId]!;
+      // Por cantidad (kilos) el precio ya es el total: no se toca
+      lines.add(nextKind != order.vehicleKind && l.unit == null ? l.copyWith(price: linePrice(s, nextKind)) : l);
+    }
+    final present = {for (final l in lines) l.serviceId};
+    for (final s in chosen) {
+      if (present.contains(s.id)) continue;
+      lines.add(WorkOrderLine(serviceId: s.id, name: s.name, price: linePrice(s, nextKind), commissionPct: s.commissionPct));
+    }
+    if (lines.isEmpty) throw StateError('El trabajo debe tener al menos un servicio. Para no hacerlo, cancélalo.');
+    return updateOrder(order.copyWith(lines: lines, vehicleKind: nextKind), now: now);
   }
 
   /// Pasa la orden a otra columna y anota la hora

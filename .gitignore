@@ -54,3 +54,10 @@ app.*.map.json
 
 # Documentos de trabajo (planes y notas): no se suben a GitHub (pedido del dueño, 2 dic)
 /docs/
+
+# Skills del proyecto y tareas de gentle-ai: no se suben (repo público)
+/.claude/skills/
+/odd/
+
+# Local AI runtime state
+.atl/

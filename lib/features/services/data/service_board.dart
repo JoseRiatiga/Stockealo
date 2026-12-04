@@ -45,6 +45,16 @@ typedef LineRef = ({WorkOrder order, int index});
 ///   • Cuando alguien se libera, se le sugiere el primer servicio de la cola que
 ///     puede hacer (el cajero confirma).
 class ServiceBoard {
+  /// How long a job has been waiting, short: «ahora», «hace 40 min», «hace 3 h»,
+  /// «hace 2 días» (0.18.15; before it said «hace 1513 min»)
+  static String waited(int minutes) {
+    if (minutes < 1) return 'ahora';
+    if (minutes < 60) return 'hace $minutes min';
+    if (minutes < 24 * 60) return 'hace ${minutes ~/ 60} h';
+    final days = minutes ~/ (24 * 60);
+    return days == 1 ? 'hace 1 día' : 'hace $days días';
+  }
+
   final List<WorkOrder> orders;
   final List<StaffMember> staff;
   final List<ShopService> services;
@@ -169,13 +179,13 @@ class ServiceBoard {
     if (person == null || !person.isActive) return '$name ya no está en el equipo.';
     if (!canDo(staffId, line.serviceId)) return '$name no hace ${line.name}.';
     return switch (stateOf(staffId)) {
-      StaffState.notMarked => 'Primero marca la llegada de $name en Empleados.',
+      StaffState.notMarked => 'Primero marca la llegada de $name en Equipo.',
       StaffState.absent => '$name no vino hoy.',
       StaffState.left => '$name ya se fue.',
       StaffState.paused => '$name está en pausa.',
       StaffState.busy => maxPerStaff == null
           ? '$name ya está haciendo otro servicio.'
-          : '$name ya tiene $maxPerStaff servicios a la vez. Si hay mucha cola, activa «Habilitar múltiples servicios» en Empleados.',
+          : '$name ya tiene $maxPerStaff servicios a la vez. Si hay mucha cola, activa «Habilitar múltiples servicios» en Equipo.',
       StaffState.available => null,
     };
   }

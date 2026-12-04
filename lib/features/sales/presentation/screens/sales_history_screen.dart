@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../data/sales_repository.dart';
+import '../../../cash/data/cash_register_repository.dart';
 import '../../../business/data/business_repository.dart';
 import '../../../auth/data/auth_repository.dart';
 import '../../models/sale.dart';
@@ -328,11 +329,18 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
     const reasons = ['Se equivocó de producto', 'El cliente devolvió', 'Cobro repetido', 'Prueba'];
     final other = TextEditingController();
     String? picked;
+    // 0.18.15: anular una venta en efectivo de otro turno no saca la plata de la caja de hoy
+    final otherShift = await CashRegisterRepository.instance.cashFromAnotherShift(sale);
+    if (!mounted) return;
     final reason = await AppSheet.show<String>(
       context: context,
       title: 'Anular esta venta',
-      subtitle: 'El stock vuelve al inventario y deja de contar en los totales, la caja y los reportes. '
-          'La venta queda en el historial como «Anulada».',
+      subtitle: otherShift
+          ? 'El stock vuelve al inventario y deja de contar en los totales y los reportes. La venta queda '
+              'en el historial como «Anulada». Fue en efectivo en un turno que ya se cerró: la caja de hoy no '
+              'cambia. Si le devuelves la plata al cliente, mejor usa «Devolver» para que la caja cuadre.'
+          : 'El stock vuelve al inventario y deja de contar en los totales, la caja y los reportes. '
+              'La venta queda en el historial como «Anulada».',
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

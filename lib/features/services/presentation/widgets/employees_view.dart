@@ -16,7 +16,7 @@ import 'schedule_editor.dart';
 import 'staff_section.dart';
 import '../../../pro/data/pro_service.dart';
 
-/// Servicios › Empleados (antes «Asistencia», 0.13.1): quién vino, qué está haciendo
+/// Servicios › Equipo (antes «Asistencia», 0.13.1): quién vino, qué está haciendo
 /// y lo que lleva hoy cada uno. Se agregan personas aquí mismo (la misma hoja de
 /// Ajustes › Equipo) y se elige si cada uno puede hacer más de 2 servicios a la vez.
 class EmployeesView extends StatefulWidget {

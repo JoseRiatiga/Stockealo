@@ -19,7 +19,7 @@ import '../features/sales/presentation/widgets/sale_document.dart';
 import '../features/store/data/online_store_service.dart';
 import '../features/store/presentation/widgets/store_map.dart';
 import '../features/store/data/booking_service.dart';
-import 'booking_panel.dart';
+import 'booking_page.dart';
 import 'clean_url_stub.dart' if (dart.library.js_interop) 'clean_url_web.dart';
 import '../core/utils/coupons.dart';
 
@@ -166,25 +166,137 @@ class _StorePageState extends State<StorePage> {
     // Un día de margen a cada lado: el negocio puede estar en otra zona (0.16.9)
     final from = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1));
     final booking = await BookingService.instance
-        .get(slug, from: from, to: from.add(const Duration(days: 17)), branchId: _branchId);
+        .get(slug, from: from, to: from.add(const Duration(days: 33)), branchId: _branchId);
     if (mounted) setState(() => _booking = booking);
   }
 
-  Future<void> _openBooking(PublicStore store) async {
+  /// «Reservar cita» (0.18.15): una página propia, con los colores de la tienda
+  Future<void> _openBooking(PublicStore store, {String? serviceId}) async {
     final booking = _booking;
     if (booking == null) return;
     if (widget.bookingPreview) {
       AppToast.showInfo(context, 'Así ven tus clientes «Reservar cita». En la vista previa no se crean citas.');
       return;
     }
-    await AppSidePanel.show<void>(
-      context: _themed ?? context,
-      title: 'Reservar una cita',
-      // Con sedes, la cita es de la sede que se mira (0.18.13)
-      subtitle: store.hasBranches ? '${store.businessName} · ${store.branchOf(_branchId).name}' : store.businessName,
-      builder: (_) => BookingPanel(store: store, booking: booking),
-    );
+    final themed = _themed ?? context;
+    final theme = Theme.of(themed);
+    final branchId = _branchId;
+    Future<PublicBooking?> reload() {
+      final now = DateTime.now();
+      final from = DateTime(now.year, now.month, now.day).subtract(const Duration(days: 1));
+      final days = (_booking?.rules?.maxDays ?? 30) + 3;
+      return BookingService.instance.get(store.slug, from: from, to: from.add(Duration(days: days)), branchId: branchId);
+    }
+
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => Theme(
+        data: theme,
+        child: BookingPage(
+          store: store,
+          booking: booking,
+          reload: reload,
+          serviceId: serviceId,
+          // Con sedes, la cita es de la sede que se mira (0.18.13)
+          subtitle: store.hasBranches ? '${store.businessName} · ${store.branchOf(branchId).name}' : null,
+        ),
+      ),
+    ));
     _loadBooking(store.slug);
+  }
+
+  /// Pestaña «Servicios» (true) o «Productos» cuando la tienda tiene los dos (0.18.15)
+  bool _servicesTab = true;
+
+  bool get _hasServices => _booking?.services.isNotEmpty ?? false;
+
+  /// ¿Se muestran los productos? Con servicios, solo en su pestaña (y si hay productos)
+  bool _productsShown(PublicStore store) => !_hasServices || (!_servicesTab && store.products.isNotEmpty);
+
+  /// Los servicios como tarjetas con «Reservar» (0.18.15, boceto aprobado)
+  List<Widget> _servicesSlivers(PublicStore store, double side) {
+    final b = _booking;
+    if (b == null || b.services.isEmpty) return const [];
+    final c = context.colors;
+    final both = store.products.isNotEmpty;
+    final address = store.shownAddress;
+    return [
+      if (both)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(side, AppSpace.lg, side, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(value: true, label: Text('Servicios'), icon: Icon(Icons.content_cut, size: 18)),
+                  ButtonSegment(value: false, label: Text('Productos'), icon: Icon(Icons.shopping_bag_outlined, size: 18)),
+                ],
+                selected: {_servicesTab},
+                onSelectionChanged: (v) => setState(() => _servicesTab = v.first),
+              ),
+            ),
+          ),
+        ),
+      if (!both || _servicesTab) ...[
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(side, AppSpace.lg, side, 0),
+            child: Row(children: [
+              Expanded(child: Text('Servicios', style: AppText.title(context))),
+              if (address != null)
+                TextButton.icon(
+                  onPressed: () => launchUrl(PublicStore.mapsUrl(address, businessName: store.businessName),
+                      mode: LaunchMode.externalApplication, webOnlyWindowName: '_blank'),
+                  icon: const Icon(Icons.place_outlined, size: 18),
+                  label: const Text('Cómo llegar'),
+                ),
+            ]),
+          ),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(side, AppSpace.sm, side, AppSpace.lg),
+          sliver: SliverGrid(
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 380,
+              mainAxisExtent: 128,
+              crossAxisSpacing: AppSpace.md,
+              mainAxisSpacing: AppSpace.md,
+            ),
+            delegate: SliverChildListDelegate([
+              for (final s in b.services)
+                Container(
+                  padding: const EdgeInsets.all(AppSpace.md),
+                  decoration: BoxDecoration(
+                    color: c.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.card),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: AppText.body(context, weight: FontWeight.w700, color: c.ink)),
+                    Text('${s.durationMin} min', style: AppText.small(context)),
+                    const Spacer(),
+                    Row(children: [
+                      Expanded(
+                        child: Text(
+                          s.fromPrice != null
+                              ? 'desde ${CurrencyFormatter.formatIn(s.fromPrice!, store.currency)}'
+                              : CurrencyFormatter.formatIn(s.price, store.currency),
+                          style: AppText.body(context, weight: FontWeight.w700, color: c.accent),
+                        ),
+                      ),
+                      FilledButton.tonal(
+                        onPressed: () => _openBooking(store, serviceId: s.id),
+                        child: const Text('Reservar'),
+                      ),
+                    ]),
+                  ]),
+                ),
+            ]),
+          ),
+        ),
+      ],
+    ];
   }
 
   /// «Reservar cita» (solo si el negocio recibe reservas)
@@ -542,6 +654,8 @@ class _StorePageState extends State<StorePage> {
                 child: _coverImage(c, store, height: width > 700 ? 220 : 140),
               ),
             ),
+          ..._servicesSlivers(store, side),
+          if (_productsShown(store)) ...[
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(side, AppSpace.lg, side, 0),
@@ -571,6 +685,7 @@ class _StorePageState extends State<StorePage> {
               ),
             ),
           ..._grid(context, store, visible, side, minWidth: 180, extent: 300 + _optionsExtra(store), fashion: false),
+          ],
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty)),
         ],
       ),
@@ -731,6 +846,8 @@ class _StorePageState extends State<StorePage> {
                 child: Text(store.welcome!, style: AppText.body(context, color: c.inkMuted)),
               ),
             ),
+          ..._servicesSlivers(store, side),
+          if (_productsShown(store)) ...[
           SliverToBoxAdapter(
             child: Padding(padding: EdgeInsets.fromLTRB(side, AppSpace.md, side, 0), child: _searchField()),
           ),
@@ -778,6 +895,7 @@ class _StorePageState extends State<StorePage> {
               },
             ),
           ),
+          ],
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty)),
         ],
       ),
@@ -865,6 +983,8 @@ class _StorePageState extends State<StorePage> {
               ),
             ),
           ),
+          ..._servicesSlivers(store, side),
+          if (_productsShown(store)) ...[
           if (visible.isEmpty) ..._grid(context, store, visible, side, minWidth: 180, extent: 300, fashion: false),
           if (featured.isNotEmpty) ...[
             SliverToBoxAdapter(child: section('Recomendados')),
@@ -873,6 +993,7 @@ class _StorePageState extends State<StorePage> {
           for (final e in sections.entries) ...[
             SliverToBoxAdapter(child: section(e.key)),
             SliverList.list(children: [for (final p in e.value) dish(p)]),
+          ],
           ],
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty)),
         ],
@@ -929,6 +1050,8 @@ class _StorePageState extends State<StorePage> {
                 child: _coverImage(c, store, height: width > 700 ? 320 : 200),
               ),
             ),
+          ..._servicesSlivers(store, side),
+          if (_productsShown(store)) ...[
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.fromLTRB(side, 0, side, 0),
@@ -949,6 +1072,7 @@ class _StorePageState extends State<StorePage> {
             ),
           SliverToBoxAdapter(child: SizedBox(height: hero == null ? AppSpace.md : AppSpace.lg)),
           ..._grid(context, store, rest, side, minWidth: width > 600 ? 240 : 150, extent: (width > 600 ? 400 : 320) + _optionsExtra(store), fashion: false),
+          ],
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty)),
         ],
       ),

@@ -83,7 +83,7 @@ class BranchPickerSheet {
     }
   }
 
-  /// Elegir la sede donde trabaja una persona (trasladar): Equipo y Servicios › Empleados
+  /// Elegir la sede donde trabaja una persona (trasladar): Equipo y Servicios › Equipo
   /// usan esta misma ventana. Devuelve la sede elegida (null = Principal) en un
   /// registro, o null si se canceló o se eligió la misma. [notes]: avisos antes de guardar.
   static Future<({String? id})?> chooseWorkplace(BuildContext context,

@@ -1,13 +1,51 @@
 import 'dart:convert';
 
-/// Un turno: de [start] a [end], en minutos desde la medianoche (8:00 a. m. = 480)
+/// Un turno: de [start] a [end], en minutos desde la medianoche (8:00 a. m. = 480).
+/// Puede tener un descanso (almuerzo, 0.18.15) de [breakStart] a [breakEnd].
 class ShiftTime {
   final int start;
   final int end;
+  final int? breakStart;
+  final int? breakEnd;
 
-  const ShiftTime(this.start, this.end);
+  const ShiftTime(this.start, this.end, {this.breakStart, this.breakEnd});
+
+  bool get hasBreak => breakStart != null && breakEnd != null && breakStart! < breakEnd!;
 
   bool contains(int minute) => minute >= start && minute < end;
+
+  /// ¿Algo de [from] a [to] (minutos del día) cabe en el turno sin tocar el descanso?
+  bool fits(int from, int to) {
+    if (from < start || to > end) return false;
+    if (hasBreak && from < breakEnd! && to > breakStart!) return false;
+    return true;
+  }
+
+  /// El mismo turno con otro descanso (null = sin descanso)
+  ShiftTime withBreak(int? from, int? to) => ShiftTime(start, end, breakStart: from, breakEnd: to);
+
+  /// Another entry or exit time, keeping the lunch. Null if the exit is not after the
+  /// entry or the lunch would fall outside the shift.
+  ShiftTime? moved({int? start, int? end}) {
+    final next = ShiftTime(start ?? this.start, end ?? this.end, breakStart: breakStart, breakEnd: breakEnd);
+    if (next.end <= next.start) return null;
+    if (next.hasBreak && (next.breakStart! < next.start || next.breakEnd! > next.end)) return null;
+    return next;
+  }
+
+  /// The same shift with lunch from [from] to [to] (both null = no lunch). Null if the
+  /// lunch does not end after it starts or falls outside the shift.
+  ShiftTime? withLunch(int? from, int? to) {
+    if (from == null || to == null) return ShiftTime(start, end);
+    if (to <= from || from < start || to > end) return null;
+    return withBreak(from, to);
+  }
+
+  /// One hour of lunch from 12:00 p. m. (or from the entry, if later); null if it does not fit
+  ShiftTime? get suggestedLunch {
+    final from = start > 720 ? start : 720;
+    return withLunch(from, from + 60);
+  }
 
   static String clock(int minutes) {
     final h24 = minutes ~/ 60, m = minutes % 60;
@@ -15,13 +53,17 @@ class ShiftTime {
     return '$h:${m.toString().padLeft(2, '0')} ${h24 < 12 ? 'a. m.' : 'p. m.'}';
   }
 
-  String get label => '${clock(start)} – ${clock(end)}';
+  String get label =>
+      '${clock(start)} – ${clock(end)}${hasBreak ? ' (almuerzo ${clock(breakStart!)} – ${clock(breakEnd!)})' : ''}';
+
+  List<int> toJson() => [start, end, if (hasBreak) ...[breakStart!, breakEnd!]];
 
   @override
-  bool operator ==(Object other) => other is ShiftTime && other.start == start && other.end == end;
+  bool operator ==(Object other) =>
+      other is ShiftTime && other.start == start && other.end == end && other.breakStart == breakStart && other.breakEnd == breakEnd;
 
   @override
-  int get hashCode => Object.hash(start, end);
+  int get hashCode => Object.hash(start, end, breakStart, breakEnd);
 }
 
 /// Cómo está un empleado frente a su turno en un momento
@@ -90,7 +132,9 @@ class WorkSchedule {
     return keys.map((d) => '${dayNames[d - 1]} ${days[d]!.label}').join(' · ');
   }
 
-  String encode() => jsonEncode({for (final e in days.entries) '${e.key}': [e.value.start, e.value.end]});
+  /// Cada día: [inicio, fin] o, con almuerzo, [inicio, fin, inicio_almuerzo, fin_almuerzo]
+  /// (las apps viejas leen solo los dos primeros números)
+  String encode() => jsonEncode({for (final e in days.entries) '${e.key}': e.value.toJson()});
 
   static WorkSchedule? decode(String? raw) {
     if (raw == null || raw.trim().isEmpty) return null;
@@ -99,7 +143,8 @@ class WorkSchedule {
       final days = <int, ShiftTime>{};
       for (final e in map.entries) {
         final v = e.value as List;
-        days[int.parse(e.key)] = ShiftTime((v[0] as num).toInt(), (v[1] as num).toInt());
+        days[int.parse(e.key)] = ShiftTime((v[0] as num).toInt(), (v[1] as num).toInt(),
+            breakStart: v.length >= 4 ? (v[2] as num).toInt() : null, breakEnd: v.length >= 4 ? (v[3] as num).toInt() : null);
       }
       return WorkSchedule(days);
     } catch (_) {

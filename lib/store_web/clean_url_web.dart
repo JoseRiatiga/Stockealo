@@ -38,3 +38,22 @@ void saveStoreBranch(String slug, String branchId) {
     web.window.localStorage.setItem('store_branch_$slug', branchId);
   } catch (_) {}
 }
+
+/// Nombre y celular de quien reserva (0.18.15): se recuerdan en este navegador para la
+/// próxima cita. Sirven para cualquier tienda: es la misma persona.
+({String name, String phone})? savedCustomer() {
+  try {
+    final raw = web.window.localStorage.getItem('store_customer');
+    if (raw == null || !raw.contains('\n')) return null;
+    final parts = raw.split('\n');
+    return (name: parts[0], phone: parts[1]);
+  } catch (_) {
+    return null;
+  }
+}
+
+void saveCustomer(String name, String phone) {
+  try {
+    web.window.localStorage.setItem('store_customer', '${name.trim()}\n${phone.trim()}');
+  } catch (_) {}
+}

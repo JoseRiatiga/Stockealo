@@ -137,7 +137,7 @@ class _ReceiveSheetState extends State<ReceiveSheet> {
           if (!_t.kindsRequired || s.offeredFor(_kind)) s,
       ];
 
-  double _price(ShopService s) => s.priceFor(_t.usesVehicleKinds ? _kind : null) ?? s.price;
+  double _price(ShopService s) => ServicesRepository.linePrice(s, _t.usesVehicleKinds ? _kind : null);
 
   /// Lo de la línea: en la lavandería, precio por kilo × kilos
   double _lineTotal(ShopService s) => _t.byWeight ? _price(s) * _kgOf(s.id) : _price(s);

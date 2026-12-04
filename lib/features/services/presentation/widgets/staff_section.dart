@@ -75,7 +75,7 @@ class _StaffSectionState extends State<StaffSection> {
               ),
           ],
         ),
-        Text('No necesitan cuenta en la app. Qué servicios hace cada una se elige en Servicios › Catálogo y precios.',
+        Text('No necesitan cuenta en la app. Qué servicios hace cada una se elige en Servicios › Más › Catálogo y precios.',
             style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
         const SizedBox(height: AppSpace.sm),
         if (_staff.isEmpty)
@@ -131,7 +131,7 @@ class _StaffSectionState extends State<StaffSection> {
 }
 
 /// LA hoja para agregar o editar a una persona que hace los servicios. Se abre
-/// desde Ajustes › Equipo y desde Servicios › Empleados (la misma, sin copias).
+/// desde Ajustes › Equipo y desde Servicios › Equipo (la misma, sin copias).
 class StaffEditor extends StatefulWidget {
   final Business business;
   final StaffMember? person;
@@ -188,9 +188,10 @@ class _StaffEditorState extends State<StaffEditor> {
     final picked = await ScheduleEditor.show(
       context,
       title: 'Horario propio',
-      subtitle: 'Reemplaza al horario del negocio solo para esta persona.',
+      subtitle: 'Reemplaza al horario del negocio solo para esta persona. Con almuerzo, la tienda no ofrece esas horas.',
       initial: _schedule,
       removeLabel: 'Usar el horario del negocio',
+      lunch: true,
     );
     if (picked != null && mounted) setState(() => _schedule = picked.isEmpty ? null : picked);
   }

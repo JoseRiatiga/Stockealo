@@ -21,7 +21,17 @@ class AppointmentsRepository {
   /// Quién avisa de una reserva nueva (la conecta la navegación de la app)
   static void Function(Appointment booking)? onNewBooking;
 
+  /// Estados con que llega una reserva de la tienda: «Por confirmar» o, con «Confirmar las
+  /// reservas automáticamente» (0.18.15), «Confirmada»
+  static const onlineStatuses = [Appointment.pending, Appointment.confirmed];
+
+  /// ¿Se avisa de esta reserva al bajarla? Las por confirmar siempre (hay que hacer algo);
+  /// las confirmadas solo si todavía no pasan
+  static bool alertsFor(Appointment a, {DateTime? now}) =>
+      a.status == Appointment.pending || (a.status == Appointment.confirmed && a.startsAt.isAfter(now ?? appNow()));
+
   /// Baja las reservas en línea nuevas y avisa de cada una. Sin conexión no hace nada.
+  /// Solo las de un día atrás en adelante: las confirmadas viejas no se acumulan.
   Future<int> pullOnline(String businessId) async {
     final client = SupabaseService.instance.client;
     if (client == null || client.auth.currentSession == null) return 0;
@@ -31,7 +41,8 @@ class AppointmentsRepository {
           .select()
           .eq('business_id', businessId)
           .eq('source', Appointment.sourceOnline)
-          .eq('status', Appointment.pending);
+          .inFilter('status', onlineStatuses)
+          .gte('starts_at', DateTime.now().toUtc().subtract(const Duration(days: 1)).toIso8601String());
       final db = await _db.database;
       var added = 0;
       for (final raw in rows) {
@@ -40,7 +51,7 @@ class AppointmentsRepository {
         if (exists.isNotEmpty) continue;
         await db.insert('appointments', a.toMap(), conflictAlgorithm: ConflictAlgorithm.ignore);
         // Avisa solo de las reservas de la sede elegida (o de todas con «Todas las sedes»)
-        if (BranchRepository.instance.viewAll.value || a.branchId == BranchRepository.active) {
+        if (alertsFor(a) && (BranchRepository.instance.viewAll.value || a.branchId == BranchRepository.active)) {
           onNewBooking?.call(a);
           added++;
         }
@@ -116,18 +127,40 @@ class AppointmentsRepository {
     return updated;
   }
 
-  /// Llegó el cliente: la cita se vuelve una orden en el tablero, con sus servicios
-  Future<WorkOrder> arrive(Appointment a, {DateTime? now}) async {
-    final services = ServicesRepository.instance;
-    final all = await services.servicesHere(a.businessId);
-    final lines = [
+  /// La cita con otros servicios (0.18.15): nombres y duración recalculados. Sin
+  /// servicios queda «Sin definir» y conserva el tiempo apartado.
+  static Appointment withServices(Appointment a, List<ShopService> chosen) => chosen.isEmpty
+      ? a.copyWith(serviceIds: const [], serviceNames: '')
+      : a.copyWith(
+          serviceIds: [for (final s in chosen) s.id],
+          serviceNames: chosen.map((s) => s.name).join(', '),
+          durationMin: chosen.fold<int>(0, (t, s) => t + (s.durationMin ?? 30)),
+        );
+
+  /// Los servicios de la cita que siguen en el catálogo de esta sede
+  Future<List<ShopService>> servicesOf(Appointment a) async {
+    final all = await ServicesRepository.instance.servicesHere(a.businessId);
+    return [
       for (final id in a.serviceIds)
-        for (final s in all.where((s) => s.id == id))
-          WorkOrderLine(serviceId: s.id, name: s.name, price: s.priceFor(null) ?? s.price, commissionPct: s.commissionPct),
+        for (final s in all.where((s) => s.id == id)) s,
     ];
-    if (lines.isEmpty) throw StateError('La cita no tiene servicios del catálogo. Agrégalos antes de pasarla al tablero.');
-    final order = await services.createOrder(
+  }
+
+  /// Llegó el cliente: la cita se vuelve una orden en el tablero, con sus servicios.
+  /// [services] y [kind] (0.18.15): los que se eligen en el local al llegar (una cita
+  /// «Sin definir», o el largo del cabello en el salón).
+  Future<WorkOrder> arrive(Appointment a, {List<ShopService>? services, String? kind, DateTime? now}) async {
+    final repo = ServicesRepository.instance;
+    final chosen = services ?? await servicesOf(a);
+    final lines = [
+      for (final s in chosen)
+        WorkOrderLine(serviceId: s.id, name: s.name, price: ServicesRepository.linePrice(s, kind), commissionPct: s.commissionPct),
+    ];
+    if (lines.isEmpty) throw StateError('La cita no tiene servicios del catálogo. Elígelos para pasarla al tablero.');
+    final arrived = services == null ? a : withServices(a, services);
+    final order = await repo.createOrder(
       businessId: a.businessId,
+      vehicleKind: kind,
       lines: lines,
       customerName: a.customerName,
       customerPhone: a.customerPhone,
@@ -135,7 +168,7 @@ class AppointmentsRepository {
           '${(a.notes ?? '').isEmpty ? '' : ' · ${a.notes}'}',
       now: now,
     );
-    await save(a.copyWith(status: Appointment.arrived, workOrderId: order.id));
+    await save(arrived.copyWith(status: Appointment.arrived, workOrderId: order.id));
     return order;
   }
 

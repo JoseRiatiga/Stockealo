@@ -27,6 +27,9 @@ import '../../../../store_web/store_page.dart';
 import '../../../products/data/product_repository.dart';
 import '../../../../core/services/maintenance_service.dart';
 import '../../../services/models/work_schedule.dart';
+import '../../../services/data/services_repository.dart';
+import '../../data/booking_service.dart';
+import '../widgets/booking_settings_sheet.dart';
 import '../../../../core/design/app_time_picker.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../products/data/product_templates.dart';
@@ -96,6 +99,11 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
   bool _savingAddress = false;
   bool _locating = false;
 
+  /// Reservas en línea (0.18.15): sus ajustes y si hay algún horario (negocio o empleado)
+  BookingRules? _booking;
+  bool _hasSchedule = true;
+  bool _savingBooking = false;
+
   @override
   void initState() {
     super.initState();
@@ -154,10 +162,71 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
         _hashtagsController.text = _look.hashtags.join(' ');
         _cleanSignature = _signature;
       });
+      if (saved != null && ProService.instance.status.value.services) await _loadBooking();
     } catch (e) {
       if (mounted) setState(() => _loadError = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Horarios (del equipo) y ajustes de reservas (de la nube); si la nube falla, la
+  /// tienda se sigue editando igual. Devuelve el motivo si no se pudieron leer los ajustes.
+  Future<String?> _loadBooking() async {
+    final repo = ServicesRepository.instance;
+    final business = await repo.globalSchedule(widget.business.id);
+    final staff = await repo.getStaff(widget.business.id, where: StaffWhere.all);
+    if (mounted) {
+      setState(() =>
+          _hasSchedule = BookingRules.anySchedule(business, [for (final s in staff) WorkSchedule.decode(s.schedule)]));
+    }
+    try {
+      final rules = await BookingService.instance.mine(widget.business.id);
+      if (mounted) setState(() => _booking = rules);
+      return rules == null ? 'Primero publica tu tienda.' : null;
+    } on BookingException catch (e) {
+      return e.message;
+    } catch (e) {
+      debugPrint('Reservas: $e');
+      return 'No se pudieron leer las reservas. Revisa tu conexión e inténtalo de nuevo.';
+    }
+  }
+
+  Future<void> _editBooking() async {
+    if (_saved == null) {
+      AppToast.showWarning(context, 'Primero publica tu tienda.');
+      return;
+    }
+    // Sin los ajustes reales no se abre: guardar los de fábrica pisaría los del negocio
+    final error = await _loadBooking();
+    if (!mounted) return;
+    final current = _booking;
+    if (error != null || current == null) {
+      AppToast.showError(context, error ?? 'No se pudieron leer las reservas.');
+      return;
+    }
+    final picked = await BookingSettingsSheet.show(context, initial: current, hasSchedule: _hasSchedule);
+    if (picked == null || !mounted) return;
+    if (!_hasSchedule) {
+      final ok = await AppDialog.confirm(
+        context: context,
+        title: '¿Guardar sin horario?',
+        message: 'La tienda no ofrecerá horas para reservar hasta que pongas el horario del negocio o de tus empleados '
+            'en Servicios › Equipo.',
+        confirmText: 'Guardar igual',
+      );
+      if (!ok || !mounted) return;
+    }
+    setState(() => _savingBooking = true);
+    try {
+      final saved = await BookingService.instance.saveMine(widget.business.id, picked);
+      if (!mounted) return;
+      setState(() => _booking = saved);
+      AppToast.showSuccess(context, 'Reservas guardadas.');
+    } on BookingException catch (e) {
+      if (mounted) AppToast.showError(context, e.message);
+    } finally {
+      if (mounted) setState(() => _savingBooking = false);
     }
   }
 
@@ -459,16 +528,22 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
               trailing: const Icon(Icons.chevron_right),
               onTap: _editSchedule,
             ),
-            // De dónde salen las horas de las reservas (0.18.14): antes no se decía en ningún lado
+            // Reservas en línea (0.18.15): confirmar solas, anticipación, límite y el tiempo
+            // de «Lo decido en el local». Sin ningún horario se avisa: la tienda no ofrece horas.
             if (ProService.instance.status.value.services)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.event_available_outlined),
-                title: Text('Horas de las reservas en línea', style: AppText.body(context)),
+                leading: Icon(_hasSchedule ? Icons.event_available_outlined : Icons.warning_amber_outlined,
+                    color: _hasSchedule ? null : c.warning),
+                title: Text('Reservas en línea', style: AppText.body(context)),
                 subtitle: Text(
-                  _bookingHoursText(WorkSchedule.decode(widget.business.servicesSchedule)),
-                  style: AppText.small(context),
+                  _bookingText(),
+                  style: AppText.small(context, color: _hasSchedule ? null : c.warning),
                 ),
+                trailing: _savingBooking
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.chevron_right),
+                onTap: _savingBooking ? null : _editBooking,
               ),
           ],
         ),
@@ -828,9 +903,14 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
       ];
 
   /// Las reservas usan el horario del negocio de Servicios (o el propio de cada empleado)
-  static String _bookingHoursText(WorkSchedule? schedule) => schedule == null || schedule.isEmpty
-      ? 'Sin horario: hoy se ofrecen todos los días de 8:00 a. m. a 6:00 p. m. Ponlo en Servicios › Empleados › Horario del negocio.'
-      : '${schedule.describe()}. Se cambia en Servicios › Empleados › Horario del negocio.';
+  /// Resumen de las reservas; las horas salen del horario de cada empleado (o del negocio)
+  String _bookingText() {
+    if (_saved == null) return 'Publica tu tienda para recibir citas.';
+    if (!_hasSchedule) {
+      return 'Sin horario: pon el del negocio o el de tus empleados en Servicios › Equipo para que la tienda ofrezca horas.';
+    }
+    return '${(_booking ?? const BookingRules()).summary}. Las horas salen del horario de cada empleado.';
+  }
 
   /// Barra fija de abajo (0.18.10): «Vista previa» y «Guardar cambios», siempre a la vista
   Widget _bottomBar(StockealoColors c) => Container(

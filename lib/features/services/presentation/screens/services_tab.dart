@@ -15,17 +15,20 @@ import '../widgets/catalog_view.dart';
 import '../widgets/commissions_view.dart';
 import '../widgets/history_view.dart';
 import '../widgets/messages_view.dart';
-import '../../../../core/design/filter_tabs.dart';
 import '../../../../core/design/status_pill.dart';
 import '../widgets/agenda_view.dart';
 import '../../../pro/data/pro_service.dart';
 import '../../../../core/permissions/permissions.dart';
+import '../../../cash/data/cash_register_repository.dart';
+import '../../../../core/services/data_events.dart';
+import '../widgets/services_actions.dart';
 
 /// Secciones de la pestaña Servicios
 enum ServicesSection {
   board('Tablero', Icons.view_kanban_outlined),
   agenda('Agenda', Icons.event_outlined),
-  employees('Empleados', Icons.badge_outlined),
+  // «Equipo» en el rediseño 0.18.15 (boceto): asistencia, horarios y quién hace qué
+  employees('Equipo', Icons.badge_outlined),
   history('Historial', Icons.history_outlined),
   commissions('Comisiones', Icons.payments_outlined),
   catalog('Catálogo y precios', Icons.sell_outlined),
@@ -35,11 +38,14 @@ enum ServicesSection {
   final IconData icon;
 
   const ServicesSection(this.label, this.icon);
+
+  /// Las tres a la vista (boceto 0.18.15); las demás van en «Más»
+  static const main = [board, agenda, employees];
 }
 
 /// Pestaña Servicios (Pro Servicios). La primera vez el negocio elige su tipo y
-/// recibe la plantilla; después: Tablero, Empleados, Historial y Catálogo.
-/// Los empleados se agregan en Empleados (o en Ajustes › Equipo, la misma hoja).
+/// recibe la plantilla; después: Tablero, Agenda y Equipo, y lo demás en «Más».
+/// Los empleados se agregan en Equipo (o en Ajustes › Equipo, la misma hoja).
 class ServicesTab extends StatefulWidget {
   final Business? business;
   final String userRole;
@@ -56,6 +62,10 @@ class ServicesTab extends StatefulWidget {
 class _ServicesTabState extends State<ServicesTab> {
   ServicesSection _section = ServicesSection.board;
   bool _migrating = false;
+  final _actions = ServicesActions();
+
+  /// «Caja abierta» o «Caja cerrada» en el encabezado (null = todavía no se sabe)
+  bool? _cashOpen;
 
   bool get _canConfigure => Permissions.can(widget.userRole, Perm.servicesSetup);
   bool get _canCommissions => Permissions.can(widget.userRole, Perm.allCommissions);
@@ -64,6 +74,29 @@ class _ServicesTabState extends State<ServicesTab> {
   void initState() {
     super.initState();
     _migrateIfLegacy();
+    _loadCash();
+    BranchRepository.instance.addListener(_loadCash);
+    // The tab lives in an IndexedStack: opening or closing the cash elsewhere must refresh the line
+    DataEvents.instance.cashVersion.addListener(_loadCash);
+  }
+
+  @override
+  void dispose() {
+    BranchRepository.instance.removeListener(_loadCash);
+    DataEvents.instance.cashVersion.removeListener(_loadCash);
+    _actions.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadCash() async {
+    final b = widget.business;
+    if (b == null) return;
+    try {
+      final open = await CashRegisterRepository.instance.getOpenSession(b.id, branchId: BranchRepository.active);
+      if (mounted) setState(() => _cashOpen = open != null);
+    } catch (_) {
+      if (mounted) setState(() => _cashOpen = null);
+    }
   }
 
   @override
@@ -72,6 +105,7 @@ class _ServicesTabState extends State<ServicesTab> {
     if (oldWidget.business?.id != widget.business?.id) {
       _section = ServicesSection.board;
       _migrateIfLegacy();
+      _loadCash();
     }
   }
 
@@ -110,25 +144,14 @@ class _ServicesTabState extends State<ServicesTab> {
           s,
     ];
 
+    final phone = MediaQuery.sizeOf(context).width < 720;
+    final showActions = !BranchRepository.instance.viewAll.value;
     return Scaffold(
       backgroundColor: c.paper,
+      bottomNavigationBar: phone && showActions ? _bottomActions(template) : null,
       body: Column(
         children: [
-          ContentWidth(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.lg, AppSpace.sm),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                // Las secciones con las mismas pestañas del resto de la app (re-diseño 0.13.4)
-                child: FilterTabs<ServicesSection>(
-                  options: {for (final s in sections) s: s.label},
-                  value: _section,
-                  onChanged: (s) => setState(() => _section = s),
-                  wrap: true,
-                ),
-              ),
-            ),
-          ),
+          _header(b, template, sections, phone: phone, showActions: showActions),
           Expanded(
             // Servicios por sede (0.18.13): al cambiar de sede (o «Todas las sedes») cada
             // sección se vuelve a cargar con lo de esa sede
@@ -155,11 +178,13 @@ class _ServicesTabState extends State<ServicesTab> {
                   key: ValueKey('board-${b.id}-$at'),
                   business: b,
                   template: template,
+                  actions: _actions,
                   onOpenAttendance: () => setState(() => _section = ServicesSection.employees),
                 ),
               ServicesSection.agenda => AgendaView(
                   key: ValueKey('agenda-${b.id}-$at'),
                   business: b,
+                  actions: _actions,
                   onOpenBoard: () => setState(() => _section = ServicesSection.board),
                 ),
               ServicesSection.employees => EmployeesView(
@@ -177,6 +202,124 @@ class _ServicesTabState extends State<ServicesTab> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Los botones principales de la sección (boceto 0.18.15): en el Tablero «+ Recibir
+  /// cliente»; en la Agenda «Llegó sin cita» y «+ Nueva cita». Las demás no tienen.
+  List<(String, bool, VoidCallback)> _primary(ServiceTemplate t) => switch (_section) {
+        ServicesSection.board => [('+ Recibir ${t.unit.toLowerCase()}', true, () => _actions.send(ServicesAction.receive))],
+        ServicesSection.agenda => [
+            ('Llegó sin cita', false, _walkIn),
+            ('+ Nueva cita', true, () => _actions.send(ServicesAction.newAppointment)),
+          ],
+        _ => const [],
+      };
+
+  /// Llegó sin cita: se recibe en el tablero, como cualquier cliente
+  void _walkIn() {
+    setState(() => _section = ServicesSection.board);
+    _actions.send(ServicesAction.receive);
+  }
+
+  Widget _button((String, bool, VoidCallback) b, {bool expand = false}) {
+    final (label, main, onTap) = b;
+    final style = expand ? const ButtonStyle(minimumSize: WidgetStatePropertyAll(Size.fromHeight(52))) : null;
+    return main
+        ? FilledButton(onPressed: onTap, style: style, child: Text(label))
+        : OutlinedButton(onPressed: onTap, style: style, child: Text(label));
+  }
+
+  /// «Más»: Historial, Comisiones, Catálogo y precios y Mensajes, debajo del chip
+  Future<void> _openMore(BuildContext chip, List<ServicesSection> more) async {
+    final box = chip.findRenderObject() as RenderBox;
+    final overlay = Overlay.of(chip).context.findRenderObject() as RenderBox;
+    final at = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
+    final picked = await showMenu<ServicesSection>(
+      context: chip,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, 0),
+      items: [
+        for (final s in more)
+          PopupMenuItem(value: s, child: Text(s.label)),
+      ],
+    );
+    if (picked != null && mounted) setState(() => _section = picked);
+  }
+
+  /// Celular: el botón principal abajo, siempre a la mano
+  Widget? _bottomActions(ServiceTemplate t) {
+    final c = context.colors;
+    final buttons = _primary(t);
+    if (buttons.isEmpty) return null;
+    return Container(
+      decoration: BoxDecoration(color: c.surface, border: Border(top: BorderSide(color: c.line))),
+      // A la derecha queda el muñequito de Stocky
+      padding: EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg + 72, AppSpace.sm + MediaQuery.paddingOf(context).bottom),
+      child: Row(
+        children: [
+          for (var i = 0; i < buttons.length; i++) ...[
+            if (i > 0) const SizedBox(width: AppSpace.sm),
+            Expanded(flex: buttons[i].$2 ? 13 : 10, child: _button(buttons[i], expand: true)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// «BARBERÍA · Principal · Caja abierta», las pestañas y «Más»; en el computador los
+  /// botones principales van arriba a la derecha
+  Widget _header(Business b, ServiceTemplate t, List<ServicesSection> sections, {required bool phone, required bool showActions}) {
+    final c = context.colors;
+    final branches = BranchRepository.instance;
+    final line = [
+      b.name.toUpperCase(),
+      if (branches.hasBranches) branches.viewAll.value ? 'Todas las sedes' : branches.nameOf(BranchRepository.active),
+      if (_cashOpen != null) _cashOpen! ? 'Caja abierta' : 'Caja cerrada',
+    ].join(' · ');
+    final more = [for (final s in sections) if (!ServicesSection.main.contains(s)) s];
+    final inMore = more.contains(_section);
+    final tabs = Wrap(
+      spacing: AppSpace.xs,
+      runSpacing: AppSpace.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (final s in ServicesSection.main)
+          if (sections.contains(s))
+            ChoiceChip(label: Text(s.label), selected: _section == s, onSelected: (_) => setState(() => _section = s)),
+        if (more.isNotEmpty)
+          Builder(
+            builder: (chip) => ChoiceChip(
+              label: Text(inMore ? 'Más: ${_section.label}' : 'Más'),
+              avatar: const Icon(Icons.expand_more, size: 18),
+              showCheckmark: false,
+              selected: inMore,
+              tooltip: 'Más secciones',
+              onSelected: (_) => _openMore(chip, more),
+            ),
+          ),
+      ],
+    );
+    final buttons = showActions && !phone ? _primary(t) : const <(String, bool, VoidCallback)>[];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.lg, AppSpace.sm),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1400),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(line, style: AppText.small(context, color: c.inkMuted, weight: FontWeight.w600)),
+              const SizedBox(height: AppSpace.sm),
+              Row(
+                children: [
+                  Expanded(child: Align(alignment: Alignment.centerLeft, child: tabs)),
+                  for (final btn in buttons) ...[const SizedBox(width: AppSpace.sm), _button(btn)],
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

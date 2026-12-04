@@ -12,6 +12,9 @@ import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/cash/models/cash_session.dart';
 import 'package:stockealo/features/cash/presentation/screens/cash_register_screen.dart';
+import 'package:stockealo/features/sales/data/sales_repository.dart';
+import 'package:stockealo/features/suppliers/data/supplier_repository.dart';
+import 'package:stockealo/features/suppliers/models/purchase.dart';
 
 /// Arqueo de caja mejorado (0.12.0): movimientos, propinas, mercancía de contado,
 /// cierre por forma de pago, nota obligatoria si no cuadra y comprobante
@@ -185,6 +188,53 @@ void main() {
     await repo.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana');
     expect(await isCashClosedFor(business), isFalse);
     await repo.requireOpen(businessId);
+  });
+
+  // 0.18.15: un cliente preguntó por el arqueo; dos casos dejaban plata «sobrando»
+  test('abono a un proveedor con plata de la caja: sale de la caja como «Proveedor»', () async {
+    final session = await repo.openSession(businessId: businessId, openingAmount: 100000, openedBy: 'Ana', now: opened);
+    final at = opened.add(const Duration(hours: 1));
+    final credit = Purchase(
+      id: 'p-credit', businessId: businessId, supplierName: 'Distribuidora', date: opened.subtract(const Duration(days: 3)),
+      items: const [PurchaseItem(productId: 'x', productName: 'Arroz', quantity: 10, unitCost: 6000)],
+      paymentTerms: 'CREDITO', isPaid: false, createdAt: opened.subtract(const Duration(days: 3)),
+    );
+    final db = await appDb.database;
+    await db.insert('purchases', credit.toMap());
+    final suppliers = SupplierRepository.instance;
+
+    final paid = await suppliers.addPayment(credit, 40000, date: at, fromCash: session);
+    expect(paid.balance, 20000);
+    final s = await repo.summarize(session, until: opened.add(const Duration(hours: 2)));
+    expect(s.exits, 40000);
+    expect(s.expected, 60000, reason: 'el abono salió de la caja');
+    final moves = await repo.movements(session);
+    expect(moves.single.reason, 'PROVEEDOR');
+    expect(moves.single.note, 'Abono a Distribuidora');
+
+    // Más de lo que hay en la caja: no se guarda el abono ni la salida
+    await repo.addMovement(session: session, kind: CashMovement.exit, reason: 'RETIRO', amount: 50000, now: at);
+    await expectLater(suppliers.addPayment(paid, 20000, date: at, fromCash: session), throwsStateError);
+    expect((await suppliers.getPurchase('p-credit'))!.balance, 20000);
+
+    // Sin caja (Nequi, banco): no toca la caja
+    await suppliers.addPayment(paid, 20000, date: at);
+    expect((await repo.summarize(session, until: opened.add(const Duration(hours: 2)))).expected, 10000);
+  });
+
+  test('una venta en efectivo de un turno ya cerrado: anularla no saca la plata de la caja de hoy', () async {
+    final yesterday = opened.subtract(const Duration(days: 1));
+    await sale('old', 30000, 'EFECTIVO', yesterday);
+    await sale('old-card', 30000, 'TRANSFERENCIA', yesterday);
+    await repo.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: opened);
+    await sale('new', 20000, 'EFECTIVO', opened.add(const Duration(hours: 1)));
+    final sales = SalesRepository.instance;
+    expect(await repo.cashFromAnotherShift((await sales.getSaleById('old'))!), isTrue);
+    expect(await repo.cashFromAnotherShift((await sales.getSaleById('old-card'))!), isFalse, reason: 'no fue en efectivo');
+    expect(await repo.cashFromAnotherShift((await sales.getSaleById('new'))!), isFalse, reason: 'es de este turno');
+    final db = await appDb.database;
+    await db.update('businesses', {'cash_register_enabled': 0}, where: 'id = ?', whereArgs: [businessId]);
+    expect(await repo.cashFromAnotherShift((await sales.getSaleById('old'))!), isFalse, reason: 'el negocio no usa caja');
   });
 
   test('contando por billetes no dice «Faltan» antes de contar (0.16.3)', () {

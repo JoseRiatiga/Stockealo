@@ -12,6 +12,7 @@ import '../../team/data/activity_repository.dart';
 import '../../business/models/business.dart';
 import '../models/cash_session.dart';
 import '../../sales/models/payment_method.dart';
+import '../../sales/models/sale.dart';
 import '../../sales/models/transfer_info.dart';
 import '../../../core/services/phone_alerts_service.dart';
 import '../../../core/utils/business_clock.dart';
@@ -223,6 +224,20 @@ class CashRegisterRepository {
   // ---------------------------------------------------------------------------
   // Resumen
   // ---------------------------------------------------------------------------
+
+  /// ¿Esta venta entró en efectivo en un turno que ya no es el de la caja abierta de su
+  /// sede (0.18.15)? Anularla no saca esa plata de la caja de hoy: para devolverle la
+  /// plata al cliente se usa «Devolución».
+  Future<bool> cashFromAnotherShift(Sale sale) async {
+    final parts = PaymentMethod.amounts(sale.paymentMethod, sale.totalAmount, sale.paymentSplit);
+    if ((parts[_cash] ?? 0) <= 0) return false;
+    final db = await _dbProvider.database;
+    final rows = await db.query('businesses', columns: ['cash_register_enabled'], where: 'id = ?', whereArgs: [sale.businessId], limit: 1);
+    if (rows.isEmpty || (rows.first['cash_register_enabled'] as int? ?? 0) != 1) return false;
+    final open = await getOpenSession(sale.businessId, branchId: sale.branchId);
+    if (open == null) return true;
+    return sale.date.isBefore(open.openedAt);
+  }
 
   /// Lo que pasó entre la apertura y el cierre (o ahora)
   Future<CashSummary> summarize(CashSession session, {DateTime? until}) async {

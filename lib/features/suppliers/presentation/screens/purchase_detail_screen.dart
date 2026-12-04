@@ -12,6 +12,9 @@ import '../../../products/data/product_image_service.dart';
 import '../../data/invoice_photo_service.dart';
 import '../../data/supplier_repository.dart';
 import '../../models/purchase.dart';
+import '../../../cash/data/cash_register_repository.dart';
+import '../../../cash/models/cash_session.dart';
+import '../../../cash/presentation/widgets/cash_move_auth.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../home/navigation/app_pane.dart';
 
@@ -60,16 +63,92 @@ class _PurchaseDetailScreenState extends State<PurchaseDetailScreen> {
     }
   }
 
+  /// La caja abierta, si el negocio usa caja (0.18.15): ahí se pregunta de dónde salió
+  /// la plata del pago, para que el arqueo cuadre
+  Future<CashSession?> _openCash() => CashRegisterRepository.instance.getOpenSession(_p.businessId);
+
+  /// «De la caja» u «Otro medio»: hay que elegir uno antes de guardar
+  Widget _sourceChoice(ValueNotifier<bool?> fromCash) => ValueListenableBuilder<bool?>(
+        valueListenable: fromCash,
+        builder: (ctx, value, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: AppSpace.md),
+            Text('¿De dónde salió la plata?', style: AppText.body(ctx, weight: FontWeight.w600)),
+            const SizedBox(height: AppSpace.xs),
+            Wrap(
+              spacing: AppSpace.sm,
+              runSpacing: AppSpace.sm,
+              children: [
+                ChoiceChip(
+                  label: const Text('De la caja'),
+                  selected: value == true,
+                  showCheckmark: false,
+                  onSelected: (_) => fromCash.value = true,
+                ),
+                ChoiceChip(
+                  label: const Text('Otro medio (Nequi, banco…)'),
+                  selected: value == false,
+                  showCheckmark: false,
+                  onSelected: (_) => fromCash.value = false,
+                ),
+              ],
+            ),
+            if (value == true)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpace.xs),
+                child: Text('Se registra como salida de la caja «Proveedor».', style: AppText.caption(ctx)),
+              ),
+          ],
+        ),
+      );
+
+  /// Guarda el pago; si salió de la caja, con su salida y la autorización si hace falta
+  Future<void> _pay(double amount, CashSession? cash, Future<Purchase> Function(CashSession? fromCash, String? authId) run) async {
+    String? authId;
+    if (cash != null) {
+      final problem = await CashRegisterRepository.instance
+          .movementProblem(session: cash, kind: CashMovement.exit, amount: amount, reason: 'PROVEEDOR');
+      if (problem != null) {
+        if (mounted) AppToast.showWarning(context, problem);
+        return;
+      }
+      if (!mounted) return;
+      final auth = await authorizeCashMove(context,
+          businessId: _p.businessId, kind: CashMovement.exit, amount: amount,
+          action: 'Pago a proveedor de ${CurrencyFormatter.format(amount)} con plata de la caja');
+      if (auth == null || !mounted) return;
+      authId = auth.isEmpty ? null : auth;
+    }
+    setState(() => _busy = true);
+    try {
+      final updated = await run(cash, authId);
+      if (!mounted) return;
+      setState(() {
+        _p = updated;
+        _changed = true;
+      });
+      AppToast.showSuccess(context, updated.isPaid ? 'Entrada pagada por completo.' : 'Abono guardado.');
+    } on StateError catch (e) {
+      if (mounted) AppToast.showWarning(context, e.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _addPayment() async {
+    final cash = await _openCash();
+    if (!mounted) return;
     final amount = TextEditingController();
     final note = TextEditingController();
+    final fromCash = ValueNotifier<bool?>(null);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) {
         final c = ctx.colors;
         return AppDialog(
-title: 'Registrar abono',
-content: Column(
+          title: 'Registrar abono',
+          content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -85,54 +164,68 @@ content: Column(
               const SizedBox(height: AppSpace.md),
               TextField(
                 controller: note,
-                decoration: const InputDecoration(labelText: 'Nota (opcional)', hintText: 'Ej. Nequi, efectivo'),
+                decoration: const InputDecoration(labelText: 'Nota (opcional)', hintText: 'Ej. factura 123'),
               ),
+              if (cash != null) _sourceChoice(fromCash),
             ],
           ),
-actions: [
+          actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Guardar abono')),
+            ValueListenableBuilder<bool?>(
+              valueListenable: fromCash,
+              builder: (_, value, child) => FilledButton(
+                onPressed: cash != null && value == null ? null : () => Navigator.pop(ctx, true),
+                child: const Text('Guardar abono'),
+              ),
+            ),
           ],
-);
+        );
       },
     );
     final value = MoneyInput.parse(amount.text);
     final text = note.text.trim();
+    final source = fromCash.value == true ? cash : null;
     amount.dispose();
     note.dispose();
-    if (ok != true || value <= 0) return;
-    setState(() => _busy = true);
-    final updated = await _repo.addPayment(_p, value, note: text.isEmpty ? null : text);
-    if (!mounted) return;
-    setState(() {
-      _p = updated;
-      _busy = false;
-      _changed = true;
-    });
-    AppToast.showSuccess(context, updated.isPaid ? 'Entrada pagada por completo.' : 'Abono guardado.');
+    fromCash.dispose();
+    if (ok != true || value <= 0 || !mounted) return;
+    final pay = value.clamp(0, _p.balance).toDouble();
+    await _pay(pay, source, (fromCash, authId) =>
+        _repo.addPayment(_p, value, note: text.isEmpty ? null : text, fromCash: fromCash, authRequestId: authId));
   }
 
   Future<void> _markPaid() async {
+    final cash = await _openCash();
+    if (!mounted) return;
+    final fromCash = ValueNotifier<bool?>(null);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AppDialog(
-title: '¿Marcar como pagada?',
-content: Text('Se registra un pago de ${CurrencyFormatter.format(_p.balance)}, lo que faltaba.'),
-actions: [
+        title: '¿Marcar como pagada?',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Se registra un pago de ${CurrencyFormatter.format(_p.balance)}, lo que faltaba.'),
+            if (cash != null) _sourceChoice(fromCash),
+          ],
+        ),
+        actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Marcar pagada')),
+          ValueListenableBuilder<bool?>(
+            valueListenable: fromCash,
+            builder: (_, value, child) => FilledButton(
+              onPressed: cash != null && value == null ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Marcar pagada'),
+            ),
+          ),
         ],
-),
+      ),
     );
-    if (ok != true) return;
-    setState(() => _busy = true);
-    final updated = await _repo.markPaid(_p);
-    if (!mounted) return;
-    setState(() {
-      _p = updated;
-      _busy = false;
-      _changed = true;
-    });
+    final source = fromCash.value == true ? cash : null;
+    fromCash.dispose();
+    if (ok != true || !mounted) return;
+    await _pay(_p.balance, source, (fromCash, authId) => _repo.markPaid(_p, fromCash: fromCash, authRequestId: authId));
   }
 
   void _addPhoto() {

@@ -9,6 +9,8 @@ import '../../../core/services/phone_alerts_service.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../team/data/activity_repository.dart';
+import '../../cash/data/cash_register_repository.dart';
+import '../../cash/models/cash_session.dart';
 import '../models/purchase.dart';
 import '../models/supplier.dart';
 import '../models/supplier_order.dart';
@@ -213,10 +215,17 @@ class SupplierRepository {
   }
 
   /// Abono a una entrada a crédito. Si cubre lo que falta, queda pagada.
-  Future<Purchase> addPayment(Purchase purchase, double amount, {String? note, DateTime? date}) async {
+  /// [fromCash] (0.18.15): la plata salió de esa caja abierta; se registra como salida
+  /// «Proveedor» para que el arqueo cuadre. Si no alcanza, no se guarda nada.
+  Future<Purchase> addPayment(Purchase purchase, double amount, {String? note, DateTime? date, CashSession? fromCash, String? authRequestId}) async {
     final fresh = await getPurchase(purchase.id) ?? purchase;
     final pay = amount.clamp(0, fresh.balance).toDouble();
     if (pay <= 0) return fresh;
+    final cash = CashRegisterRepository.instance;
+    if (fromCash != null) {
+      final problem = await cash.movementProblem(session: fromCash, kind: CashMovement.exit, amount: pay, reason: 'PROVEEDOR');
+      if (problem != null) throw StateError(problem);
+    }
     final payments = [...fresh.payments, PurchasePayment(amount: pay, date: date ?? appNow(), note: note)];
     final paidNow = payments.fold(0.0, (s, p) => s + p.amount) >= fresh.total - 0.5;
     final updated = await _updatePurchase(fresh.copyWith(payments: payments, isPaid: paidNow));
@@ -229,15 +238,26 @@ class SupplierRepository {
           : 'Abonó ${CurrencyFormatter.format(pay)}$who (falta ${CurrencyFormatter.format(updated.balance)})',
       data: {'purchase_id': fresh.id},
     );
+    if (fromCash != null) {
+      await cash.addMovement(
+        session: fromCash,
+        kind: CashMovement.exit,
+        reason: 'PROVEEDOR',
+        amount: pay,
+        note: (fresh.supplierName ?? '').isEmpty ? 'Abono a proveedor' : 'Abono a ${fresh.supplierName}',
+        now: date,
+        authRequestId: authRequestId,
+      );
+    }
     DataEvents.instance.cashChanged();
     return updated;
   }
 
   /// Marca pagado todo lo que faltaba
-  Future<Purchase> markPaid(Purchase purchase) async {
+  Future<Purchase> markPaid(Purchase purchase, {CashSession? fromCash, String? authRequestId}) async {
     final fresh = await getPurchase(purchase.id) ?? purchase;
     if (fresh.isPaid) return fresh;
-    return addPayment(fresh, fresh.balance, note: 'Pago total');
+    return addPayment(fresh, fresh.balance, note: 'Pago total', fromCash: fromCash, authRequestId: authRequestId);
   }
 
   /// Guarda la ruta de la foto de la factura

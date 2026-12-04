@@ -26,6 +26,7 @@ import '../../../sales/presentation/widgets/sale_document.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
 import '../../../team/presentation/widgets/authorization_gate.dart';
+import '../widgets/cash_move_auth.dart';
 import '../../../dashboard/presentation/widgets/stocky_floating_button.dart';
 
 /// Caja (lugar del menú): abrir el turno con una base, registrar entradas y
@@ -247,25 +248,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     }
     if (!mounted) return;
     // Sin permiso o una salida por encima del límite: pide autorización (0.15.0)
-    final needs = <String>[
-      if (!Permissions.mine(Perm.cashMoves)) 'Tu rol no permite registrar entradas o salidas de dinero.',
-      if (kind == CashMovement.exit &&
-          Permissions.myLimit(RoleLimit.cashOutMax) != null &&
-          (value ?? 0) > Permissions.myLimit(RoleLimit.cashOutMax)! + 0.5)
-        'La salida es de ${CurrencyFormatter.format(value ?? 0)} y tu límite es '
-            '${CurrencyFormatter.format(Permissions.myLimit(RoleLimit.cashOutMax)!)}.',
-    ];
-    String? authId;
-    if (needs.isNotEmpty) {
-      authId = await AuthorizationGate.allow(
-        context,
-        businessId: widget.businessId,
-        action: '${kind == CashMovement.exit ? 'Salida' : 'Entrada'} de caja de ${CurrencyFormatter.format(value ?? 0)}',
-        reasons: needs,
-        amount: value,
-      );
-      if (authId == null || !mounted) return;
-    }
+    final auth = await authorizeCashMove(context, businessId: widget.businessId, kind: kind, amount: value ?? 0);
+    if (auth == null || !mounted) return;
+    final authId = auth.isEmpty ? null : auth;
     try {
       await _repo.addMovement(
           session: session, kind: kind, reason: reason, amount: value ?? 0, note: detail, authRequestId: authId);

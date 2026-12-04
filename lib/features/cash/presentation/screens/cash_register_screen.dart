@@ -5,6 +5,7 @@ import '../../../../core/design/qty_stepper.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/module_header.dart';
 import '../../../../core/design/stat_card.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/services/data_events.dart';
@@ -126,7 +127,20 @@ double? countDiff({required double? counted, required double expected, required 
   return counted - expected;
 }
 
+/// Pestañas de la Caja (boceto 0.18.16): sin «Más», no hay nada más que poner
+enum CashSection {
+  shift('Turno'),
+  moves('Movimientos'),
+  closings('Cierres');
+
+  final String label;
+
+  const CashSection(this.label);
+}
+
 class _CashRegisterScreenState extends State<CashRegisterScreen> {
+  CashSection _section = CashSection.shift;
+
   /// Arqueo ciego: cuenta la plata sin ver cuánto debería haber; el dueño ve la diferencia
   bool get _blind => !Permissions.can(widget.role, Perm.cashExpected);
 
@@ -188,25 +202,44 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
   String _hour(DateTime d) => clockText(d);
 
-  Future<void> _movement(String kind) async {
+  /// Entrada o salida. Sin [initial] (botón «± Movimiento» del celular) se elige
+  /// adentro si es entrada o salida
+  Future<void> _movement([String? initial]) async {
     final session = _open;
     if (session == null) return;
-    final reasons = kind == CashMovement.exit ? CashMovement.exitReasons : CashMovement.entryReasons;
-    var reason = reasons.first;
+    var kind = initial ?? CashMovement.exit;
+    List<String> reasonsOf(String k) => k == CashMovement.exit ? CashMovement.exitReasons : CashMovement.entryReasons;
+    var reason = reasonsOf(kind).first;
     final amount = TextEditingController();
     final note = TextEditingController();
     final ok = await AppSheet.show<bool>(
       context: context,
-      title: kind == CashMovement.exit ? 'Sacar dinero de la caja' : 'Meter dinero a la caja',
+      title: initial == null
+          ? 'Entrada o salida de dinero'
+          : (kind == CashMovement.exit ? 'Sacar dinero de la caja' : 'Meter dinero a la caja'),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (initial == null) ...[
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: CashMovement.entry, label: Text('Entrada'), icon: Icon(Icons.add_outlined)),
+                  ButtonSegment(value: CashMovement.exit, label: Text('Salida'), icon: Icon(Icons.remove_outlined)),
+                ],
+                selected: {kind},
+                onSelectionChanged: (v) => setLocal(() {
+                  kind = v.first;
+                  reason = reasonsOf(kind).first;
+                }),
+              ),
+              const SizedBox(height: AppSpace.md),
+            ],
             Wrap(
               spacing: AppSpace.sm,
               runSpacing: AppSpace.sm,
               children: [
-                for (final r in reasons)
+                for (final r in reasonsOf(kind))
                   ChoiceChip(
                     label: Text(CashMovement.reasons[r]!),
                     selected: reason == r,
@@ -237,8 +270,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
     final value = _amount(amount.text);
     final detail = note.text;
-    amount.dispose();
-    note.dispose();
+    // The sheet is still animating out and its fields use the controllers: free them after
+    Future<void>.delayed(const Duration(seconds: 1), () {
+      amount.dispose();
+      note.dispose();
+    });
     if (ok != true || !mounted) return;
     // Antes de pedir autorización: sin valor, con ceros de más o más de lo que hay (0.16.4)
     final problem = await _repo.movementProblem(session: session, kind: kind, amount: value ?? 0);
@@ -356,44 +392,126 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
+  /// «BARBERÍA · Principal · Caja abierta · Jose»; la hora ya está en la barra de arriba
+  String _line() {
+    final branches = BranchRepository.instance;
+    final open = _open;
+    return [
+      ((ActiveBusinessScope.of(context) ?? ActiveBusinessScope.read(context))?.name ?? 'Mi negocio').toUpperCase(),
+      if (branches.hasBranches) branches.viewAll.value ? 'Todas las sedes' : branches.nameOf(BranchRepository.active),
+      if (!branches.viewAll.value && !_loading)
+        open == null ? 'Caja cerrada' : 'Caja abierta · ${PersonNames.display(open.openedBy)}',
+    ].join(' · ');
+  }
+
+  /// Botones principales (boceto 0.18.16). Con «Todas las sedes» no hay: solo se mira
+  List<ModuleAction> _actions({required bool phone}) {
+    if (_loading || BranchRepository.instance.viewAll.value) return const [];
+    if (_open == null) {
+      // En Turno el botón es el del formulario de abrir; en las otras, lleva allá
+      if (_section == CashSection.shift) return const [];
+      return [ModuleAction('Abrir caja', () => setState(() => _section = CashSection.shift), primary: true)];
+    }
+    final close = ModuleAction('Cerrar caja', _close, primary: true);
+    // En el celular no caben tres al lado de Stocky: «± Movimiento» pregunta adentro
+    if (phone) return [ModuleAction('± Movimiento', () => _movement()), close];
+    return [
+      ModuleAction('+ Entrada', () => _movement(CashMovement.entry)),
+      ModuleAction('− Salida', () => _movement(CashMovement.exit)),
+      close,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final body = _loading
-        ? const Center(child: CircularProgressIndicator())
-        : RefreshIndicator(
-            onRefresh: _load,
-            child: ListView(
-              // Abajo, espacio para el botón de Stocky: no tapa los últimos montos (0.16.7)
-              padding: const EdgeInsets.fromLTRB(AppSpace.md + 2, AppSpace.lg, AppSpace.md + 2, StockyFloatingButton.clearance + AppSpace.lg),
-              children: [
-                Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // «Todas las sedes» solo mira el historial (0.18.1): abrir, cerrar y mover es en una sede
-                        if (BranchRepository.instance.viewAll.value) ...[
-                          const AllBranchesNotice(text: 'Estás viendo todas las sedes. Para abrir, cerrar o mover la caja, elige una sede.'),
-                          const SizedBox(height: AppSpace.lg),
-                          _allOpenCard(),
-                        ]
-                        else if (_open == null)
-                          _closedView()
-                        else
-                          _openView(),
-                        const SizedBox(height: AppSpace.xl),
-                        _history.isEmpty ? const SizedBox.shrink() : _historyCard(),
-                      ],
-                    ),
+    final phone = ModuleBottomBar.isPhone(context);
+    final actions = _actions(phone: phone);
+    final body = Column(
+      children: [
+        ModuleHeader<CashSection>(
+          line: _line(),
+          tabs: [for (final s in CashSection.values) ModuleTab(s, s.label)],
+          selected: _section,
+          onSelect: (s) => setState(() => _section = s),
+          actions: phone ? const [] : actions,
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    // Abajo, espacio para el botón de Stocky: no tapa los últimos montos (0.16.7)
+                    padding: const EdgeInsets.fromLTRB(AppSpace.md + 2, AppSpace.sm, AppSpace.md + 2, StockyFloatingButton.clearance + AppSpace.lg),
+                    children: [
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 760),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: switch (_section) {
+                              CashSection.shift => _shiftTab(),
+                              CashSection.moves => _movesTab(),
+                              CashSection.closings => _closingsTab(),
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          );
-    if (widget.embedded) return ColoredBox(color: c.paper, child: body);
-    return Scaffold(backgroundColor: c.paper, appBar: AppBar(title: const Text('Caja')), body: body);
+        ),
+      ],
+    );
+    return Scaffold(
+      backgroundColor: c.paper,
+      appBar: widget.embedded ? null : AppBar(title: const Text('Caja')),
+      bottomNavigationBar: phone && actions.isNotEmpty ? ModuleBottomBar(actions: actions) : null,
+      body: body,
+    );
+  }
+
+  /// Turno: la caja abierta con su cifra, o el formulario para abrirla
+  List<Widget> _shiftTab() {
+    // «Todas las sedes» solo mira (0.18.1): abrir, cerrar y mover es en una sede
+    if (BranchRepository.instance.viewAll.value) {
+      return [
+        const AllBranchesNotice(text: 'Estás viendo todas las sedes. Para abrir, cerrar o mover la caja, elige una sede.'),
+        const SizedBox(height: AppSpace.lg),
+        _allOpenCard(),
+      ];
+    }
+    return [_open == null ? _closedView() : _openView()];
+  }
+
+  /// Movimientos: las entradas y salidas del turno abierto
+  List<Widget> _movesTab() {
+    final c = context.colors;
+    Widget note(String text) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpace.lg),
+          child: Text(text, textAlign: TextAlign.center, style: AppText.body(context, color: c.inkMuted)),
+        );
+    if (BranchRepository.instance.viewAll.value) {
+      return const [AllBranchesNotice(text: 'Estás viendo todas las sedes. Para ver las entradas y salidas, elige una sede.')];
+    }
+    if (_open == null) return [note('La caja está cerrada. Aquí salen las entradas y salidas del turno abierto.')];
+    if (_movements.isEmpty) return [note('Todavía no hay entradas ni salidas en este turno.')];
+    return [_movesCard()];
+  }
+
+  /// Cierres: los turnos ya cerrados
+  List<Widget> _closingsTab() {
+    if (_history.isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpace.lg),
+          child: Text('Todavía no hay cierres de caja.',
+              textAlign: TextAlign.center, style: AppText.body(context, color: context.colors.inkMuted)),
+        ),
+      ];
+    }
+    return [_historyCard()];
   }
 
   Widget _card({required List<Widget> children, EdgeInsets padding = const EdgeInsets.all(AppSpace.lg + 2)}) {
@@ -517,14 +635,6 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         // La cifra del turno, en grande
         _card(
           children: [
-            Row(
-              children: [
-                const StatusPill('Caja abierta', tone: AppTone.success, dot: true),
-                const Spacer(),
-                Text('Desde las ${_hour(session.openedAt)} · ${PersonNames.display(session.openedBy)}', style: AppText.small(context)),
-              ],
-            ),
-            const SizedBox(height: AppSpace.lg),
             if (_blind) ...[
               // Arqueo ciego (0.15.0): sin lo esperado ni el detalle que lo deja calcular
               Text('Arqueo ciego', style: AppText.title(context)),
@@ -540,29 +650,6 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
               const SizedBox(height: AppSpace.md),
               for (final (label, value) in rows) _row(label, value),
             ],
-            const SizedBox(height: AppSpace.lg),
-            Wrap(
-              spacing: AppSpace.sm,
-              runSpacing: AppSpace.sm,
-              alignment: WrapAlignment.end,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => _movement(CashMovement.entry),
-                  icon: const Icon(Icons.add_outlined, size: 18),
-                  label: const Text('Entrada'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: () => _movement(CashMovement.exit),
-                  icon: const Icon(Icons.remove_outlined, size: 18),
-                  label: const Text('Salida'),
-                ),
-                FilledButton.icon(
-                  onPressed: _close,
-                  icon: const Icon(Icons.lock_outline, size: 18),
-                  label: const Text('Cerrar caja'),
-                ),
-              ],
-            ),
           ],
         ),
         if (s.byMethod.isNotEmpty) ...[
@@ -596,24 +683,22 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             ],
           ),
         ],
-        if (_movements.isNotEmpty) ...[
-          const SizedBox(height: AppSpace.md),
-          _card(
-            children: [
-              Text('Entradas y salidas', style: AppText.title(context)),
-              const SizedBox(height: AppSpace.sm),
-              for (final m in _movements) _movementRow(m),
-              if (_open != null && _movements.any((m) => m.voidsId == null && !_voided.contains(m.id)))
-                Padding(
-                  padding: const EdgeInsets.only(top: AppSpace.xs),
-                  child: Text('¿Te equivocaste? Toca un movimiento para anularlo.', style: AppText.caption(context)),
-                ),
-            ],
-          ),
-        ],
       ],
     );
   }
+
+  Widget _movesCard() => _card(
+        children: [
+          Text('Entradas y salidas', style: AppText.title(context)),
+          const SizedBox(height: AppSpace.sm),
+          for (final m in _movements) _movementRow(m),
+          if (_open != null && _movements.any((m) => m.voidsId == null && !_voided.contains(m.id)))
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpace.xs),
+              child: Text('¿Te equivocaste? Toca un movimiento para anularlo.', style: AppText.caption(context)),
+            ),
+        ],
+      );
 
   /// Movimientos anulados y sus anulaciones (0.16.4)
   Set<String> get _voided => CashRegisterRepository.voidedIds(_movements);

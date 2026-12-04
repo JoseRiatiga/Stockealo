@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
 import '../../../../core/design/content_width.dart';
+import '../../../../core/design/module_header.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../business/data/branch_repository.dart';
@@ -144,7 +145,7 @@ class _ServicesTabState extends State<ServicesTab> {
           s,
     ];
 
-    final phone = MediaQuery.sizeOf(context).width < 720;
+    final phone = ModuleBottomBar.isPhone(context);
     final showActions = !BranchRepository.instance.viewAll.value;
     return Scaffold(
       backgroundColor: c.paper,
@@ -208,11 +209,13 @@ class _ServicesTabState extends State<ServicesTab> {
 
   /// Los botones principales de la sección (boceto 0.18.15): en el Tablero «+ Recibir
   /// cliente»; en la Agenda «Llegó sin cita» y «+ Nueva cita». Las demás no tienen.
-  List<(String, bool, VoidCallback)> _primary(ServiceTemplate t) => switch (_section) {
-        ServicesSection.board => [('+ Recibir ${t.unit.toLowerCase()}', true, () => _actions.send(ServicesAction.receive))],
+  List<ModuleAction> _primary(ServiceTemplate t) => switch (_section) {
+        ServicesSection.board => [
+            ModuleAction('+ Recibir ${t.unit.toLowerCase()}', () => _actions.send(ServicesAction.receive), primary: true),
+          ],
         ServicesSection.agenda => [
-            ('Llegó sin cita', false, _walkIn),
-            ('+ Nueva cita', true, () => _actions.send(ServicesAction.newAppointment)),
+            ModuleAction('Llegó sin cita', _walkIn),
+            ModuleAction('+ Nueva cita', () => _actions.send(ServicesAction.newAppointment), primary: true),
           ],
         _ => const [],
       };
@@ -223,104 +226,28 @@ class _ServicesTabState extends State<ServicesTab> {
     _actions.send(ServicesAction.receive);
   }
 
-  Widget _button((String, bool, VoidCallback) b, {bool expand = false}) {
-    final (label, main, onTap) = b;
-    final style = expand ? const ButtonStyle(minimumSize: WidgetStatePropertyAll(Size.fromHeight(52))) : null;
-    return main
-        ? FilledButton(onPressed: onTap, style: style, child: Text(label))
-        : OutlinedButton(onPressed: onTap, style: style, child: Text(label));
-  }
-
-  /// «Más»: Historial, Comisiones, Catálogo y precios y Mensajes, debajo del chip
-  Future<void> _openMore(BuildContext chip, List<ServicesSection> more) async {
-    final box = chip.findRenderObject() as RenderBox;
-    final overlay = Overlay.of(chip).context.findRenderObject() as RenderBox;
-    final at = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
-    final picked = await showMenu<ServicesSection>(
-      context: chip,
-      position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, 0),
-      items: [
-        for (final s in more)
-          PopupMenuItem(value: s, child: Text(s.label)),
-      ],
-    );
-    if (picked != null && mounted) setState(() => _section = picked);
-  }
-
   /// Celular: el botón principal abajo, siempre a la mano
   Widget? _bottomActions(ServiceTemplate t) {
-    final c = context.colors;
     final buttons = _primary(t);
-    if (buttons.isEmpty) return null;
-    return Container(
-      decoration: BoxDecoration(color: c.surface, border: Border(top: BorderSide(color: c.line))),
-      // A la derecha queda el muñequito de Stocky
-      padding: EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.sm, AppSpace.lg + 72, AppSpace.sm + MediaQuery.paddingOf(context).bottom),
-      child: Row(
-        children: [
-          for (var i = 0; i < buttons.length; i++) ...[
-            if (i > 0) const SizedBox(width: AppSpace.sm),
-            Expanded(flex: buttons[i].$2 ? 13 : 10, child: _button(buttons[i], expand: true)),
-          ],
-        ],
-      ),
-    );
+    return buttons.isEmpty ? null : ModuleBottomBar(actions: buttons);
   }
 
   /// «BARBERÍA · Principal · Caja abierta», las pestañas y «Más»; en el computador los
   /// botones principales van arriba a la derecha
   Widget _header(Business b, ServiceTemplate t, List<ServicesSection> sections, {required bool phone, required bool showActions}) {
-    final c = context.colors;
     final branches = BranchRepository.instance;
     final line = [
       b.name.toUpperCase(),
       if (branches.hasBranches) branches.viewAll.value ? 'Todas las sedes' : branches.nameOf(BranchRepository.active),
       if (_cashOpen != null) _cashOpen! ? 'Caja abierta' : 'Caja cerrada',
     ].join(' · ');
-    final more = [for (final s in sections) if (!ServicesSection.main.contains(s)) s];
-    final inMore = more.contains(_section);
-    final tabs = Wrap(
-      spacing: AppSpace.xs,
-      runSpacing: AppSpace.xs,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        for (final s in ServicesSection.main)
-          if (sections.contains(s))
-            ChoiceChip(label: Text(s.label), selected: _section == s, onSelected: (_) => setState(() => _section = s)),
-        if (more.isNotEmpty)
-          Builder(
-            builder: (chip) => ChoiceChip(
-              label: Text(inMore ? 'Más: ${_section.label}' : 'Más'),
-              avatar: const Icon(Icons.expand_more, size: 18),
-              showCheckmark: false,
-              selected: inMore,
-              tooltip: 'Más secciones',
-              onSelected: (_) => _openMore(chip, more),
-            ),
-          ),
-      ],
-    );
-    final buttons = showActions && !phone ? _primary(t) : const <(String, bool, VoidCallback)>[];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.lg, AppSpace.sm),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1400),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(line, style: AppText.small(context, color: c.inkMuted, weight: FontWeight.w600)),
-              const SizedBox(height: AppSpace.sm),
-              Row(
-                children: [
-                  Expanded(child: Align(alignment: Alignment.centerLeft, child: tabs)),
-                  for (final btn in buttons) ...[const SizedBox(width: AppSpace.sm), _button(btn)],
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
+    return ModuleHeader<ServicesSection>(
+      line: line,
+      tabs: [for (final s in ServicesSection.main) if (sections.contains(s)) ModuleTab(s, s.label)],
+      more: [for (final s in sections) if (!ServicesSection.main.contains(s)) ModuleTab(s, s.label)],
+      selected: _section,
+      onSelect: (s) => setState(() => _section = s),
+      actions: showActions && !phone ? _primary(t) : const [],
     );
   }
 }

@@ -322,6 +322,28 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('Cierres: tocar un cierre anterior abre su tiquete (Fase 5)', (tester) async {
+    size(tester, 1280);
+    await tester.runAsync(() async {
+      final old = await cash.openSession(
+          businessId: businessId, openingAmount: 10000, openedBy: 'Ana', now: now.subtract(const Duration(days: 1, hours: 3)));
+      await cash.closeSession(session: old, countedAmount: 8000, notes: 'Faltó cambio', now: now.subtract(const Duration(days: 1)));
+    });
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Cierres'));
+    await tester.tap(find.text('Cierres'));
+    await tester.pump();
+    await waitFor(tester, find.text('Cierres anteriores'));
+    expect(find.text('Toca un cierre para ver su tiquete.'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.receipt_long_outlined).first);
+    await tester.pump();
+    await waitFor(tester, find.text('Caja cerrada'));
+    expect(find.text('Caja cerrada'), findsWidgets);
+    expect(find.text('Faltan \$2.000'), findsWidgets, reason: 'el sello del tiquete con lo guardado');
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
   testWidgets('Turno: el efectivo con su total y lo cobrado por otros medios, con el fiado aparte (Fase 2)', (tester) async {
     size(tester, 390);
     await tester.runAsync(shift);

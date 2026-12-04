@@ -317,19 +317,49 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       for (final s in await ServicesRepository.instance.getStaff(session.businessId, includeInactive: true, where: StaffWhere.all))
         s.id: s.name
     };
-    final lines = [
-      'Servicios: ${orders.length} ${orders.length == 1 ? 'trabajo entregado' : 'trabajos entregados'}',
-      for (final e in earned)
-        '${staff[e.staffId] ?? 'Persona'}: ${e.services} ${e.services == 1 ? 'servicio' : 'servicios'} · '
-            'comisión ${CurrencyFormatter.format(e.commissions)}${e.tips != 0 ? ' · propinas ${CurrencyFormatter.format(e.tips)}' : ''}',
+    final extra = <String, dynamic>{
+      'services_delivered': orders.length,
+      'services_by_staff': {for (final e in earned) e.staffId: {'services': e.services, 'commissions': e.commissions, 'tips': e.tips}},
+    };
+    return (_servicesLines(extra, staff), extra);
+  }
+
+  /// Las líneas de servicios del tiquete, con lo que se guarda en el resumen del cierre
+  static List<String> _servicesLines(Map<String, dynamic> extra, Map<String, String> staff) {
+    final delivered = (extra['services_delivered'] as num?)?.toInt();
+    if (delivered == null) return const [];
+    final byStaff = extra['services_by_staff'];
+    num n(Object? v) => v is num ? v : 0;
+    return [
+      'Servicios: $delivered ${delivered == 1 ? 'trabajo entregado' : 'trabajos entregados'}',
+      if (byStaff is Map)
+        for (final e in byStaff.entries)
+          if (e.value is Map)
+            () {
+              final v = e.value as Map;
+              final services = n(v['services']).toInt();
+              final tips = n(v['tips']).toDouble();
+              return '${staff[e.key] ?? 'Persona'}: $services ${services == 1 ? 'servicio' : 'servicios'} · '
+                  'comisión ${CurrencyFormatter.format(n(v['commissions']).toDouble())}'
+                  '${tips != 0 ? ' · propinas ${CurrencyFormatter.format(tips)}' : ''}';
+            }(),
     ];
-    return (
-      lines,
-      {
-        'services_delivered': orders.length,
-        'services_by_staff': {for (final e in earned) e.staffId: {'services': e.services, 'commissions': e.commissions, 'tips': e.tips}},
-      },
-    );
+  }
+
+  /// Un cierre anterior (0.18.16): su tiquete otra vez, para verlo, imprimirlo o compartirlo.
+  /// El detalle se recalcula con lo del turno; los servicios salen de lo guardado al cerrar
+  Future<void> _reopenTicket(CashSession closed) async {
+    final summary = await _repo.summarize(closed);
+    var lines = const <String>[];
+    if (closed.summary['services_delivered'] != null) {
+      final staff = {
+        for (final s in await ServicesRepository.instance.getStaff(closed.businessId, includeInactive: true, where: StaffWhere.all))
+          s.id: s.name
+      };
+      lines = _servicesLines(closed.summary, staff);
+    }
+    if (!mounted) return;
+    await _showTicket(closed, summary, lines);
   }
 
   Future<void> _close() async {
@@ -382,10 +412,14 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     await _load();
     if (!mounted) return;
     // El cierre sale como tiquete con el resultado en el sello
-    final business = ActiveBusinessScope.read(context);
-    final businessName = business?.name ?? 'Mi negocio';
     final finalSummary = await _repo.summarize(closed);
     if (!mounted) return;
+    await _showTicket(closed, finalSummary, servicesLines);
+  }
+
+  Future<void> _showTicket(CashSession closed, CashSummary finalSummary, List<String> servicesLines) async {
+    final business = ActiveBusinessScope.read(context);
+    final businessName = business?.name ?? 'Mi negocio';
     // Arqueo ciego: el tiquete dice lo contado, sin lo esperado ni la diferencia
     if (_blind) {
       await TicketViewer.show(
@@ -986,9 +1020,13 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     return _card(
       children: [
         Text('Cierres anteriores', style: AppText.title(context)),
+        Text('Toca un cierre para ver su tiquete.', style: AppText.caption(context)),
         const SizedBox(height: AppSpace.md),
         for (final s in _history) ...[
-          Row(
+          InkWell(
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            onTap: () => _reopenTicket(s),
+            child: Row(
             children: [
               Expanded(
                 child: Column(
@@ -1010,7 +1048,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   final r = cashResult(s.difference ?? 0);
                   return StatusPill((s.difference ?? 0).abs() < 1 ? 'Justa' : r.text, tone: r.tone);
                 }(),
+              const SizedBox(width: AppSpace.xs),
+              Icon(Icons.receipt_long_outlined, size: 18, color: context.colors.inkMuted),
             ],
+          ),
           ),
           Divider(height: AppSpace.xl, color: context.colors.line),
         ],

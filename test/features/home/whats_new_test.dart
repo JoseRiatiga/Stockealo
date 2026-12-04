@@ -52,10 +52,58 @@ void main() {
     if (await dbDir.exists()) await dbDir.delete(recursive: true);
   });
 
-  test('la versión de esta app tiene sus novedades escritas', () {
-    expect(WhatsNewSheet.entryFor(kAppVersion), isNotNull, reason: 'al publicar, agrega la versión a WhatsNewSheet.entries');
+  // 0.18.17: una versión sin nada para la persona puede no tener novedades
+  test('las novedades no pasan de la versión de esta app', () {
+    expect(WhatsNewSheet.compareVersions(WhatsNewSheet.entries.first.version, kAppVersion), lessThanOrEqualTo(0));
     final versions = WhatsNewSheet.entries.map((e) => e.version).toList();
     expect(versions.toSet().length, versions.length, reason: 'sin versiones repetidas');
+  });
+
+  // 0.18.17: cada versión dice por su cuenta si es «Novedad» o «Arreglos»; antes
+  // dependía del aviso de Inicio y varias versiones nuevas salían como «Arreglos»
+  test('las versiones que traen algo para usar dicen «Novedad»', () {
+    for (final v in ['0.18.9', '0.18.13', '0.18.14', '0.18.15', '0.18.16']) {
+      expect(WhatsNewSheet.entryFor(v)?.isNew, isTrue, reason: '$v trae cosas nuevas');
+    }
+    for (final h in WhatsNewSheet.highlights) {
+      expect(WhatsNewSheet.entryFor(h.version)?.isNew, isTrue, reason: '${h.version} tiene aviso en Inicio');
+    }
+  });
+
+  test('cada versión tiene fecha, título y puntos, de la más nueva a la más vieja', () {
+    const entries = WhatsNewSheet.entries;
+    for (var i = 0; i < entries.length; i++) {
+      final e = entries[i];
+      expect(RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(e.date), isTrue, reason: '${e.version}: fecha AAAA-MM-DD');
+      expect(e.title.trim(), isNotEmpty, reason: e.version);
+      expect(e.items, isNotEmpty, reason: e.version);
+      if (i > 0) {
+        expect(WhatsNewSheet.compareVersions(entries[i - 1].version, e.version), 1, reason: 'orden en ${e.version}');
+        expect(entries[i - 1].date.compareTo(e.date) >= 0, isTrue, reason: 'fecha de ${e.version}');
+      }
+    }
+  });
+
+  testWidgets('Novedades muestra solo las 4 versiones más nuevas y el enlace a todas', (tester) async {
+    tester.view.physicalSize = const Size(400, 3000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.lightTheme,
+      home: Builder(builder: (context) => TextButton(onPressed: () => WhatsNewSheet.show(context), child: const Text('abrir'))),
+    ));
+    await tester.tap(find.text('abrir'));
+    await tester.pumpAndSettle();
+    const entries = WhatsNewSheet.entries;
+    for (final e in entries.take(WhatsNewSheet.shownInApp)) {
+      expect(find.text('${e.version} · ${e.title}'), findsOneWidget);
+    }
+    final old = entries[WhatsNewSheet.shownInApp];
+    expect(find.text('${old.version} · ${old.title}'), findsNothing);
+    expect(find.text('Novedad'), findsNWidgets(entries.take(4).where((e) => e.isNew).length));
+    expect(find.text('Arreglos'), findsNWidgets(entries.take(4).where((e) => !e.isNew).length));
+    expect(find.text('Ver todas las versiones'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   /// Deja que la base responda. Con [until], espera hasta verlo (máximo ~4 s): en la

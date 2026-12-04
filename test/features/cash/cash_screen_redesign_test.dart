@@ -30,8 +30,10 @@ void main() {
   const businessId = 'biz-cash';
   final appDb = AppDatabase.instance;
   final cash = CashRegisterRepository.instance;
-  final now = appNow();
-  final business = Business(id: businessId, userId: 'u1', name: 'Barbería', cashRegisterEnabled: true, createdAt: now);
+  // La hora del negocio: se toma en cada prueba, ya con la zona del negocio puesta (si no,
+  // con el equipo en otra zona, como en la CI, las ventas quedan fuera del turno)
+  late DateTime now;
+  final business = Business(id: businessId, userId: 'u1', name: 'Barbería', cashRegisterEnabled: true, createdAt: DateTime(2026, 11, 1));
 
   Future<void> deleteDbFile() async {
     for (final name in ['stockealo_v2.db', 'stockealo_$account.db']) {
@@ -54,8 +56,9 @@ void main() {
     final db = await appDb.database;
     await db.insert('users', {'id': 'u1', 'email': 'ana@x.com', 'password': authManagedPassword, 'created_at': '2026-10-01'});
     await db.insert('businesses', business.toMap());
-    AuthRepository.debugCurrentUser = AppUser(id: 'u1', email: 'ana@x.com', name: 'Ana', createdAt: now);
     BusinessRepository.instance.activeBusinessNotifier.value = business;
+    now = appNow();
+    AuthRepository.debugCurrentUser = AppUser(id: 'u1', email: 'ana@x.com', name: 'Ana', createdAt: now);
   });
 
   tearDown(() {

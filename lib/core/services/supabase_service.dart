@@ -659,6 +659,7 @@ class SupabaseService {
               'services_schedule': b['services_schedule'],
               'services_multi': b['services_multi'] == true ? 1 : 0,
               'ticket_info': b['ticket_info'],
+              'cash_close_days': (b['cash_close_days'] as num?)?.toInt() ?? 1,
               'is_deleted': (b['is_deleted'] as int?) ?? 0,
               'deleted_at': b['deleted_at'],
               'created_at': b['created_at'] ?? DateTime.now().toIso8601String(),
@@ -1783,6 +1784,8 @@ class SupabaseService {
         },
         // Datos del tiquete (0.15.0): solo si el negocio los puso
         if (b['ticket_info'] != null) 'ticket_info': b['ticket_info'],
+        // Caja diaria o semanal (0.18.16)
+        'cash_close_days': (b['cash_close_days'] as num?)?.toInt() ?? 1,
         'is_deleted': (b['is_deleted'] as int?) ?? 0,
       };
 

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
 import '../../../../core/design/content_width.dart';
 import '../../../../core/design/pro_crown.dart';
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/services/phone_alerts_service.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../pro/data/pro_service.dart';
 import '../../../pro/presentation/screens/pro_screen.dart';
@@ -33,6 +36,9 @@ class ModulesScreen extends StatefulWidget {
 
 class _ModulesScreenState extends State<ModulesScreen> {
   late bool _cash = widget.business.cashRegisterEnabled;
+
+  /// Cada cuántos días se cierra la caja (0.18.16): 1 o 7
+  late int _closeDays = widget.business.cashCloseDays;
   bool _saving = false;
 
   @override
@@ -54,6 +60,29 @@ class _ModulesScreenState extends State<ModulesScreen> {
     } catch (e) {
       if (mounted) {
         setState(() => _cash = !on);
+        AppToast.showError(context, 'No se pudo guardar: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _setCloseDays(int days) async {
+    final before = _closeDays;
+    setState(() {
+      _closeDays = days;
+      _saving = true;
+    });
+    try {
+      await BusinessRepository.instance.updateBusiness(id: widget.business.id, cashCloseDays: days);
+      // El recordatorio de cierre cambia de día según el ajuste
+      unawaited(PhoneAlertsService.instance.refreshCashReminder());
+      if (mounted) {
+        AppToast.showSuccess(context, days == 7 ? 'Listo: la caja se cierra cada semana.' : 'Listo: la caja se cierra cada día.');
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _closeDays = before);
         AppToast.showError(context, 'No se pudo guardar: $e');
       }
     } finally {
@@ -146,6 +175,28 @@ class _ModulesScreenState extends State<ModulesScreen> {
                   onChanged: widget.canEdit && !_saving ? _setCash : null,
                 ),
               ),
+              // Caja diaria o semanal (0.18.16): cambia el aviso de caja abierta y el recordatorio
+              if (_cash)
+                Padding(
+                  padding: const EdgeInsets.only(left: AppSpace.xl, bottom: AppSpace.md),
+                  child: Wrap(
+                    spacing: AppSpace.md,
+                    runSpacing: AppSpace.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text('Cierro la caja', style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
+                      SegmentedButton<int>(
+                        segments: const [
+                          ButtonSegment(value: 1, label: Text('Cada día')),
+                          ButtonSegment(value: 7, label: Text('Cada semana')),
+                        ],
+                        selected: {_closeDays},
+                        showSelectedIcon: false,
+                        onSelectionChanged: widget.canEdit && !_saving ? (v) => _setCloseDays(v.first) : null,
+                      ),
+                    ],
+                  ),
+                ),
               _module(
                 icon: Icons.view_kanban_outlined,
                 title: 'Servicios',

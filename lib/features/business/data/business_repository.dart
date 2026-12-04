@@ -201,6 +201,9 @@ class BusinessRepository extends ChangeNotifier {
 
     /// Zona horaria (0.16.6); '' vuelve a la del país
     String? timeZone,
+
+    /// Cada cuántos días se cierra la caja (0.18.16): 1 o 7
+    int? cashCloseDays,
   }) async {
     final db = await _dbProvider.database;
     final Map<String, dynamic> updateData = {
@@ -219,6 +222,7 @@ class BusinessRepository extends ChangeNotifier {
       if (servicesMulti != null) 'services_multi': servicesMulti ? 1 : 0,
       if (ticketInfo != null) 'ticket_info': ticketInfo.isEmpty ? null : ticketInfo,
       if (timeZone != null) 'time_zone': timeZone.isEmpty ? null : timeZone,
+      if (cashCloseDays != null) 'cash_close_days': cashCloseDays == 7 ? 7 : 1,
     };
 
     await db.update(

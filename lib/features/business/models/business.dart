@@ -40,6 +40,9 @@ class Business {
 
   /// Datos del tiquete (0.15.0): JSON de TicketInfo; null = el tiquete de siempre
   final String? ticketInfo;
+
+  /// Cada cuántos días cierra la caja (0.18.16): 1 = cada día, 7 = cada semana
+  final int cashCloseDays;
   final DateTime createdAt;
   final bool isSynced;
   final bool isDeleted;
@@ -62,6 +65,7 @@ class Business {
     this.servicesSchedule,
     this.description,
     this.ticketInfo,
+    this.cashCloseDays = 1,
     required this.createdAt,
     this.isSynced = false,
     this.isDeleted = false,
@@ -105,6 +109,7 @@ class Business {
     String? servicesSchedule,
     String? description,
     String? ticketInfo,
+    int? cashCloseDays,
     DateTime? createdAt,
     bool? isSynced,
     bool? isDeleted,
@@ -127,6 +132,7 @@ class Business {
       servicesSchedule: servicesSchedule ?? this.servicesSchedule,
       description: description ?? this.description,
       ticketInfo: ticketInfo ?? this.ticketInfo,
+      cashCloseDays: cashCloseDays ?? this.cashCloseDays,
       createdAt: createdAt ?? this.createdAt,
       isSynced: isSynced ?? this.isSynced,
       isDeleted: isDeleted ?? this.isDeleted,
@@ -152,6 +158,7 @@ class Business {
       'services_schedule': servicesSchedule,
       'description': description,
       'ticket_info': ticketInfo,
+      'cash_close_days': cashCloseDays,
       'created_at': createdAt.toIso8601String(),
       'is_synced': isSynced ? 1 : 0,
       'is_deleted': isDeleted ? 1 : 0,
@@ -180,6 +187,7 @@ class Business {
       servicesSchedule: map['services_schedule'] as String?,
       description: map['description'] as String?,
       ticketInfo: map['ticket_info'] as String?,
+      cashCloseDays: (map['cash_close_days'] as num?)?.toInt() == 7 ? 7 : 1,
       createdAt: DateTime.parse(map['created_at'] as String),
       isSynced: (map['is_synced'] as int?) == 1,
       isDeleted: (map['is_deleted'] as int? ?? 0) == 1,

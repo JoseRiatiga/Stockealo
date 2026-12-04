@@ -83,6 +83,19 @@ class WhatsNewSheet {
   /// La más nueva primero. Al publicar, se agrega aquí la versión nueva.
   static const entries = <WhatsNewEntry>[
     (
+      version: '0.18.16',
+      title: 'Caja renovada y caja semanal',
+      items: [
+        'Caja renovada: pestañas Turno, Movimientos y Cierres, y los botones principales a la mano (arriba en el computador, abajo en el celular).',
+        'Turno: lo que debería haber en efectivo con su total, lo cobrado por otros medios aparte y el fiado separado, porque no es plata cobrada.',
+        'Puedes elegir si cierras la caja cada día o cada semana (en Módulos). Con caja semanal, el aviso de caja abierta y el recordatorio llegan al séptimo día.',
+        'Movimientos: cada entrada o salida dice quién la hizo y se anula desde «⋮ › Anular».',
+        'Cerrar caja ahora abre un panel a la derecha en el computador y su propia página en el celular, con el resumen del turno arriba.',
+        'En Cierres, toca un cierre anterior para ver su tiquete otra vez, imprimirlo o compartirlo.',
+        'En la web, el aviso de nueva versión sale en azul, con los botones en la misma línea.',
+      ],
+    ),
+    (
       version: '0.18.15',
       title: 'Servicios renovado y reservas en línea',
       items: [

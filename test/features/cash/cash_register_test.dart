@@ -5,6 +5,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stockealo/core/database/app_database.dart';
+import 'package:stockealo/core/services/phone_alerts_service.dart';
 import 'package:stockealo/core/services/supabase_service.dart';
 import 'package:stockealo/features/auth/data/auth_repository.dart';
 import 'package:stockealo/features/auth/models/app_user.dart';
@@ -179,6 +180,39 @@ void main() {
     final s = CashSession(id: 'x', businessId: businessId, openedBy: 'Ana', openedAt: opened, openingAmount: 0);
     expect(s.isStale(DateTime(2026, 11, 10, 20)), isFalse);
     expect(s.isStale(DateTime(2026, 11, 11, 7)), isTrue);
+  });
+
+  test('caja semanal: solo se marca para cerrarla al séptimo día', () {
+    final s = CashSession(id: 'x', businessId: businessId, openedBy: 'Ana', openedAt: opened, openingAmount: 0);
+    expect(s.daysOpen(DateTime(2026, 11, 16, 23)), 6);
+    expect(s.isStale(DateTime(2026, 11, 16, 23), 7), isFalse);
+    expect(s.isStale(DateTime(2026, 11, 17, 7), 7), isTrue);
+    // La diaria sigue igual
+    expect(s.isStale(DateTime(2026, 11, 11, 7), 1), isTrue);
+  });
+
+  test('recordatorio de cierre: diario a la hora elegida, semanal al séptimo día', () {
+    final s = CashSession(id: 'x', businessId: businessId, openedBy: 'Ana', openedAt: opened, openingAmount: 0);
+    // Diaria: hoy a las 20 si no ha pasado, si no mañana
+    expect(PhoneAlertsService.cashReminderAt(s, DateTime(2026, 11, 10, 9), 20), DateTime(2026, 11, 10, 20));
+    expect(PhoneAlertsService.cashReminderAt(s, DateTime(2026, 11, 10, 21), 20), DateTime(2026, 11, 11, 20));
+    // Semanal: no antes del 17 (abrió el 10) a las 20
+    expect(PhoneAlertsService.cashReminderAt(s, DateTime(2026, 11, 10, 9), 20, closeDays: 7), DateTime(2026, 11, 17, 20));
+    // Ya pasado el séptimo día: cada día a la hora elegida
+    expect(PhoneAlertsService.cashReminderAt(s, DateTime(2026, 11, 18, 21), 20, closeDays: 7), DateTime(2026, 11, 19, 20));
+  });
+
+  test('el ajuste de caja semanal se guarda en el negocio', () async {
+    final weekly = business.copyWith(cashCloseDays: 7);
+    expect(Business.fromMap(weekly.toMap()).cashCloseDays, 7);
+    // Valores raros o viejos quedan en diaria
+    expect(Business.fromMap({...business.toMap(), 'cash_close_days': 3}).cashCloseDays, 1);
+    final row = Map<String, Object?>.of(business.toMap())..remove('cash_close_days');
+    expect(Business.fromMap(row).cashCloseDays, 1);
+    final db = await appDb.database;
+    await db.update('businesses', {'cash_close_days': 7}, where: 'id = ?', whereArgs: [businessId]);
+    final saved = (await db.query('businesses', where: 'id = ?', whereArgs: [businessId])).single;
+    expect(Business.fromMap(saved).cashCloseDays, 7);
   });
 
   test('caja obligatoria: con la caja cerrada no se puede vender, por ningún medio', () async {

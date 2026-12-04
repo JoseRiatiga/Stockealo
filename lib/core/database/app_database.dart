@@ -18,7 +18,7 @@ const String _ownerAuthIdKey = 'db_owner_auth_id';
 const String _ownerEmailKey = 'db_owner_email';
 
 class AppDatabase {
-  static const int _schemaVersion = 37;
+  static const int _schemaVersion = 38;
 
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -595,6 +595,12 @@ class AppDatabase {
     if (oldVersion < 35 && newVersion >= 35) await saleLineDiscountV35(db);
     if (oldVersion < 36 && newVersion >= 36) await transferAlertsBranchesV36(db);
     if (oldVersion < 37 && newVersion >= 37) await servicesBranchesV37(db);
+    if (oldVersion < 38 && newVersion >= 38) await cashCloseDaysV38(db);
+  }
+
+  /// 0.18.16: cada cuántos días cierra la caja el negocio (1 = cada día, 7 = cada semana)
+  static Future<void> cashCloseDaysV38(Database db) async {
+    await _addColumnIfMissing(db, 'businesses', 'cash_close_days', 'INTEGER NOT NULL DEFAULT 1');
   }
 
   /// 0.18.13 (docs/plan-0.18.13.md): Servicios por sede. branch_id vacío = Principal en
@@ -1227,6 +1233,7 @@ class AppDatabase {
     await saleLineDiscountV35(db);
     await transferAlertsBranchesV36(db);
     await servicesBranchesV37(db);
+    await cashCloseDaysV38(db);
 
     // NOTA: NO se inserta ninguna empresa ni categoría por defecto.
     // El usuario crea todo desde cero.

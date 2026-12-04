@@ -15,6 +15,7 @@ import 'package:stockealo/features/auth/models/app_user.dart';
 import 'package:stockealo/features/business/data/business_repository.dart';
 import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/business/presentation/active_business_scope.dart';
+import 'package:stockealo/features/business/presentation/screens/modules_screen.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/cash/models/cash_session.dart';
 import 'package:stockealo/features/cash/presentation/screens/cash_register_screen.dart';
@@ -220,6 +221,64 @@ void main() {
     expect(find.text('Efectivo'), findsNothing, reason: 'el efectivo va arriba, no repetido');
     expect(find.text('Últimos movimientos'), findsNothing, reason: 'en el celular va en su pestaña');
     expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('caja semanal: aviso gris en la semana y rojo al pasar los siete días (Fase 2b)', (tester) async {
+    size(tester, 390);
+    BusinessRepository.instance.activeBusinessNotifier.value = business.copyWith(cashCloseDays: 7);
+    await tester.runAsync(() => cash.openSession(
+        businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: now.subtract(const Duration(days: 3))));
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Semana'));
+    expect(find.text('Tu caja se cierra cada semana.'), findsOneWidget);
+    expect(find.text('Sin cerrar'), findsNothing);
+    await drain(tester);
+
+    final db = await tester.runAsync(() => appDb.database);
+    await tester.runAsync(() => db!.update('cash_sessions', {'opened_at': now.subtract(const Duration(days: 8)).toIso8601String()}));
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Sin cerrar'));
+    expect(find.text('Ciérrala para cuadrar la semana.'), findsOneWidget);
+    expect(find.text('Semana'), findsNothing);
+    await drain(tester);
+  });
+
+  testWidgets('caja diaria: una caja abierta de ayer sale en rojo', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(() => cash.openSession(
+        businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: now.subtract(const Duration(days: 2))));
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Sin cerrar'));
+    expect(find.text('Ciérrala para cuadrar ese día y abre la de hoy.'), findsOneWidget);
+    await drain(tester);
+  });
+
+  testWidgets('Módulos: con la caja prendida se elige cerrarla cada día o cada semana', (tester) async {
+    size(tester, 390);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.build(Brightness.light),
+      home: ModulesScreen(business: business, canEdit: true),
+    ));
+    await tester.pump();
+    expect(find.text('Cierro la caja'), findsOneWidget);
+    await tester.tap(find.text('Cada semana'));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    final row = await tester.runAsync(() async =>
+        (await (await appDb.database).query('businesses', where: 'id = ?', whereArgs: [businessId])).single);
+    expect(row!['cash_close_days'], 7);
+    await drain(tester);
+
+    // Sin la caja prendida no aparece
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.build(Brightness.light),
+      home: ModulesScreen(business: business.copyWith(cashRegisterEnabled: false), canEdit: true),
+    ));
+    await tester.pump();
+    expect(find.text('Cierro la caja'), findsNothing);
     await drain(tester);
   });
 

@@ -43,11 +43,15 @@ class CashSession {
   double? get difference =>
       (countedAmount != null && expectedAmount != null) ? countedAmount! - expectedAmount! : null;
 
-  /// La caja quedó abierta desde un día anterior
-  bool isStale([DateTime? now]) {
+  /// Días de calendario que lleva abierta (0 = se abrió hoy)
+  int daysOpen([DateTime? now]) {
     final n = now ?? DateTime.now();
-    return isOpen && DateTime(openedAt.year, openedAt.month, openedAt.day).isBefore(DateTime(n.year, n.month, n.day));
+    return DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(openedAt.year, openedAt.month, openedAt.day)).inDays;
   }
+
+  /// Ya tocaba cerrarla: con caja diaria ([closeDays] 1), desde el día siguiente; con
+  /// caja semanal (7, 0.18.16), desde el séptimo día
+  bool isStale([DateTime? now, int closeDays = 1]) => isOpen && daysOpen(now) >= closeDays;
 
   CashSession copyWith({
     DateTime? closedAt,

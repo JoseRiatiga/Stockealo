@@ -19,6 +19,7 @@ import '../utils/currency_formatter.dart';
 import 'data_events.dart';
 import '../../features/pro/data/pro_service.dart';
 import '../../features/cash/data/cash_register_repository.dart';
+import '../../features/cash/models/cash_session.dart';
 import '../../features/reports/data/daily_close.dart';
 import '../../features/dashboard/data/first_sale.dart';
 
@@ -323,6 +324,18 @@ class PhoneAlertsService {
   /// Programa el aviso «Cierra la caja» si la caja del negocio activo está abierta: hoy a
   /// la hora de cierre o, si ya pasó, mañana. Se llama al abrir la app, al abrir o cerrar
   /// la caja y al cambiar el ajuste.
+  /// Cuándo recordar cerrar la caja: a la hora elegida, hoy o mañana. Con caja semanal
+  /// (0.18.16) no antes del séptimo día desde que se abrió; después, cada día
+  static DateTime cashReminderAt(CashSession open, DateTime now, int hour, {int closeDays = 1}) {
+    var when = DateTime(now.year, now.month, now.day, hour);
+    if (closeDays > 1) {
+      final due = DateTime(open.openedAt.year, open.openedAt.month, open.openedAt.day + closeDays, hour);
+      if (due.isAfter(when)) when = due;
+    }
+    if (!when.isAfter(now)) when = when.add(const Duration(days: 1));
+    return when;
+  }
+
   Future<void> refreshCashReminder({DateTime? now}) async {
     if (!_ready) return;
     try {
@@ -333,13 +346,13 @@ class PhoneAlertsService {
       final open = await CashRegisterRepository.instance.getOpenSession(business.id, anyBranch: true);
       if (open == null) return;
       final at = now ?? DateTime.now();
-      final hour = await cashHour();
-      var when = DateTime(at.year, at.month, at.day, hour);
-      if (!when.isAfter(at)) when = when.add(const Duration(days: 1));
+      final when = cashReminderAt(open, at, await cashHour(), closeDays: business.cashCloseDays);
       await _plugin.zonedSchedule(
         _cashId,
         'Cierra la caja · ${business.name}',
-        'La caja sigue abierta. Ciérrala para cuadrar el día.',
+        business.cashCloseDays == 7
+            ? 'La caja sigue abierta. Ciérrala para cuadrar la semana.'
+            : 'La caja sigue abierta. Ciérrala para cuadrar el día.',
         tz.TZDateTime.from(when.toUtc(), tz.UTC),
         const NotificationDetails(android: _cashChannel),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,

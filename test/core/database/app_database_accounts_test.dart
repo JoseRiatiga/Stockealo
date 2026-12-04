@@ -83,7 +83,8 @@ void main() {
         containsAll(['is_deleted', 'deleted_at', 'description', 'country', 'icon', 'color', 'logo_url', 'cash_register_enabled']),
       );
       expect(await columnsOf('app_settings'), isNotEmpty);
-      expect(await db.getVersion(), 37);
+      expect(await db.getVersion(), 38);
+      expect(await columnsOf('businesses'), contains('cash_close_days'), reason: 'caja diaria o semanal (0.18.16)');
       expect(await columnsOf('sales'), contains('line_discount'), reason: 'precio en esta venta (0.18.11)');
       expect(await columnsOf('businesses'), contains('time_zone'), reason: 'hora del negocio (0.16.6)');
       expect(await columnsOf('staff'), containsAll(['chair_rent', 'rent_period']));

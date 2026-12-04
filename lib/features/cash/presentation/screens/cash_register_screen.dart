@@ -740,19 +740,42 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
+  /// Aviso de la caja abierta de otros días. Caja diaria: en rojo desde el día
+  /// siguiente. Caja semanal (0.18.16): en gris mientras va la semana y en rojo
+  /// desde el séptimo día
+  Widget? _openNotice(CashSession session) {
+    final closeDays = (ActiveBusinessScope.of(context) ?? ActiveBusinessScope.read(context))?.cashCloseDays ?? 1;
+    // Mismo reloj con que se guarda la hora de apertura
+    final now = DateTime.now();
+    final since = DateFormat('d MMM', 'es_CO').format(session.openedAt);
+    if (session.isStale(now, closeDays)) {
+      return AttentionRow(
+        icon: Icons.point_of_sale_outlined,
+        tone: AppTone.danger,
+        title: closeDays == 7
+            ? 'La caja lleva ${session.daysOpen(now)} días abierta (desde el $since)'
+            : 'La caja quedó abierta desde el $since',
+        detail: closeDays == 7 ? 'Ciérrala para cuadrar la semana.' : 'Ciérrala para cuadrar ese día y abre la de hoy.',
+        pill: 'Sin cerrar',
+      );
+    }
+    if (closeDays == 7 && session.daysOpen(now) > 0) {
+      return AttentionRow(
+        icon: Icons.point_of_sale_outlined,
+        tone: AppTone.neutral,
+        title: 'Turno abierto desde el ${DateFormat("EEEE d MMM", 'es_CO').format(session.openedAt)}',
+        detail: 'Tu caja se cierra cada semana.',
+        pill: 'Semana',
+      );
+    }
+    return null;
+  }
+
   Widget _openView() {
     final session = _open!;
     final s = _summary!;
     final others = _otherMethodsCard(s);
-    final stale = session.isStale()
-        ? AttentionRow(
-            icon: Icons.point_of_sale_outlined,
-            tone: AppTone.danger,
-            title: 'La caja quedó abierta desde el ${DateFormat('d MMM', 'es_CO').format(session.openedAt)}',
-            detail: 'Ciérrala para cuadrar ese día y abre la de hoy.',
-            pill: 'Sin cerrar',
-          )
-        : null;
+    final stale = _openNotice(session);
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 860;

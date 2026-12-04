@@ -254,6 +254,74 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('celular: cerrar caja abre su página con el resumen arriba y el resultado en grande (Fase 4)', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(shift);
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Cerrar caja'));
+    await tester.tap(find.text('Cerrar caja'));
+    await tester.pump();
+    await waitFor(tester, find.byType(AppBar));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, 'Cerrar caja'), findsOneWidget, reason: 'página propia, no una hoja abajo');
+    expect(find.text('Debería haber en efectivo'), findsOneWidget);
+    expect(find.text('Cobrado por otros medios'), findsOneWidget);
+    expect(find.text('CUENTA EL EFECTIVO'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '80000');
+    await tester.pump();
+    expect(find.text('La caja está justa'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '70000');
+    await tester.pump();
+    expect(find.text('Faltan \$10.000'), findsOneWidget);
+    expect(find.text('Nota (obligatoria: explica la diferencia)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('computador: cerrar caja abre el panel a la derecha y al cerrar sale el tiquete (Fase 4)', (tester) async {
+    size(tester, 1280);
+    await tester.runAsync(shift);
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Cerrar caja'));
+    await tester.tap(find.text('Cerrar caja'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cuenta el efectivo que hay en la caja.'), findsOneWidget, reason: 'el panel de la derecha');
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.text('Debería haber en efectivo'), findsNWidgets(2), reason: 'la pantalla detrás y el panel');
+
+    await tester.enterText(find.widgetWithText(TextField, 'Efectivo contado'), '80000');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Cerrar caja').last);
+    await tester.pump();
+    await waitFor(tester, find.text('Caja cerrada'));
+    expect(find.text('Caja cerrada'), findsWidgets);
+    expect(find.text('La caja está justa'), findsWidgets);
+    await drain(tester);
+  });
+
+  testWidgets('arqueo ciego: al cerrar no ve lo esperado, solo los otros medios (Fase 4)', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(shift);
+    Permissions.applyBusiness(builtins: {
+      Permissions.cashier: Permissions.defaultsFor(Permissions.cashier).difference({Perm.cashExpected}),
+    });
+    addTearDown(Permissions.applyBusiness);
+    await tester.pumpWidget(app(role: Permissions.cashier));
+    await waitFor(tester, find.text('Cerrar caja'));
+    await tester.tap(find.text('Cerrar caja'));
+    await tester.pump();
+    await waitFor(tester, find.byType(AppBar));
+    await tester.pumpAndSettle();
+    expect(find.text('Debería haber en efectivo'), findsNothing);
+    expect(find.text('Cuenta todo el efectivo de la caja y escribe cuánto hay.'), findsOneWidget);
+    expect(find.text('Cobrado por otros medios'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '1000');
+    await tester.pump();
+    expect(find.textContaining('Faltan'), findsNothing);
+    await drain(tester);
+  });
+
   testWidgets('Turno: el efectivo con su total y lo cobrado por otros medios, con el fiado aparte (Fase 2)', (tester) async {
     size(tester, 390);
     await tester.runAsync(shift);

@@ -5,6 +5,7 @@ import '../../../../core/design/qty_stepper.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/design/app_dialog.dart';
+import '../../../home/navigation/app_pane.dart';
 import '../../../../core/design/module_header.dart';
 import '../../../../core/design/stat_card.dart';
 import '../../../../core/design/status_pill.dart';
@@ -340,18 +341,43 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     if (!PermissionGuard.check(context, mine ? Perm.cashOwn : Perm.cashOthers)) return;
     final (servicesLines, servicesExtra) = await _servicesDay(session);
     if (!mounted) return;
-    final closed = await AppSheet.show<CashSession>(
-      context: context,
-      title: 'Cerrar caja',
-      subtitle: 'Cuenta el efectivo que hay en la caja.',
-      builder: (_) => _CloseForm(
-        session: session,
-        summary: summary,
-        servicesLines: servicesLines,
-        servicesExtra: servicesExtra,
-        blind: _blind,
-      ),
-    );
+    // Arriba, el resumen del turno solo para mirar (0.18.16); en arqueo ciego, sin lo esperado
+    final others = _otherMethodsCard(summary);
+    final header = <Widget>[
+      if (!_blind) _cashCard(summary),
+      if (others != null) others,
+    ];
+    Widget form() => _CloseForm(
+          session: session,
+          summary: summary,
+          servicesLines: servicesLines,
+          servicesExtra: servicesExtra,
+          blind: _blind,
+          header: header,
+        );
+    // Computador: panel a la derecha. Celular: página propia (antes, una hoja abajo)
+    final closed = MediaQuery.sizeOf(context).width >= AppSidePanel.wideFrom
+        ? await AppSidePanel.show<CashSession>(
+            context: context,
+            title: 'Cerrar caja',
+            subtitle: 'Cuenta el efectivo que hay en la caja.',
+            width: 520,
+            builder: (_) => form(),
+          )
+        : await AppPane.push<CashSession>(
+            context,
+            MaterialPageRoute(
+              builder: (_) => Scaffold(
+                appBar: AppBar(title: const Text('Cerrar caja')),
+                body: SafeArea(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppSpace.lg),
+                    child: form(),
+                  ),
+                ),
+              ),
+            ),
+          );
     if (closed == null || !mounted) return;
     await _load();
     if (!mounted) return;
@@ -1004,7 +1030,11 @@ class _CloseForm extends StatefulWidget {
   /// Arqueo ciego: sin lo esperado ni el resultado
   final bool blind;
 
+  /// El resumen del turno, arriba del conteo
+  final List<Widget> header;
+
   const _CloseForm({
+    this.header = const [],
     required this.session,
     required this.summary,
     required this.servicesLines,
@@ -1076,9 +1106,12 @@ class _CloseFormState extends State<_CloseForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        for (final h in widget.header) ...[h, const SizedBox(height: AppSpace.md)],
+        if (widget.header.isNotEmpty)
+          const SectionLabel('CUENTA EL EFECTIVO', padding: EdgeInsets.fromLTRB(0, AppSpace.sm, 0, AppSpace.xs)),
         if (widget.blind)
           Text('Cuenta todo el efectivo de la caja y escribe cuánto hay.', style: AppText.body(context, color: c.inkMuted))
-        else
+        else if (widget.header.isEmpty)
           Row(
             children: [
               Expanded(child: Text('Debería haber', style: AppText.body(context, color: c.inkMuted))),

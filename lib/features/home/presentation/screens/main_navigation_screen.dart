@@ -495,32 +495,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     final latest = await WebUpdateService.instance.checkForNewVersion();
     if (latest == null || !mounted || _webUpdateShown) return;
     _webUpdateShown = true;
-    final c = context.colors;
     final messenger = ScaffoldMessenger.of(context);
     messenger.showMaterialBanner(
-      MaterialBanner(
-        backgroundColor: c.infoSoft,
-        leading: Icon(Icons.system_update_alt_outlined, color: c.info),
-        content: Text(
-          latest.isEmpty
-              ? 'Hay una versión nueva de Stockealo. Toca Actualizar para usarla.'
-              : 'Hay una versión nueva de Stockealo ($latest). Toca Actualizar para usarla.',
-          style: TextStyle(color: c.ink),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              messenger.hideCurrentMaterialBanner();
-              // Se vuelve a ofrecer en la siguiente revisión
-              _webUpdateShown = false;
-            },
-            child: const Text('Más tarde'),
-          ),
-          FilledButton(
-            onPressed: () => WebUpdateService.instance.reloadToLatest(),
-            child: const Text('Actualizar'),
-          ),
-        ],
+      UpdateBanner.build(
+        context,
+        version: latest,
+        onLater: () {
+          messenger.hideCurrentMaterialBanner();
+          // Se vuelve a ofrecer en la siguiente revisión
+          _webUpdateShown = false;
+        },
+        onUpdate: () => WebUpdateService.instance.reloadToLatest(),
       ),
     );
   }
@@ -892,6 +877,51 @@ class _OutOfHours extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Aviso fijo de versión nueva en la web (0.18.15): en el azul del aviso y con los
+/// botones en la misma línea del texto. Antes salían abajo, en el color del negocio.
+class UpdateBanner {
+  UpdateBanner._();
+
+  static MaterialBanner build(
+    BuildContext context, {
+    required String version,
+    required VoidCallback onLater,
+    required VoidCallback onUpdate,
+  }) {
+    final c = context.colors;
+    return MaterialBanner(
+      backgroundColor: c.infoSoft,
+      padding: const EdgeInsetsDirectional.only(start: AppSpace.md, top: AppSpace.xs, end: AppSpace.sm, bottom: AppSpace.xs),
+      leading: Icon(Icons.system_update_alt_outlined, color: c.info),
+      content: Text(
+        version.isEmpty
+            ? 'Hay una versión nueva de Stockealo. Toca Actualizar para usarla.'
+            : 'Hay una versión nueva de Stockealo ($version). Toca Actualizar para usarla.',
+        style: AppText.body(context, color: c.ink),
+      ),
+      // Una sola acción (los dos botones juntos): así va al lado del texto, no debajo
+      actions: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: c.info),
+              onPressed: onLater,
+              child: const Text('Más tarde'),
+            ),
+            const SizedBox(width: AppSpace.xs),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: c.info, foregroundColor: Colors.white),
+              onPressed: onUpdate,
+              child: const Text('Actualizar'),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

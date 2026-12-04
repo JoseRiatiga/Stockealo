@@ -173,7 +173,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Movimientos'));
     await tester.pump();
-    expect(find.text('Todavía no hay entradas ni salidas en este turno.'), findsOneWidget);
+    expect(find.text('Todavía no hay entradas ni salidas'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await drain(tester);
   });
@@ -203,6 +203,54 @@ void main() {
     expect(find.text('Cierres anteriores'), findsOneWidget);
     expect(find.text('Justa'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('Movimientos: se anula desde «⋮ › Anular» y queda tachado (Fase 3)', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(() async {
+      final s = await cash.openSession(businessId: businessId, openingAmount: 20000, openedBy: 'Ana');
+      await cash.addMovement(session: s, kind: CashMovement.exit, reason: 'GASTO', amount: 5000, note: 'Hielo');
+    });
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Movimientos'));
+    await tester.tap(find.text('Movimientos'));
+    await tester.pump();
+    await waitFor(tester, find.byIcon(Icons.more_vert));
+    expect(find.textContaining('Gasto (Hielo)'), findsOneWidget);
+    expect(find.text('ana@x.com'), findsOneWidget, reason: 'quién la hizo');
+    expect(find.textContaining('Toca un movimiento'), findsNothing, reason: 'ya no se anula tocando la fila');
+
+    await tester.tap(find.textContaining('Gasto (Hielo)'));
+    await tester.pump();
+    expect(find.text('Anular este movimiento'), findsNothing, reason: 'tocar la fila no hace nada');
+
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Anular').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Anular este movimiento'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Anular'));
+    await tester.pump();
+    await waitFor(tester, find.text('Anulado'));
+    expect(find.text('Anulado'), findsOneWidget);
+    expect(find.byIcon(Icons.more_vert), findsNothing, reason: 'lo anulado ya no se puede anular otra vez');
+    await drain(tester);
+  });
+
+  testWidgets('Movimientos vacío: el texto y los botones Entrada y Salida (Fase 3)', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(() => cash.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana'));
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Movimientos'));
+    await tester.tap(find.text('Movimientos'));
+    await tester.pump();
+    await waitFor(tester, find.text('Todavía no hay entradas ni salidas'));
+    expect(find.text('+ Entrada'), findsOneWidget);
+    expect(find.text('− Salida'), findsOneWidget);
+    await tester.tap(find.text('− Salida'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gasto'), findsWidgets, reason: 'se abre la hoja de la salida');
     await drain(tester);
   });
 

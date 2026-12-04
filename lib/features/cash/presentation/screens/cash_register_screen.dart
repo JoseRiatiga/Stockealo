@@ -512,7 +512,19 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       return const [AllBranchesNotice(text: 'Estás viendo todas las sedes. Para ver las entradas y salidas, elige una sede.')];
     }
     if (_open == null) return [note('La caja está cerrada. Aquí salen las entradas y salidas del turno abierto.')];
-    if (_movements.isEmpty) return [note('Todavía no hay entradas ni salidas en este turno.')];
+    if (_movements.isEmpty) {
+      return [
+        note('Todavía no hay entradas ni salidas'),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: AppSpace.md,
+          children: [
+            OutlinedButton(onPressed: () => _movement(CashMovement.entry), child: const Text('+ Entrada')),
+            OutlinedButton(onPressed: () => _movement(CashMovement.exit), child: const Text('− Salida')),
+          ],
+        ),
+      ];
+    }
     return [_movesCard()];
   }
 
@@ -833,19 +845,15 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         children: [
           Text('Entradas y salidas', style: AppText.title(context)),
           const SizedBox(height: AppSpace.sm),
-          for (final m in _movements) _movementRow(m),
-          if (_open != null && _movements.any((m) => m.voidsId == null && !_voided.contains(m.id)))
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpace.xs),
-              child: Text('¿Te equivocaste? Toca un movimiento para anularlo.', style: AppText.caption(context)),
-            ),
+          for (final m in _movements) _movementRow(m, withAuthor: true),
         ],
       );
 
   /// Movimientos anulados y sus anulaciones (0.16.4)
   Set<String> get _voided => CashRegisterRepository.voidedIds(_movements);
 
-  Widget _movementRow(CashMovement m) {
+  /// Una entrada o salida; se anula desde «⋮ › Anular» (0.18.16), ya no tocando la fila
+  Widget _movementRow(CashMovement m, {bool withAuthor = false}) {
     final c = context.colors;
     final voided = _voided.contains(m.id);
     final original = m.voidsId == null ? null : _movements.where((o) => o.id == m.voidsId).firstOrNull;
@@ -853,18 +861,22 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         ? '${_hour(m.date)} · Anula ${original == null ? 'un movimiento' : '«${original.reasonLabel}» de las ${_hour(original.date)}'}'
         : '${_hour(m.date)} · ${m.reasonLabel}${m.visibleNote == null ? '' : ' (${m.visibleNote})'}';
     final canVoid = _open != null && !voided && m.voidsId == null;
-    return InkWell(
-      borderRadius: BorderRadius.circular(AppRadius.control),
-      onTap: canVoid ? () => _voidMovement(m) : null,
-      child: Padding(
+    final author = withAuthor ? m.createdBy : null;
+    return Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(
           children: [
             Expanded(
-              child: Text(
-                label,
-                style: AppText.body(context, color: voided ? c.inkMuted : null)
-                    .copyWith(decoration: voided && m.voidsId == null ? TextDecoration.lineThrough : null),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: AppText.body(context, color: voided ? c.inkMuted : null)
+                        .copyWith(decoration: voided && m.voidsId == null ? TextDecoration.lineThrough : null),
+                  ),
+                  if (author != null && author.isNotEmpty) Text(author, style: AppText.caption(context)),
+                ],
               ),
             ),
             if (voided && m.voidsId == null) ...[
@@ -876,10 +888,18 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
               style: AppText.amount(context, size: AppText.sizeBody, weight: FontWeight.w600, color: voided ? c.inkMuted : (m.signed < 0 ? c.danger : c.ink))
                   .copyWith(decoration: voided && m.voidsId == null ? TextDecoration.lineThrough : null),
             ),
+            if (canVoid)
+              PopupMenuButton<String>(
+                tooltip: 'Opciones del movimiento',
+                icon: const Icon(Icons.more_vert, size: 20),
+                onSelected: (_) => _voidMovement(m),
+                itemBuilder: (_) => const [PopupMenuItem(value: 'void', child: Text('Anular'))],
+              )
+            else if (_open != null)
+              const SizedBox(width: 40),
           ],
         ),
-      ),
-    );
+      );
   }
 
   /// Anula un movimiento equivocado: queda el contrario y los dos se ven tachados (0.16.4)

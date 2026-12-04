@@ -6,6 +6,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stockealo/core/database/app_database.dart';
+import 'package:stockealo/core/permissions/permissions.dart';
 import 'package:stockealo/core/services/supabase_service.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/core/utils/business_clock.dart';
@@ -91,10 +92,30 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  Widget app() => MaterialApp(
+  Widget app({String role = 'OWNER'}) => MaterialApp(
         theme: AppTheme.build(Brightness.light),
-        home: ActiveBusinessScope(child: const CashRegisterScreen(businessId: businessId, userName: 'Ana', embedded: true)),
+        home: ActiveBusinessScope(child: CashRegisterScreen(businessId: businessId, userName: 'Ana', role: role, embedded: true)),
       );
+
+  Future<void> sale(String id, double total, String method, DateTime at) async {
+    final db = await appDb.database;
+    await db.insert('sales', {
+      'id': id, 'business_id': businessId, 'product_name': 'Corte', 'quantity': 1, 'date': at.toIso8601String(),
+      'total': total, 'total_cost': 0, 'net_profit': total, 'payment_method': method,
+      'created_at': at.toIso8601String(), 'is_synced': 0,
+    });
+  }
+
+  /// Turno abierto hace una hora con ventas en efectivo, Nequi y fiado
+  Future<CashSession> shift() async {
+    final opened = now.subtract(const Duration(hours: 1));
+    final s = await cash.openSession(businessId: businessId, openingAmount: 50000, openedBy: 'Ana', now: opened);
+    final at = now.subtract(const Duration(minutes: 30));
+    await sale('s1', 30000, 'EFECTIVO', at);
+    await sale('s2', 20000, 'NEQUI', at);
+    await sale('s3', 10000, 'FIADO', at);
+    return s;
+  }
 
   testWidgets('celular, caja cerrada: pestañas sin «Más», abrir desde el formulario y «Abrir caja» en las otras', (tester) async {
     size(tester, 390);
@@ -135,7 +156,7 @@ void main() {
     expect(find.text('± Movimiento'), findsOneWidget);
     expect(find.text('Cerrar caja'), findsOneWidget);
     expect(find.text('+ Entrada'), findsNothing, reason: 'en el celular no caben tres');
-    expect(find.text('Debería haber en la caja'), findsOneWidget);
+    expect(find.text('Debería haber en efectivo'), findsOneWidget);
 
     await tester.tap(find.text('± Movimiento'));
     await tester.pumpAndSettle();
@@ -180,6 +201,82 @@ void main() {
     await tester.pump();
     expect(find.text('Cierres anteriores'), findsOneWidget);
     expect(find.text('Justa'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('Turno: el efectivo con su total y lo cobrado por otros medios, con el fiado aparte (Fase 2)', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(shift);
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Total en efectivo'));
+    expect(find.text('Debería haber en efectivo'), findsOneWidget);
+    expect(find.text('Total en efectivo'), findsOneWidget);
+    expect(find.text('\$80.000'), findsNWidgets(2), reason: 'la cifra grande y el total: 50.000 + 30.000');
+    expect(find.text('Cobrado por otros medios'), findsOneWidget);
+    expect(find.text('Nequi'), findsOneWidget);
+    expect(find.text('Quedó fiado (no es plata cobrada)'), findsOneWidget);
+    expect(find.text('Fiado'), findsNothing, reason: 'el fiado ya no sale como cobrado');
+    expect(find.text('Efectivo'), findsNothing, reason: 'el efectivo va arriba, no repetido');
+    expect(find.text('Últimos movimientos'), findsNothing, reason: 'en el celular va en su pestaña');
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('Turno en el computador: dos columnas con los últimos movimientos', (tester) async {
+    size(tester, 1280);
+    await tester.runAsync(() async {
+      final s = await shift();
+      await cash.addMovement(session: s, kind: CashMovement.exit, reason: 'GASTO', amount: 5000, note: 'almuerzo');
+    });
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Últimos movimientos'));
+    expect(find.text('Últimos movimientos'), findsOneWidget);
+    expect(find.textContaining('almuerzo'), findsOneWidget);
+    final cashBox = tester.getTopLeft(find.text('Debería haber en efectivo'));
+    final others = tester.getTopLeft(find.text('Cobrado por otros medios'));
+    expect(others.dx, greaterThan(cashBox.dx + 300), reason: 'van lado a lado');
+    expect((others.dy - cashBox.dy).abs(), lessThan(40));
+    await tester.tap(find.text('Ver todos'));
+    await tester.pump();
+    expect(find.text('Entradas y salidas'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('caja cerrada: debajo del formulario, cómo quedó el último cierre', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(() async {
+      final s = await cash.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana');
+      await cash.closeSession(session: s, countedAmount: 0);
+    });
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Último cierre'));
+    expect(find.text('Último cierre'), findsOneWidget);
+    expect(find.text('Justa'), findsOneWidget);
+    await tester.tap(find.text('Último cierre'));
+    await tester.pump();
+    expect(find.text('Cierres anteriores'), findsOneWidget, reason: 'lleva a Cierres');
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('arqueo ciego: no ve lo esperado ni el efectivo, sí los otros medios', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(shift);
+    // Un cajero al que el dueño le quitó «Ver lo esperado en caja»
+    Permissions.applyBusiness(builtins: {
+      Permissions.cashier: Permissions.defaultsFor(Permissions.cashier).difference({Perm.cashExpected}),
+    });
+    addTearDown(Permissions.applyBusiness);
+    await tester.pumpWidget(app(role: Permissions.cashier));
+    await waitFor(tester, find.text('Arqueo ciego'));
+    expect(find.text('Arqueo ciego'), findsOneWidget);
+    expect(find.text('Debería haber en efectivo'), findsNothing);
+    expect(find.text('Total en efectivo'), findsNothing);
+    expect(find.textContaining('80.000'), findsNothing);
+    expect(find.textContaining('30.000'), findsNothing, reason: 'las ventas en efectivo dejan sacar la cuenta');
+    expect(find.text('Nequi'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await drain(tester);
   });

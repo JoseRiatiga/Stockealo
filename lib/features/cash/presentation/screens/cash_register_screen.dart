@@ -21,6 +21,7 @@ import '../../../services/data/commissions_repository.dart';
 import '../../../services/data/services_repository.dart';
 import '../../../services/models/service_models.dart';
 import '../../data/cash_register_repository.dart';
+import '../../../sales/models/payment_method.dart';
 import '../../models/cash_session.dart';
 import '../widgets/open_cash.dart';
 import '../../../sales/presentation/widgets/sale_document.dart';
@@ -447,7 +448,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                     children: [
                       Center(
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 760),
+                          // Turno usa dos columnas en el computador (boceto 0.18.16)
+                          constraints: BoxConstraints(maxWidth: _section == CashSection.shift ? 1200 : 760),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: switch (_section) {
@@ -482,7 +484,21 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         _allOpenCard(),
       ];
     }
-    return [_open == null ? _closedView() : _openView()];
+    if (_open != null) return [_openView()];
+    return [
+      Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _closedView(),
+              if (_history.isNotEmpty) ...[const SizedBox(height: AppSpace.md), _lastClosingCard(_history.first)],
+            ],
+          ),
+        ),
+      ),
+    ];
   }
 
   /// Movimientos: las entradas y salidas del turno abierto
@@ -604,10 +620,42 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
-  Widget _openView() {
+  /// Cómo quedó el último cierre, debajo del formulario de abrir; lleva a Cierres
+  Widget _lastClosingCard(CashSession last) {
     final c = context.colors;
-    final session = _open!;
-    final s = _summary!;
+    final r = cashResult(last.difference ?? 0);
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      onTap: () => setState(() => _section = CashSection.closings),
+      child: _card(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Último cierre', style: AppText.small(context, color: c.inkMuted)),
+                    Text(
+                      '${toBeginningOfSentenceCase(DateFormat("EEEE d MMM", 'es_CO').format(last.closedAt!))} · '
+                      'contado ${CurrencyFormatter.format(last.countedAmount ?? 0)}',
+                      style: AppText.body(context, weight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+              if (!_blind) StatusPill((last.difference ?? 0).abs() < 1 ? 'Justa' : r.text, tone: r.tone),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Lo que hay que contar: el efectivo que debería haber, con su detalle y el total
+  Widget _cashCard(CashSummary s) {
+    final c = context.colors;
     final rows = <(String, double)>[
       ('Base inicial', s.openingAmount),
       ('Ventas en efectivo (${s.cashSalesCount})', s.cashSales),
@@ -618,72 +666,143 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       if (s.exits != 0) ('Salidas', -s.exits),
       if (s.cashPurchases != 0) ('Mercancía de contado', -s.cashPurchases),
     ];
-    final totalMethods = s.byMethod.values.fold<double>(0, (a, b) => a + b);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return _card(
       children: [
-        if (session.isStale()) ...[
-          AttentionRow(
+        if (_blind) ...[
+          // Arqueo ciego (0.15.0): sin lo esperado ni el detalle que lo deja calcular
+          Text('Arqueo ciego', style: AppText.title(context)),
+          const SizedBox(height: AppSpace.xs),
+          Text('Al cerrar, cuentas el efectivo sin ver cuánto debería haber. El dueño ve si la caja cuadró.',
+              style: AppText.small(context, color: c.inkMuted)),
+        ] else ...[
+          Text('Debería haber en efectivo', style: AppText.body(context, weight: FontWeight.w600, color: c.inkMuted)),
+          Text(CurrencyFormatter.format(s.expected), style: AppText.figure(context)),
+          if (s.tipsToDeliver > 0)
+            Text('De eso, ${CurrencyFormatter.format(s.tipsToDeliver)} son propinas por entregar.',
+                style: AppText.small(context, weight: FontWeight.w600, color: c.warning)),
+          const SizedBox(height: AppSpace.md),
+          for (final (label, value) in rows) _row(label, value),
+          Divider(height: AppSpace.lg, color: c.line),
+          _row('Total en efectivo', s.expected, bold: true),
+        ],
+      ],
+    );
+  }
+
+  /// Lo cobrado por otros medios (sin el efectivo, que va arriba). El fiado va aparte:
+  /// no es plata cobrada (antes salía «Fiado» como si lo fuera)
+  Widget? _otherMethodsCard(CashSummary s) {
+    final c = context.colors;
+    const cashCodes = {PaymentMethod.cash, 'ABONO_EFECTIVO', PaymentMethod.credit};
+    final others = [for (final e in s.byMethod.entries) if (!cashCodes.contains(e.key) && e.value.abs() >= 0.5) e];
+    final credit = s.byMethod[PaymentMethod.credit] ?? 0;
+    if (others.isEmpty && credit.abs() < 0.5) return null;
+    return _card(
+      children: [
+        Text('Cobrado por otros medios', style: AppText.title(context)),
+        const SizedBox(height: AppSpace.sm),
+        if (others.isEmpty)
+          Text('Nada todavía.', style: AppText.small(context, color: c.inkMuted))
+        else
+          for (final e in others) _row(CashRegisterRepository.methodLabel(e.key), e.value),
+        // Transferencias por banco (0.18.12)
+        if (s.bankBreakdown.isNotEmpty) ...[
+          const SizedBox(height: AppSpace.sm),
+          Text('Transferencias por banco', style: AppText.small(context, weight: FontWeight.w600, color: c.inkMuted)),
+          for (final e in s.bankBreakdown) _row('  ${e.key}', e.value),
+        ],
+        if (credit.abs() >= 0.5) ...[
+          Divider(height: AppSpace.lg, color: c.line),
+          Row(
+            children: [
+              Expanded(child: Text('Quedó fiado (no es plata cobrada)', style: AppText.body(context, color: c.inkMuted))),
+              Text(CurrencyFormatter.format(credit), style: AppText.body(context, color: c.inkMuted)),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Los últimos movimientos, en el computador al lado del efectivo
+  Widget _lastMovesCard() {
+    final last = _movements.reversed.take(5).toList();
+    return _card(
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('Últimos movimientos', style: AppText.title(context))),
+            TextButton(onPressed: () => setState(() => _section = CashSection.moves), child: const Text('Ver todos')),
+          ],
+        ),
+        for (final m in last) _movementRow(m),
+      ],
+    );
+  }
+
+  Widget _openView() {
+    final session = _open!;
+    final s = _summary!;
+    final others = _otherMethodsCard(s);
+    final stale = session.isStale()
+        ? AttentionRow(
             icon: Icons.point_of_sale_outlined,
             tone: AppTone.danger,
             title: 'La caja quedó abierta desde el ${DateFormat('d MMM', 'es_CO').format(session.openedAt)}',
             detail: 'Ciérrala para cuadrar ese día y abre la de hoy.',
             pill: 'Sin cerrar',
-          ),
-          const SizedBox(height: AppSpace.md),
-        ],
-        // La cifra del turno, en grande
-        _card(
+          )
+        : null;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 860;
+        final moves = _movements.isEmpty ? null : _lastMovesCard();
+        final right = <Widget>[
+          if (others != null) others,
+          if (wide && moves != null) moves,
+        ];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (_blind) ...[
-              // Arqueo ciego (0.15.0): sin lo esperado ni el detalle que lo deja calcular
-              Text('Arqueo ciego', style: AppText.title(context)),
-              const SizedBox(height: AppSpace.xs),
-              Text('Al cerrar, cuentas el efectivo sin ver cuánto debería haber. El dueño ve si la caja cuadró.',
-                  style: AppText.small(context, color: c.inkMuted)),
-            ] else ...[
-              Text('Debería haber en la caja', style: AppText.body(context, weight: FontWeight.w600, color: c.inkMuted)),
-              Text(CurrencyFormatter.format(s.expected), style: AppText.figure(context)),
-              if (s.tipsToDeliver > 0)
-                Text('De eso, ${CurrencyFormatter.format(s.tipsToDeliver)} son propinas por entregar.',
-                    style: AppText.small(context, weight: FontWeight.w600, color: c.warning)),
-              const SizedBox(height: AppSpace.md),
-              for (final (label, value) in rows) _row(label, value),
-            ],
-          ],
-        ),
-        if (s.byMethod.isNotEmpty) ...[
-          const SizedBox(height: AppSpace.md),
-          _card(
-            children: [
-              Text('Cobrado por forma de pago', style: AppText.title(context)),
-              const SizedBox(height: AppSpace.md),
-              for (final e in s.byMethod.entries) ...[
-                _row(CashRegisterRepository.methodLabel(e.key), e.value),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: AppSpace.sm),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                    child: LinearProgressIndicator(
-                      value: totalMethods <= 0 ? 0 : e.value / totalMethods,
-                      minHeight: 5,
-                      backgroundColor: c.surfaceMuted,
-                      valueColor: AlwaysStoppedAnimation(e.key == 'EFECTIVO' ? c.accent : c.inkFaint),
+            if (stale != null) ...[stale, const SizedBox(height: AppSpace.md)],
+            if (wide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: _cashCard(s)),
+                  if (right.isNotEmpty) ...[
+                    const SizedBox(width: AppSpace.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < right.length; i++) ...[
+                            if (i > 0) const SizedBox(height: AppSpace.md),
+                            right[i],
+                          ],
+                        ],
+                      ),
                     ),
+                  ],
+                ],
+              )
+            else ...[
+              _cashCard(s),
+              if (others != null) ...[const SizedBox(height: AppSpace.md), others],
+              if (_movements.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() => _section = CashSection.moves),
+                    child: Text(_movements.length == 1
+                        ? 'Ver la entrada o salida del turno'
+                        : 'Ver las ${_movements.length} entradas y salidas del turno'),
                   ),
                 ),
-              ],
-              // Transferencias por banco (0.18.12)
-              if (s.bankBreakdown.isNotEmpty) ...[
-                const SizedBox(height: AppSpace.sm),
-                Text('Transferencias por banco', style: AppText.small(context, weight: FontWeight.w600, color: c.inkMuted)),
-                const SizedBox(height: AppSpace.xs),
-                for (final e in s.bankBreakdown) _row(e.key, e.value),
-              ],
             ],
-          ),
-        ],
-      ],
+          ],
+        );
+      },
     );
   }
 

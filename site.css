@@ -126,6 +126,11 @@ h3 { font-size: 17px; margin: 0 0 6px; }
                     display: inline-grid; place-items: center; font-size: 13px; }
 .doc-section p, .doc-section li { color: var(--ink-muted); margin: 0 0 8px; }
 .doc-section ul { padding-left: 20px; margin: 0 0 8px; }
+/* Todas las versiones (/versiones) */
+.doc-section h2 .tag { margin-left: auto; flex: none; padding: 3px 10px; border-radius: 999px; font-size: 12px;
+                       font-weight: 700; background: var(--surface-muted); color: var(--ink-muted); }
+.doc-section h2 .tag-new { background: var(--accent-soft); color: var(--accent); }
+.doc-date { font-size: 13px; margin: 0 0 8px; }
 
 /* Pie */
 .footer { border-top: 1px solid var(--line); padding: 28px 0 40px; font-size: 14px; }

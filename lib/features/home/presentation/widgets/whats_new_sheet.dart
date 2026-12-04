@@ -83,6 +83,22 @@ class WhatsNewSheet {
   /// La más nueva primero. Al publicar, se agrega aquí la versión nueva.
   static const entries = <WhatsNewEntry>[
     (
+      version: '0.18.15',
+      title: 'Servicios renovado y reservas en línea',
+      items: [
+        'Servicios con nueva cara: Tablero, Agenda y Equipo, y lo demás en «Más» (Historial, Comisiones, Catálogo y precios, Mensajes).',
+        'La Agenda va por horas: ves las citas y los huecos libres, y tocas uno para agendar. En el computador, una columna por persona.',
+        'El tablero ordena el trabajo en En espera, Atendiendo y Por cobrar, y sugiere con quién empezar.',
+        'Nueva página para reservar en la tienda en línea: el cliente elige servicio, persona, día y hora, o «Lo decido en el local».',
+        'Reservas en línea: puedes confirmarlas solas o a mano, y poner la anticipación y hasta cuántos días se puede reservar.',
+        'Cada persona del equipo puede tener su hora de almuerzo: en esas horas no se ofrecen citas.',
+        'Antes de que llegue el cliente puedes cambiar los servicios de su cita.',
+        'Con «Todas las sedes», Productos avisa que los precios son los del negocio y que cada sede puede tener los suyos.',
+        'Caja: al pagarle a un proveedor puedes decir que la plata salió de la caja, y el arqueo cuadra.',
+        'Caja: al anular una venta en efectivo de un turno ya cerrado, te avisa que la caja de hoy no cambia.',
+      ],
+    ),
+    (
       version: '0.18.14',
       title: 'Tienda en línea, sedes y barbería',
       items: [

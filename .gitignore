@@ -61,3 +61,6 @@ app.*.map.json
 
 # Local AI runtime state
 .atl/
+
+# Se arma al publicar desde whats_new_entries.dart (tool/build_legal_pages.py)
+web_site/versiones/

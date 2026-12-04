@@ -349,14 +349,20 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   /// Un cierre anterior (0.18.16): su tiquete otra vez, para verlo, imprimirlo o compartirlo.
   /// El detalle se recalcula con lo del turno; los servicios salen de lo guardado al cerrar
   Future<void> _reopenTicket(CashSession closed) async {
-    final summary = await _repo.summarize(closed);
+    final CashSummary summary;
     var lines = const <String>[];
-    if (closed.summary['services_delivered'] != null) {
-      final staff = {
-        for (final s in await ServicesRepository.instance.getStaff(closed.businessId, includeInactive: true, where: StaffWhere.all))
-          s.id: s.name
-      };
-      lines = _servicesLines(closed.summary, staff);
+    try {
+      summary = await _repo.summarize(closed);
+      if (closed.summary['services_delivered'] != null) {
+        final staff = {
+          for (final s in await ServicesRepository.instance.getStaff(closed.businessId, includeInactive: true, where: StaffWhere.all))
+            s.id: s.name
+        };
+        lines = _servicesLines(closed.summary, staff);
+      }
+    } catch (e) {
+      if (mounted) AppToast.showError(context, 'No se pudo abrir el tiquete de ese cierre.');
+      return;
     }
     if (!mounted) return;
     await _showTicket(closed, summary, lines);

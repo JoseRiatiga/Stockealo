@@ -344,6 +344,37 @@ void main() {
     await drain(tester);
   });
 
+  testWidgets('Cierres: el tiquete de un cierre con servicios guardados trae sus líneas (Fase 5)', (tester) async {
+    size(tester, 1280);
+    await tester.runAsync(() async {
+      final old = await cash.openSession(
+          businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: now.subtract(const Duration(days: 1, hours: 3)));
+      await cash.closeSession(
+        session: old,
+        countedAmount: 0,
+        now: now.subtract(const Duration(days: 1)),
+        extra: {
+          'services_delivered': 2,
+          'services_by_staff': {
+            'st-x': {'services': 2, 'commissions': 5000, 'tips': 0},
+          },
+        },
+      );
+    });
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Cierres'));
+    await tester.tap(find.text('Cierres'));
+    await tester.pump();
+    await waitFor(tester, find.byIcon(Icons.receipt_long_outlined));
+    await tester.tap(find.byIcon(Icons.receipt_long_outlined).first);
+    await tester.pump();
+    await waitFor(tester, find.textContaining('trabajos entregados'));
+    expect(find.textContaining('Servicios: 2 trabajos entregados'), findsWidgets);
+    expect(find.textContaining('Persona: 2 servicios · comisión \$5.000'), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
   testWidgets('Turno: el efectivo con su total y lo cobrado por otros medios, con el fiado aparte (Fase 2)', (tester) async {
     size(tester, 390);
     await tester.runAsync(shift);

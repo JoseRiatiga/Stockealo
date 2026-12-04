@@ -53,7 +53,8 @@ class ModuleHeader<T> extends StatelessWidget {
       position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, 0),
       items: [for (final s in more) PopupMenuItem(value: s.value, child: Text(s.label))],
     );
-    if (picked != null) onSelect(picked);
+    // Si la pantalla se cerró con el menú abierto, no se elige nada
+    if (picked != null && chip.mounted) onSelect(picked);
   }
 
   @override

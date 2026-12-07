@@ -204,7 +204,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
   String _hour(DateTime d) => clockText(d);
 
-  /// Entrada o salida. Sin [initial] (botón «± Movimiento» del celular) se elige
+  /// Entrada o salida. Sin [initial] (botón «Entrada o salida» del celular) se elige
   /// adentro si es entrada o salida
   Future<void> _movement([String? initial]) async {
     final session = _open;
@@ -298,9 +298,15 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     }
   }
 
+  /// El negocio usa Servicios: tiene Pro Servicios y el módulo encendido. Con solo el
+  /// plan, el tiquete decía «Servicios: 0 trabajos entregados» (0.18.18, el dueño)
+  bool get _usesServices =>
+      ProService.instance.status.value.services &&
+      ((ActiveBusinessScope.of(context) ?? ActiveBusinessScope.read(context))?.servicesEnabled ?? false);
+
   /// Con Pro Servicios: lo atendido en el turno y lo que hizo cada persona
   Future<(List<String>, Map<String, dynamic>)> _servicesDay(CashSession session) async {
-    if (!ProService.instance.status.value.services) return (const <String>[], const <String, dynamic>{});
+    if (!_usesServices) return (const <String>[], const <String, dynamic>{});
     final until = DateTime.now();
     // Solo lo de la sede de esta caja (Servicios por sede, 0.18.13)
     final orders = (await ServicesRepository.instance.searchHistory(session.businessId, '', limit: 500))
@@ -353,7 +359,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     var lines = const <String>[];
     try {
       summary = await _repo.summarize(closed);
-      if (closed.summary['services_delivered'] != null) {
+      if (_usesServices && closed.summary['services_delivered'] != null) {
         final staff = {
           for (final s in await ServicesRepository.instance.getStaff(closed.businessId, includeInactive: true, where: StaffWhere.all))
             s.id: s.name
@@ -480,8 +486,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       return [ModuleAction('Abrir caja', () => setState(() => _section = CashSection.shift), primary: true)];
     }
     final close = ModuleAction('Cerrar caja', _close, primary: true);
-    // En el celular no caben tres al lado de Stocky: «± Movimiento» pregunta adentro
-    if (phone) return [ModuleAction('± Movimiento', () => _movement()), close];
+    // En el celular no caben tres al lado de Stocky: «Entrada o salida» pregunta adentro
+    if (phone) return [ModuleAction('Entrada o salida', () => _movement()), close];
     return [
       ModuleAction('+ Entrada', () => _movement(CashMovement.entry)),
       ModuleAction('− Salida', () => _movement(CashMovement.exit)),
@@ -694,6 +700,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             _load();
           },
         ),
+        // Quien puede cambiar los módulos sabe dónde se apaga la Caja (0.18.18)
+        if (Permissions.can(widget.role, Perm.modules)) ...[
+          const SizedBox(height: AppSpace.md),
+          Text('¿No usas la caja? Puedes apagarla en Ajustes › Módulos.', style: AppText.small(context)),
+        ],
       ],
     );
   }
@@ -927,7 +938,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         ? '${_hour(m.date)} · Anula ${original == null ? 'un movimiento' : '«${original.reasonLabel}» de las ${_hour(original.date)}'}'
         : '${_hour(m.date)} · ${m.reasonLabel}${m.visibleNote == null ? '' : ' (${m.visibleNote})'}';
     final canVoid = _open != null && !voided && m.voidsId == null;
-    final author = withAuthor ? m.createdBy : null;
+    // El nombre de quien la anotó, no su correo, como en Cierres (0.18.18)
+    final author = withAuthor && m.createdBy != null ? PersonNames.display(m.createdBy) : null;
     return Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(
@@ -981,7 +993,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       context: context,
       title: 'Anular este movimiento',
       message: '${m.isExit ? 'Salida' : 'Entrada'} de ${CurrencyFormatter.format(m.amount)} '
-          '(${m.reasonLabel.toLowerCase()}) de las ${_hour(m.date)}. '
+          // La hora ya termina en «a. m.» o «p. m.»: sin otro punto (0.18.18)
+          '(${m.reasonLabel.toLowerCase()}) de las ${_hour(m.date)} '
           '${m.isExit ? 'La plata vuelve a contar en la caja.' : 'La plata deja de contar en la caja.'} '
           'Queda anotado quién lo anuló.',
       confirmText: 'Anular',

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:intl/intl.dart';
 import '../../../core/services/error_reporter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -7,6 +8,7 @@ import '../../../core/services/supabase_service.dart';
 import '../../../core/database/app_database.dart';
 import 'dart:convert';
 import '../../../core/utils/coupons.dart';
+import '../../../core/utils/business_clock.dart';
 
 /// Estado Pro de un negocio
 class ProStatus {
@@ -46,10 +48,13 @@ class ProStatus {
   }
 }
 
-/// «Pro Servicios hasta el 11/12/2026 · después Pro hasta el 10/1/2027» (24 nov): el
-/// plan que se ve con su propia fecha, y el Pro que sigue después si lo hay
-String proUntilText(ProStatus s) {
-  String d(DateTime t) => '${t.day}/${t.month}/${t.year}';
+/// «Pro Servicios hasta el 11 de diciembre · después Pro hasta el 10 de enero de 2027»
+/// (24 nov): el plan que se ve con su propia fecha, y el Pro que sigue después si lo hay.
+/// La fecha en palabras (0.18.18): «11/12/2026» se confundía. El año solo si no es este,
+/// para que quepa en Ajustes sin cortarse
+String proUntilText(ProStatus s, {DateTime? now}) {
+  final year = (now ?? appNow()).year;
+  String d(DateTime t) => DateFormat(t.year == year ? "d 'de' MMMM" : "d 'de' MMMM 'de' y", 'es_CO').format(t);
   final ends = s.planEndsAt;
   final head = ends == null ? '${s.kindLabel} permanente' : '${s.kindLabel} hasta el ${d(ends)}';
   final after = s.proAfterServices;

@@ -899,7 +899,8 @@ actions: [
                         SettingsRow(
                           icon: Icons.widgets_outlined,
                           title: 'Módulos',
-                          subtitle: 'Lo que ofrece Stockealo y dónde está',
+                          // Antes «Lo que ofrece Stockealo y dónde está»: no se sabía que la Caja se enciende aquí (0.18.18)
+                          subtitle: 'Enciende la Caja y mira lo que trae tu plan',
                           onTap: () => ModulesScreen.open(
                             context,
                             business: _activeBusiness!,

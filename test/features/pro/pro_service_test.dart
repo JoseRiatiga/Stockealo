@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:stockealo/features/pro/data/pro_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
+  setUpAll(() => initializeDateFormatting('es_CO'));
+
   test('cada error del servidor tiene su mensaje', () {
     expect(ProService.redeemErrorMessage('code_not_found'), contains('no existe'));
     expect(ProService.redeemErrorMessage('ERROR: code_expired'), contains('venció'));
@@ -93,19 +96,21 @@ void main() {
       final s = ProStatus(active: true, kind: 'services', services: true, endsAt: pro, servicesEndsAt: services);
       expect(s.planEndsAt, services);
       expect(s.proAfterServices, pro);
-      expect(proUntilText(s), 'Pro Servicios hasta el 11/12/2026 · después Pro hasta el 10/1/2027');
+      expect(proUntilText(s, now: DateTime(2026, 12, 7)), 'Pro Servicios hasta el 11 de diciembre · después Pro hasta el 10 de enero de 2027');
+      // Otro año: también lleva el año la primera fecha
+      expect(proUntilText(s, now: DateTime(2025, 6, 1)), 'Pro Servicios hasta el 11 de diciembre de 2026 · después Pro hasta el 10 de enero de 2027');
     });
 
     test('solo Pro Servicios: sin «después»', () {
       final s = ProStatus(active: true, kind: 'services', services: true, endsAt: services, servicesEndsAt: services);
       expect(s.proAfterServices, isNull);
-      expect(proUntilText(s), 'Pro Servicios hasta el 11/12/2026');
+      expect(proUntilText(s, now: DateTime(2026, 12, 7)), 'Pro Servicios hasta el 11 de diciembre');
     });
 
     test('solo Pro: igual que antes', () {
       final s = ProStatus(active: true, kind: 'business', endsAt: pro);
       expect(s.planEndsAt, pro);
-      expect(proUntilText(s), 'Pro hasta el 10/1/2027');
+      expect(proUntilText(s, now: DateTime(2026, 12, 7)), 'Pro hasta el 10 de enero de 2027');
     });
   });
 

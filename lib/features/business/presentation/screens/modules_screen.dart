@@ -107,6 +107,8 @@ class _ModulesScreenState extends State<ModulesScreen> {
     bool pro = false,
     Widget? trailing,
     VoidCallback? onTap,
+    // Un ajuste del módulo, dentro de su misma tarjeta (0.18.18)
+    Widget? extra,
   }) {
     final c = context.colors;
     return Padding(
@@ -132,6 +134,7 @@ class _ModulesScreenState extends State<ModulesScreen> {
                   const SizedBox(height: 2),
                   Text('$status · $where',
                       style: TextStyle(fontSize: AppText.sizeCaption, fontWeight: FontWeight.w600, color: on ? c.success : c.inkFaint)),
+                  if (extra != null) ...[const SizedBox(height: AppSpace.md), extra],
                 ],
               ),
             ),
@@ -174,29 +177,33 @@ class _ModulesScreenState extends State<ModulesScreen> {
                   value: _cash,
                   onChanged: widget.canEdit && !_saving ? _setCash : null,
                 ),
-              ),
-              // Caja diaria o semanal (0.18.16): cambia el aviso de caja abierta y el recordatorio
-              if (_cash)
-                Padding(
-                  padding: const EdgeInsets.only(left: AppSpace.xl, bottom: AppSpace.md),
-                  child: Wrap(
-                    spacing: AppSpace.md,
-                    runSpacing: AppSpace.sm,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text('Cierro la caja', style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-                      SegmentedButton<int>(
-                        segments: const [
-                          ButtonSegment(value: 1, label: Text('Cada día')),
-                          ButtonSegment(value: 7, label: Text('Cada semana')),
+                // Caja diaria o semanal (0.18.16), dentro de la tarjeta de Caja (0.18.18):
+                // fuera de ella no se veía que era parte de la Caja
+                extra: !_cash
+                    ? null
+                    : Wrap(
+                        spacing: AppSpace.md,
+                        runSpacing: AppSpace.sm,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text('Cierro la caja', style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
+                          SegmentedButton<int>(
+                            segments: const [
+                              ButtonSegment(value: 1, label: Text('Cada día')),
+                              ButtonSegment(value: 7, label: Text('Cada semana')),
+                            ],
+                            selected: {_closeDays},
+                            showSelectedIcon: false,
+                            // La opción elegida con el color del negocio: en gris casi no se notaba
+                            style: SegmentedButton.styleFrom(
+                              selectedBackgroundColor: c.accent,
+                              selectedForegroundColor: Colors.white,
+                            ),
+                            onSelectionChanged: widget.canEdit && !_saving ? (v) => _setCloseDays(v.first) : null,
+                          ),
                         ],
-                        selected: {_closeDays},
-                        showSelectedIcon: false,
-                        onSelectionChanged: widget.canEdit && !_saving ? (v) => _setCloseDays(v.first) : null,
                       ),
-                    ],
-                  ),
-                ),
+              ),
               _module(
                 icon: Icons.view_kanban_outlined,
                 title: 'Servicios',

@@ -51,7 +51,8 @@ class WhatsNewSheet {
       title: 'Caja semanal',
       body: 'Si no cierras la caja todos los días, ve a Ajustes, después a Módulos, y elige «Cada semana». '
           'La app deja de avisarte cada día que la caja quedó abierta.',
-      functionId: 'cash',
+      // Lleva a Ajustes, donde está Módulos: el texto dice que se cambia ahí (0.18.18)
+      functionId: 'modules',
     ),
     (
       version: '0.18.12',

@@ -190,7 +190,8 @@ class AppTheme {
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
-          foregroundColor: a,
+          // En oscuro, el color del negocio aclarado para que el enlace se lea
+          foregroundColor: isDark ? AppPalette.readableOn(a, AppPalette.surfaceDark) : a,
           minimumSize: buttonMin,
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
           shape: roundedControl,

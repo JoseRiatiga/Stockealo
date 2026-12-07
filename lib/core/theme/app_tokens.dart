@@ -79,6 +79,18 @@ class AppPalette {
     return color;
   }
 
+  /// El color del negocio aclarado lo justo para leerse como texto sobre [background]
+  /// (contraste 4.5). En modo oscuro, los enlaces verdes casi no se veían (0.18.18).
+  static Color readableOn(Color accent, Color background) {
+    var hsl = HSLColor.fromColor(accent);
+    var color = accent;
+    while (contrast(background, color) < 4.5 && hsl.lightness < 0.95) {
+      hsl = hsl.withLightness(hsl.lightness + 0.02);
+      color = hsl.toColor();
+    }
+    return color;
+  }
+
   /// Dorado de Stockealo Pro (la corona de las opciones Pro)
   static const Color proGold = Color(0xFFF2B21B);
 

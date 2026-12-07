@@ -19,6 +19,7 @@ import 'package:stockealo/features/business/presentation/screens/modules_screen.
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/cash/models/cash_session.dart';
 import 'package:stockealo/features/cash/presentation/screens/cash_register_screen.dart';
+import 'package:stockealo/features/pro/data/pro_service.dart';
 
 /// 0.18.16 (Fase 1): Caja con pestañas Turno, Movimientos y Cierres y botón principal
 void main() {
@@ -151,18 +152,18 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('celular, caja abierta: «± Movimiento» y «Cerrar caja» abajo; adentro se elige entrada o salida', (tester) async {
+  testWidgets('celular, caja abierta: «Entrada o salida» y «Cerrar caja» abajo; adentro se elige entrada o salida', (tester) async {
     size(tester, 390);
     await tester.runAsync(() => cash.openSession(businessId: businessId, openingAmount: 50000, openedBy: 'Ana'));
     await tester.pumpWidget(app());
     await waitFor(tester, find.text('BARBERÍA · Caja abierta · Ana'));
     expect(find.text('BARBERÍA · Caja abierta · Ana'), findsOneWidget);
-    expect(find.text('± Movimiento'), findsOneWidget);
+    expect(find.text('Entrada o salida'), findsOneWidget);
     expect(find.text('Cerrar caja'), findsOneWidget);
     expect(find.text('+ Entrada'), findsNothing, reason: 'en el celular no caben tres');
     expect(find.text('Debería haber en efectivo'), findsOneWidget);
 
-    await tester.tap(find.text('± Movimiento'));
+    await tester.tap(find.text('Entrada o salida'));
     await tester.pumpAndSettle();
     expect(find.text('Entrada o salida de dinero'), findsOneWidget);
     expect(find.text('Gasto'), findsOneWidget, reason: 'empieza en Salida');
@@ -194,7 +195,7 @@ void main() {
     expect(find.text('+ Entrada'), findsOneWidget);
     expect(find.text('− Salida'), findsOneWidget);
     expect(find.text('Cerrar caja'), findsOneWidget);
-    expect(find.text('± Movimiento'), findsNothing);
+    expect(find.text('Entrada o salida'), findsNothing);
 
     await tester.tap(find.text('Movimientos'));
     await tester.pump();
@@ -221,7 +222,8 @@ void main() {
     await tester.pump();
     await waitFor(tester, find.byIcon(Icons.more_vert));
     expect(find.textContaining('Gasto (Hielo)'), findsOneWidget);
-    expect(find.text('ana@x.com'), findsOneWidget, reason: 'quién la hizo');
+    expect(find.text('ana'), findsOneWidget, reason: 'quién la hizo, por su nombre y no su correo (0.18.18)');
+    expect(find.text('ana@x.com'), findsNothing);
     expect(find.textContaining('Toca un movimiento'), findsNothing, reason: 'ya no se anula tocando la fila');
 
     await tester.tap(find.textContaining('Gasto (Hielo)'));
@@ -347,8 +349,45 @@ void main() {
     await drain(tester);
   });
 
+  Future<void> closedWithServices(WidgetTester tester) => tester.runAsync(() async {
+        final old = await cash.openSession(
+            businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: now.subtract(const Duration(days: 1, hours: 3)));
+        await cash.closeSession(
+          session: old,
+          countedAmount: 0,
+          now: now.subtract(const Duration(days: 1)),
+          extra: {'services_delivered': 0},
+        );
+      });
+
+  testWidgets('Cierres: sin el módulo Servicios encendido, el tiquete no trae líneas de servicios (0.18.18)', (tester) async {
+    size(tester, 1280);
+    ProService.instance.status.value = const ProStatus(active: true, kind: 'services', services: true);
+    addTearDown(() => ProService.instance.status.value = ProStatus.none);
+    await closedWithServices(tester);
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Cierres'));
+    await tester.tap(find.text('Cierres'));
+    await tester.pump();
+    await waitFor(tester, find.byIcon(Icons.receipt_long_outlined));
+    await tester.tap(find.byIcon(Icons.receipt_long_outlined).first);
+    await tester.pump();
+    await waitFor(tester, find.text('Caja cerrada'));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    expect(find.text('Caja cerrada'), findsWidgets, reason: 'el tiquete sí se abrió');
+    expect(find.textContaining('trabajos entregados'), findsNothing, reason: 'el negocio no usa Servicios');
+    await drain(tester);
+  });
+
   testWidgets('Cierres: el tiquete de un cierre con servicios guardados trae sus líneas (Fase 5)', (tester) async {
     size(tester, 1280);
+    // Con Pro Servicios y el módulo encendido (0.18.18: antes salía solo con el plan)
+    ProService.instance.status.value = const ProStatus(active: true, kind: 'services', services: true);
+    addTearDown(() => ProService.instance.status.value = ProStatus.none);
+    BusinessRepository.instance.activeBusinessNotifier.value = business.copyWith(servicesEnabled: true);
     await tester.runAsync(() async {
       final old = await cash.openSession(
           businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: now.subtract(const Duration(days: 1, hours: 3)));
@@ -472,6 +511,19 @@ void main() {
     await tester.pump();
     expect(find.text('Entradas y salidas'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('caja cerrada: el dueño ve dónde apagarla; el cajero no (0.18.18)', (tester) async {
+    size(tester, 390);
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('La caja está cerrada'));
+    expect(find.text('¿No usas la caja? Puedes apagarla en Ajustes › Módulos.'), findsOneWidget);
+    await drain(tester);
+
+    await tester.pumpWidget(app(role: 'CASHIER'));
+    await waitFor(tester, find.text('La caja está cerrada'));
+    expect(find.textContaining('Puedes apagarla'), findsNothing, reason: 'el cajero no cambia los módulos');
     await drain(tester);
   });
 

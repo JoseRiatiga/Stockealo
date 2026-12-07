@@ -14,6 +14,20 @@ typedef WhatsNewEntry = ({String version, String date, String title, bool isNew,
 /// sin nada que contarle a la persona (0.18.17) puede no estar.
 const kWhatsNewEntries = <WhatsNewEntry>[
   (
+    version: '0.18.18',
+    date: '2026-12-07',
+    title: 'Caja más clara',
+    isNew: true,
+    items: [
+      'El aviso de arriba dice desde qué día está abierta tu caja.',
+      'Para cerrar la caja cada día o cada semana, ahora lo eliges dentro de la tarjeta de Caja: ve a Ajustes, después a Módulos.',
+      'En las entradas y salidas de plata ves el nombre de quien hizo cada una.',
+      'El recibo del cierre de caja ya no muestra trabajos de Servicios si no usas Servicios.',
+      'Textos más claros en Ajustes y en la fecha de tu plan.',
+      'En modo oscuro, los enlaces verdes se leen mejor.',
+    ],
+  ),
+  (
     version: '0.18.16',
     date: '2026-12-03',
     title: 'Caja más clara y caja semanal',

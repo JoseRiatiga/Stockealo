@@ -1,5 +1,6 @@
 import '../../../business/data/branch_repository.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/utils/business_clock.dart';
 import '../../../../core/utils/clock_text.dart';
 
 import '../../../../core/design/status_pill.dart';
@@ -263,7 +264,8 @@ class _SearchBox extends StatelessWidget {
   }
 }
 
-/// La caja, siempre a la vista: «● Caja abierta desde 8:05» o «● Caja cerrada».
+/// La caja, siempre a la vista: «● Caja abierta desde hoy 8:05 a. m.» o «● Caja cerrada».
+/// Con el día (0.18.18): con la caja semanal no se sabía si se abrió hoy o hace días.
 /// No se muestra si el negocio no usa caja. Se actualiza sola al abrirla,
 /// cerrarla o vender.
 class CashPill extends StatefulWidget {
@@ -332,10 +334,10 @@ class _CashPillState extends State<CashPill> {
       return _pill(text, '$text en todas las sedes', count > 0);
     }
     final open = _open;
-    final full = open == null ? 'Caja cerrada' : 'Caja abierta desde ${clockText(open.openedAt)}';
+    final full = open == null ? 'Caja cerrada' : 'Caja abierta desde ${whenText(open.openedAt, now: appNow())}';
     // En el celular o con poco ancho, sin la hora para que no se corte (0.16.7, hallazgo 60)
     return LayoutBuilder(builder: (context, box) {
-      final label = widget.short || box.maxWidth < 210 ? (open == null ? 'Caja cerrada' : 'Caja abierta') : full;
+      final label = widget.short || box.maxWidth < 300 ? (open == null ? 'Caja cerrada' : 'Caja abierta') : full;
       return _pill(label, full, open != null);
     });
   }

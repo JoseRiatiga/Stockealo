@@ -73,6 +73,8 @@ SaleDocument cashTicket(CashSession s, CashSummary sum, [List<String> servicesLi
     sellerName: PersonNames.display(s.closedBy ?? s.openedBy),
     before: [
       TicketRow('Abrió', '${PersonNames.display(s.openedBy)} · ${clockText(s.openedAt)}'),
+      // Todo lo vendido junto (0.18.19): antes solo se veía cada medio por separado
+      TicketRow('Total vendido', money(sum.soldTotal), bold: true),
       TicketRow('Base', money(sum.openingAmount)),
       for (final e in sum.byMethod.entries) TicketRow(CashRegisterRepository.methodLabel(e.key), money(e.value)),
       // Transferencias por banco (0.18.12)
@@ -82,7 +84,7 @@ SaleDocument cashTicket(CashSession s, CashSummary sum, [List<String> servicesLi
       if (sum.entries > 0) TicketRow('Entradas', money(sum.entries)),
       if (sum.exits > 0) TicketRow('Salidas', '-${money(sum.exits)}'),
       if (sum.cashPurchases > 0) TicketRow('Mercancía de contado', '-${money(sum.cashPurchases)}'),
-      TicketRow('Esperado', money(s.expectedAmount ?? sum.expected), bold: true),
+      TicketRow('Esperado en efectivo', money(s.expectedAmount ?? sum.expected), bold: true),
     ],
     after: [
       TicketRow('Diferencia', diff.abs() < 1 ? 'Ninguna' : '${diff > 0 ? '+' : '-'}${money(diff.abs())}', bold: true),
@@ -385,7 +387,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     if (!mounted) return;
     // Arriba, el resumen del turno solo para mirar (0.18.16); en arqueo ciego, sin lo esperado
     final others = _otherMethodsCard(summary);
+    final sold = _soldCard(summary);
     final header = <Widget>[
+      if (sold != null) sold,
       if (!_blind) _cashCard(summary),
       if (others != null) others,
     ];
@@ -742,6 +746,33 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
+  /// Todo lo vendido en el turno, efectivo y transferencias juntos (0.18.19, pedido de
+  /// una clienta). En arqueo ciego no: con él se sacaría el efectivo esperado
+  Widget? _soldCard(CashSummary s) {
+    if (_blind) return null;
+    final c = context.colors;
+    return _card(
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Vendiste en este turno', style: AppText.title(context)),
+                  Text('Efectivo y transferencias juntos. Lo fiado no entra.', style: AppText.small(context, color: c.inkMuted)),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpace.md),
+            Text(CurrencyFormatter.format(s.soldTotal), style: AppText.amount(context, size: AppText.sizeTitle)),
+          ],
+        ),
+      ],
+    );
+  }
+
   /// Lo que hay que contar: el efectivo que debería haber, con su detalle y el total
   Widget _cashCard(CashSummary s) {
     final c = context.colors;
@@ -766,6 +797,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         ] else ...[
           Text('Debería haber en efectivo', style: AppText.body(context, weight: FontWeight.w600, color: c.inkMuted)),
           Text(CurrencyFormatter.format(s.expected), style: AppText.figure(context)),
+          // Que no se lea como el total de lo vendido (0.18.19)
+          Text('Solo billetes y monedas. Las transferencias van aparte.', style: AppText.small(context, color: c.inkMuted)),
           if (s.tipsToDeliver > 0)
             Text('De eso, ${CurrencyFormatter.format(s.tipsToDeliver)} son propinas por entregar.',
                 style: AppText.small(context, weight: FontWeight.w600, color: c.warning)),
@@ -864,6 +897,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final session = _open!;
     final s = _summary!;
     final others = _otherMethodsCard(s);
+    final sold = _soldCard(s);
     final stale = _openNotice(session);
     return LayoutBuilder(
       builder: (context, box) {
@@ -877,6 +911,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (stale != null) ...[stale, const SizedBox(height: AppSpace.md)],
+            if (sold != null) ...[sold, const SizedBox(height: AppSpace.md)],
             if (wide)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

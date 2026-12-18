@@ -431,6 +431,10 @@ void main() {
     expect(find.text('Fiado'), findsNothing, reason: 'el fiado ya no sale como cobrado');
     expect(find.text('Efectivo'), findsNothing, reason: 'el efectivo va arriba, no repetido');
     expect(find.text('Últimos movimientos'), findsNothing, reason: 'en el celular va en su pestaña');
+    // 0.18.19: todo lo vendido junto, sin lo fiado: 30.000 en efectivo + 20.000 por Nequi
+    expect(find.text('Vendiste en este turno'), findsOneWidget);
+    expect(find.text('\$50.000'), findsNWidgets(2), reason: 'el total vendido y la base inicial');
+    expect(find.text('Solo billetes y monedas. Las transferencias van aparte.'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await drain(tester);
   });
@@ -559,6 +563,8 @@ void main() {
     expect(find.text('Total en efectivo'), findsNothing);
     expect(find.textContaining('80.000'), findsNothing);
     expect(find.textContaining('30.000'), findsNothing, reason: 'las ventas en efectivo dejan sacar la cuenta');
+    expect(find.text('Vendiste en este turno'), findsNothing, reason: 'con el total también se saca la cuenta');
+    expect(find.textContaining('50.000'), findsNothing);
     expect(find.text('Nequi'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await drain(tester);

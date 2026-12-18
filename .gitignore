@@ -64,3 +64,15 @@ app.*.map.json
 
 # Se arma al publicar desde whats_new_entries.dart (tool/build_legal_pages.py)
 web_site/versiones/
+
+# Capturas, videos y notas sueltas en la raíz: no van al repositorio (0.18.19).
+# Las imágenes de la app van en assets/ y las del README en screenshots/.
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+/*.gif
+/*.mp4
+/*.mov
+/*.md
+!/README.md

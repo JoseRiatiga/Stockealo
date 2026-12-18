@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../sales/models/payment_method.dart';
 import '../../sales/models/transfer_info.dart';
 
 /// Turno de caja: se abre con una base en efectivo y se cierra contando el dinero.
@@ -258,6 +259,13 @@ class CashSummary {
   });
 
   double get tipsToDeliver => tipsIn - tipsOut;
+
+  /// Lo vendido en el turno por todos los medios: efectivo, transferencia y los demás
+  /// (0.18.19). Sin lo fiado, que no es plata que haya llegado, y sin los abonos de
+  /// fiados, que son cobros de ventas viejas
+  double get soldTotal => byMethod.entries
+      .where((e) => e.key != PaymentMethod.credit && !e.key.startsWith('ABONO_'))
+      .fold(0.0, (sum, e) => sum + e.value);
 
   double get expected =>
       openingAmount + cashSales + cashPayments + tipsIn - tipsOut + entries - exits - cashPurchases;

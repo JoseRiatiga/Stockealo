@@ -176,6 +176,28 @@ void main() {
     expect(doc.stamp?.label, 'ENTREGADA');
   });
 
+  // 0.18.19: el total de todo lo vendido, sin lo fiado ni los abonos
+  test('el total vendido suma efectivo y transferencia, sin fiado ni abonos', () {
+    const s = CashSummary(
+      openingAmount: 50000,
+      cashSales: 30000,
+      cashSalesCount: 1,
+      cashPayments: 5000,
+      byMethod: {'EFECTIVO': 30000, 'TRANSFERENCIA': 95000, 'FIADO': 10000, 'ABONO_EFECTIVO': 5000},
+    );
+    expect(s.soldTotal, 125000);
+    final closed = CashSession(
+        id: 'x', businessId: businessId, openedBy: 'Ana', openedAt: opened, openingAmount: 50000,
+        closedAt: opened.add(const Duration(hours: 1)), countedAmount: 85000, expectedAmount: 85000);
+    final doc = cashTicket(closed, s);
+    final rows = {for (final r in doc.before) r.label: r.value};
+    expect(rows['Total vendido'], '\$125.000');
+    expect(rows['Esperado en efectivo'], '\$85.000');
+    expect(rows.containsKey('Esperado'), isFalse);
+    final text = CashRegisterRepository.receipt(businessName: 'Tienda', session: closed, summary: s);
+    expect(text, contains('Total vendido: \$125.000'));
+  });
+
   test('una caja abierta desde ayer se marca para cerrarla', () {
     final s = CashSession(id: 'x', businessId: businessId, openedBy: 'Ana', openedAt: opened, openingAmount: 0);
     expect(s.isStale(DateTime(2026, 11, 10, 20)), isFalse);

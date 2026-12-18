@@ -442,6 +442,7 @@ class CashRegisterRepository {
       'Cierre de caja · $businessName',
       'Abrió: ${hour(session.openedAt)}${session.closedAt == null ? '' : ' · Cerró: ${hour(session.closedAt!)}'}',
       '',
+      'Total vendido: ${CurrencyFormatter.format(summary.soldTotal)}',
       'Base: ${CurrencyFormatter.format(summary.openingAmount)}',
       for (final e in summary.byMethod.entries) '${methodLabel(e.key)}: ${CurrencyFormatter.format(e.value)}',
       if (summary.tipsIn > 0) 'Propinas en efectivo: ${CurrencyFormatter.format(summary.tipsIn)}',

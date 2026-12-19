@@ -208,6 +208,40 @@ class CashMovement {
       );
 }
 
+/// Una venta, devolución o abono de fiado del turno, para la lista de Movimientos
+/// (0.18.20). Una venta de varios productos es una sola fila.
+class CashShiftSale {
+  final String id;
+  final DateTime date;
+
+  /// Lo que se vendió («Aceite», «3 productos»), o el cliente del abono
+  final String title;
+  final double total;
+
+  /// Cuánto entró por cada medio (mixto repartido), como en el resumen del turno
+  final Map<String, double> byMethod;
+  final String? seller;
+  final bool isPayment;
+  final bool isReturn;
+
+  const CashShiftSale({
+    required this.id,
+    required this.date,
+    required this.title,
+    required this.total,
+    required this.byMethod,
+    this.seller,
+    this.isPayment = false,
+    this.isReturn = false,
+  });
+
+  /// Todo fiado: esa plata no entró a la caja
+  bool get isCredit => byMethod.isNotEmpty && byMethod.keys.every((k) => k == PaymentMethod.credit);
+
+  /// «Efectivo», «Transferencia», «Efectivo + Fiado»…
+  String get methodLabel => byMethod.keys.map(PaymentMethod.label).join(' + ');
+}
+
 /// Lo que pasó en el turno y el efectivo que debería haber en caja
 class CashSummary {
   final double openingAmount;

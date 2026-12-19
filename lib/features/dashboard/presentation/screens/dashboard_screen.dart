@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import '../../../../core/utils/clock_text.dart';
 
 import 'package:flutter/material.dart';
+import '../../../pro/presentation/widgets/pro_expiry.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/design/skeleton.dart';
@@ -70,6 +71,9 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
   HomeRange _range = HomeRange.days14;
   bool _loading = true;
 
+  /// Cuándo venció el Pro (para el aviso en «Necesita atención», 0.18.20)
+  DateTime? _proEndedAt;
+
   // Partes que solo se ven si el negocio las usa
   CashSession? _cash;
   CashSummary? _cashSummary;
@@ -97,6 +101,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
     DataEvents.instance.cashVersion.addListener(_reload);
     DataEvents.instance.productsVersion.addListener(_reload);
     DataEvents.instance.customersVersion.addListener(_reload);
+    ProService.instance.status.addListener(_reload);
     _syncSilently();
   }
 
@@ -107,6 +112,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
     DataEvents.instance.cashVersion.removeListener(_reload);
     DataEvents.instance.productsVersion.removeListener(_reload);
     DataEvents.instance.customersVersion.removeListener(_reload);
+    ProService.instance.status.removeListener(_reload);
     super.dispose();
   }
 
@@ -148,6 +154,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
         ? 'OWNER'
         : await TeamRepository.instance.getUserRoleInBusiness(businessId: biz.id, userId: user.id, userEmail: user.email);
     final data = await HomeRepository.instance.load(biz.id, range: _range);
+    final proLast = role == Permissions.owner ? await ProService.lastKnown(biz.id) : null;
 
     CashSession? cash;
     CashSummary? cashSummary;
@@ -184,6 +191,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
       _cashSummary = cashSummary;
       _cashAll = all ? cashAll : null;
       _board = board;
+      _proEndedAt = proLast?.endedAt;
       _loading = false;
     });
     // La actividad puede venir de la nube: llega después, sin frenar el resto
@@ -274,7 +282,6 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
                 const VerifyEmailNotice(dismissible: true),
                 // Encargado de turno (0.18.5)
                 const ShiftLeadNotice(),
-                if (_role == Permissions.owner && _business != null) _ProExpiry(business: _business!),
                 // Primeros pasos y productos quietos (0.16.0, fase 5)
                 if (_business != null && _role == Permissions.owner)
                   FirstStepsCard(key: ValueKey('first-${_business!.id}'), business: _business!),
@@ -580,15 +587,38 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
         child: Text('$label ›'),
       );
 
+  /// El aviso del Pro en «Necesita atención» (0.18.20): antes era una franja propia.
+  /// Lo vencido sale siempre y primero; lo que está por vencer, solo en el celular (en
+  /// el computador lo dice el globito del menú, sobre el nombre)
+  ({String title, String detail, AppTone tone, bool expired})? get _proNotice {
+    if (_role != Permissions.owner || _business == null) return null;
+    final n = proExpiryNotice(ProService.instance.status.value, _proEndedAt, DateTime.now());
+    if (n == null) return null;
+    return n.expired || MediaQuery.sizeOf(context).width < 850 ? n : null;
+  }
+
   Widget _attentionCard() {
     final items = _data.attention;
     final more = items.length - _attentionShown;
+    final pro = _proNotice;
+    final count = items.length + (pro == null ? 0 : 1);
     return _card(
       title: 'Necesita atención',
-      subtitle: items.isEmpty ? 'Nada pendiente por ahora' : 'Lo más urgente primero',
-      trailing: items.isEmpty ? null : StatusPill('${items.length}', tone: AppTone.danger),
+      subtitle: count == 0 ? 'Nada pendiente por ahora' : 'Lo más urgente primero',
+      trailing: count == 0 ? null : StatusPill('$count', tone: AppTone.danger),
       children: [
-        if (items.isEmpty)
+        if (pro != null) ...[
+          AttentionRow(
+            icon: Icons.workspace_premium_outlined,
+            tone: pro.tone,
+            title: pro.title,
+            detail: pro.detail,
+            pill: 'Renovar',
+            onTap: () => ProScreen.open(context, _business!),
+          ),
+          const SizedBox(height: AppSpace.sm),
+        ],
+        if (count == 0)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: AppSpace.lg),
             child: Row(
@@ -794,74 +824,4 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
   }
 }
 
-/// Aviso de vencimiento del Pro (0.15.0): 7 días antes y hasta 15 días después, con
-/// «Renovar» en un toque. Solo lo ve el dueño.
-class _ProExpiry extends StatefulWidget {
-  final Business business;
-  const _ProExpiry({required this.business});
-
-  @override
-  State<_ProExpiry> createState() => _ProExpiryState();
-}
-
-class _ProExpiryState extends State<_ProExpiry> {
-  DateTime? _endedAt;
-
-  @override
-  void initState() {
-    super.initState();
-    ProService.instance.status.addListener(_reload);
-    _reload();
-  }
-
-  @override
-  void dispose() {
-    ProService.instance.status.removeListener(_reload);
-    super.dispose();
-  }
-
-  Future<void> _reload() async {
-    final last = await ProService.lastKnown(widget.business.id);
-    if (mounted) setState(() => _endedAt = last?.endedAt);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final s = ProService.instance.status.value;
-    final now = DateTime.now();
-    final fmt = DateFormat("d 'de' MMMM", 'es_CO');
-    String? title;
-    String? detail;
-    var tone = AppTone.warning;
-    // Con Pro Servicios se avisa por su propia fecha, aunque después siga un Pro (24 nov)
-    final ends = s.planEndsAt;
-    if (s.active && ends != null) {
-      final days = ends.difference(now).inHours / 24;
-      if (days <= 7) {
-        final n = days.ceil();
-        title = n <= 1 ? 'Tu ${s.kindLabel} vence mañana' : 'Tu ${s.kindLabel} vence en $n días';
-        final keepsPro = s.proAfterServices != null || (s.services && s.endsAt == null);
-        detail = keepsPro
-            ? 'Vence el ${fmt.format(ends)}. Después sigues con Pro, pero sin Servicios. Renuévalo para no perderlos.'
-            : 'Vence el ${fmt.format(ends)}. Renuévalo para no perder la tienda en línea y lo demás de Pro.';
-      }
-    } else if (!s.active && _endedAt != null && now.difference(_endedAt!).inDays <= 15) {
-      title = 'Tu Pro venció el ${fmt.format(_endedAt!)}';
-      detail = 'La tienda en línea y los recordatorios de cobro están en pausa. Al renovar vuelven solos.';
-      tone = AppTone.danger;
-    }
-    if (title == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpace.md),
-      child: AttentionRow(
-        icon: Icons.workspace_premium_outlined,
-        tone: tone,
-        title: title,
-        detail: detail,
-        pill: 'Renovar',
-        onTap: () => ProScreen.open(context, widget.business),
-      ),
-    );
-  }
-}
 

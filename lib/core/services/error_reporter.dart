@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../app_version.dart';
 import 'supabase_service.dart';
+import 'sync_queue.dart';
 
 /// Reporte automático de errores (0.16.0, fase 5): cuando algo falla, la app lo manda
 /// al panel de administración. Nunca manda datos de clientes ni contraseñas: solo el
@@ -92,6 +93,9 @@ class ErrorReporter {
   }
 
   Future<void> report(Object error, StackTrace? stack, {String kind = 'manual'}) async {
+    // Sin internet (0.18.20): «Failed to fetch» al renovar la sesión o subir algo no
+    // es una falla de la app; la app lo reintenta sola y solo llenaba el panel
+    if (SyncQueue.isNetworkError(error)) return;
     final message = clean('$error');
     final trace = stack == null ? null : clean(stack.toString());
     final fp = fingerprint(message, trace);

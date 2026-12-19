@@ -239,6 +239,79 @@ class CashRegisterRepository {
     return sale.date.isBefore(open.openedAt);
   }
 
+  /// El turno para el resumen y para la lista de Movimientos (0.18.20): mismo negocio,
+  /// de la apertura al cierre (o ahora) y misma sede, para que las dos cuadren
+  ({String where, List<Object> args}) _shiftFilter(CashSession session, {DateTime? until}) {
+    final to = (session.closedAt ?? until ?? appNow()).toIso8601String();
+    final branch = session.branchId;
+    return (
+      where: 'business_id = ? AND date >= ? AND date <= ? AND ${branch == null ? 'branch_id IS NULL' : 'branch_id = ?'}',
+      args: [session.businessId, session.openedAt.toIso8601String(), to, if (branch != null) branch],
+    );
+  }
+
+  /// Las ventas, devoluciones y abonos de fiado del turno, lo más reciente primero
+  /// (0.18.20). Salen de las mismas filas que [summarize]: una venta de varios
+  /// productos es una fila, y una devolución va aparte aunque tenga el mismo número.
+  Future<List<CashShiftSale>> shiftSales(CashSession session, {DateTime? until}) async {
+    final db = await _dbProvider.database;
+    final shift = _shiftFilter(session, until: until);
+    final rows = await db.rawQuery('''
+      SELECT id, product_name, variant_name, payment_method AS method, total, payment_split, seller_name, date, return_of,
+        ${SalesRepository.saleKey} AS invoice FROM sales_ok
+      WHERE ${shift.where} ORDER BY date ASC
+    ''', shift.args);
+    final groups = <String, List<Map<String, Object?>>>{};
+    for (final r in rows) {
+      final key = r['return_of'] != null ? 'R|${r['invoice']}|${r['date']}' : 'V|${r['invoice']}';
+      groups.putIfAbsent(key, () => []).add(r);
+    }
+    final out = <CashShiftSale>[];
+    for (final e in groups.entries) {
+      final lines = e.value;
+      final first = lines.first;
+      final byMethod = <String, double>{};
+      var total = 0.0;
+      for (final r in lines) {
+        final amount = (r['total'] as num).toDouble();
+        total += amount;
+        final parts = PaymentMethod.amounts('${r['method'] ?? 'OTRO'}', amount, r['payment_split'] as String?);
+        for (final p in parts.entries) {
+          byMethod[p.key] = (byMethod[p.key] ?? 0) + p.value;
+        }
+      }
+      final name = '${first['product_name'] ?? ''}'.trim();
+      final variant = '${first['variant_name'] ?? ''}'.trim();
+      out.add(CashShiftSale(
+        id: e.key,
+        date: DateTime.parse('${first['date']}'),
+        title: lines.length > 1 ? '${lines.length} productos' : (variant.isEmpty ? name : '$name · $variant'),
+        total: total,
+        byMethod: byMethod,
+        seller: first['seller_name'] as String?,
+        isReturn: e.key.startsWith('R|'),
+      ));
+    }
+    final payments = await db.rawQuery('''
+      SELECT id, amount, payment_method AS method, date,
+        (SELECT name FROM customers c WHERE c.id = customer_payments.customer_id) AS customer
+      FROM customer_payments WHERE ${shift.where}
+    ''', shift.args);
+    for (final r in payments) {
+      final amount = (r['amount'] as num).toDouble();
+      out.add(CashShiftSale(
+        id: 'A|${r['id']}',
+        date: DateTime.parse('${r['date']}'),
+        title: '${r['customer'] ?? ''}'.trim(),
+        total: amount,
+        byMethod: {'${r['method'] ?? 'OTRO'}'.toUpperCase(): amount},
+        isPayment: true,
+      ));
+    }
+    out.sort((a, b) => b.date.compareTo(a.date));
+    return out;
+  }
+
   /// Lo que pasó entre la apertura y el cierre (o ahora)
   Future<CashSummary> summarize(CashSession session, {DateTime? until}) async {
     final db = await _dbProvider.database;
@@ -262,10 +335,11 @@ class CashRegisterRepository {
     final cashInvoices = <String>{};
     final branch = session.branchId;
     final branchWhere = branch == null ? 'branch_id IS NULL' : 'branch_id = ?';
+    final shift = _shiftFilter(session, until: until);
     final sales = await db.rawQuery('''
       SELECT payment_method AS method, total, payment_split, transfer_bank, ${SalesRepository.saleKey} AS invoice FROM sales_ok
-      WHERE business_id = ? AND date >= ? AND date <= ? AND $branchWhere
-    ''', [biz, from, to, if (branch != null) branch]);
+      WHERE ${shift.where}
+    ''', shift.args);
     for (final r in sales) {
       final parts = PaymentMethod.amounts('${r['method'] ?? 'OTRO'}', (r['total'] as num).toDouble(), r['payment_split'] as String?);
       for (final e in parts.entries) {
@@ -283,8 +357,8 @@ class CashRegisterRepository {
     // Abonos de la sede de esta caja (0.18.12: antes solo los contaba la Principal)
     final payments = await db.rawQuery('''
       SELECT payment_method AS method, transfer_bank, COALESCE(SUM(amount), 0) AS amount FROM customer_payments
-      WHERE business_id = ? AND date >= ? AND date <= ? AND $branchWhere GROUP BY payment_method, transfer_bank
-    ''', [biz, from, to, if (branch != null) branch]);
+      WHERE ${shift.where} GROUP BY payment_method, transfer_bank
+    ''', shift.args);
     for (final r in payments) {
       final method = '${r['method'] ?? 'OTRO'}'.toUpperCase();
       final amount = (r['amount'] as num).toDouble();

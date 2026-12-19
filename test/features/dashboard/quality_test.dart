@@ -171,6 +171,40 @@ void main() {
     expect(find.text('Activa la caja'), findsNothing);
   });
 
+  // 0.18.20: invitar al equipo y la tienda son sugerencias; no dejan la tarjeta pegada
+  testWidgets('primeros pasos se va sola con lo básico hecho, aunque falte invitar y la tienda', (tester) async {
+    final withCash = business.copyWith(cashRegisterEnabled: true);
+    await tester.runAsync(() async {
+      await product('uno');
+      await sale('uno', now.subtract(const Duration(hours: 1)));
+      await (await appDb.database).insert('cash_sessions', {
+        'id': 'c1', 'business_id': businessId, 'opened_at': now.subtract(const Duration(hours: 2)).toIso8601String(),
+        'opening_amount': 0, 'opened_by': 'u1',
+      });
+    });
+    await pump(tester, FirstStepsCard(business: withCash, storePublished: false, now: now));
+    expect(find.textContaining('Primeros pasos'), findsNothing);
+  });
+
+  testWidgets('primeros pasos no sale si el negocio ya vendió otro día', (tester) async {
+    await tester.runAsync(() async {
+      await product('uno');
+      await sale('uno', now.subtract(const Duration(days: 1)));
+    });
+    // La caja apagada: «Activa la caja» no queda hecho, pero ya sabe usar la app
+    await pump(tester, FirstStepsCard(business: business, storePublished: false, now: now));
+    expect(find.textContaining('Primeros pasos'), findsNothing);
+  });
+
+  testWidgets('primeros pasos sigue con la primera venta de hoy si falta la caja', (tester) async {
+    await tester.runAsync(() async {
+      await product('uno');
+      await sale('uno', now.subtract(const Duration(hours: 1)));
+    });
+    await pump(tester, FirstStepsCard(business: business, storePublished: false, now: now));
+    expect(find.text('Primeros pasos · 2 de 5'), findsOneWidget);
+  });
+
   testWidgets('primeros pasos no sale en un negocio de hace más de 60 días', (tester) async {
     final old = Business(id: businessId, userId: 'u1', name: 'Viejo', createdAt: now.subtract(const Duration(days: 200)));
     await pump(tester, FirstStepsCard(business: old, storePublished: false, now: now));

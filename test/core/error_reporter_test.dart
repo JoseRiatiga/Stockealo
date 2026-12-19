@@ -68,6 +68,18 @@ void main() {
     expect(sent.single['p_message'], contains('no such column'));
   });
 
+  // 0.18.20: un corte de internet no es una falla de la app
+  test('sin internet no se reporta; un error de verdad sí', () async {
+    await reporter.report(
+        Exception('AuthRetryableFetchException(message: ClientException: Failed to fetch, uri=https://x/auth/v1/token, statusCode: null)'),
+        null,
+        kind: 'async');
+    await reporter.report(Exception('ClientException: Failed to fetch, uri=https://x/functions/v1/storage-cleanup'), null);
+    expect(sent, isEmpty);
+    await reporter.report(StateError('Null check operator used on a null value'), null);
+    expect(sent.length, 1);
+  });
+
   test('el mismo mensaje en otro lugar es otro error', () {
     final a = ErrorReporter.fingerprint('Boom', '#0 a.dart:1');
     expect(ErrorReporter.fingerprint('Boom', '#0 a.dart:1'), a);

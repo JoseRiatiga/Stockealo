@@ -5,6 +5,7 @@ import '../../../business/presentation/screens/branches_screen.dart';
 import '../../../../core/services/data_events.dart';
 import '../../../../core/design/pro_crown.dart';
 import '../../../pro/data/pro_service.dart';
+import '../../../pro/presentation/widgets/pro_expiry.dart';
 import '../../../../core/widgets/theme_mode_button.dart';
 
 import '../../../../core/design/status_pill.dart';
@@ -182,6 +183,10 @@ class _AppMenuState extends State<AppMenu> {
               ),
             ),
             Divider(height: AppSpace.lg, color: c.line),
+            // Globito «Tu Pro vence…» sobre el nombre, solo el dueño (0.18.20). En el
+            // celular el menú va escondido: ahí sale en «Necesita atención»
+            if (!collapsed && !widget.inDrawer && widget.business != null && widget.userRole == Permissions.owner)
+              ProExpiryBubble(business: widget.business!),
             Padding(
               padding: EdgeInsets.fromLTRB(collapsed ? AppSpace.sm : AppSpace.md, 0, AppSpace.sm, AppSpace.md),
               child: collapsed

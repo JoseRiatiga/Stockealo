@@ -25,7 +25,7 @@ class FirstStep {
 
 /// Primeros pasos para un negocio nuevo (0.16.0, fase 5): crear el primer producto,
 /// abrir la caja, la primera venta, invitar al equipo y publicar la tienda. Lo ve el
-/// dueño; desaparece al terminar o con «Ya sé usarla».
+/// dueño; desaparece con lo básico hecho, si ya vendió otro día o con «Ya sé usarla».
 class FirstStepsCard extends StatefulWidget {
   final Business business;
 
@@ -92,6 +92,13 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
       if (mounted) setState(() => _steps = const []);
       return;
     }
+    // Ya vendió otro día (0.18.20): sabe usar la app. «Ya sé usarla» se guarda en
+    // este aparato y la tarjeta volvía en otro celular o tras borrar los datos
+    final today = DateTime(now.year, now.month, now.day).toIso8601String();
+    if (await _count('SELECT COUNT(*) FROM sales_ok WHERE business_id = ? AND quantity > 0 AND date < ?', [b.id, today]) > 0) {
+      if (mounted) setState(() => _steps = const []);
+      return;
+    }
     final products = await FirstSale.products(b.id);
     final cash = await _count('SELECT COUNT(*) FROM cash_sessions WHERE business_id = ?', [b.id]);
     // Una venta de verdad: sin anular y no una devolución (0.17.0)
@@ -123,7 +130,9 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
     final pick = needs ? await FirstSale.pickProduct(b.id) : null;
     if (mounted) {
       setState(() {
-        _steps = steps.every((s) => s.done) ? const [] : steps;
+        // Lo básico (producto, caja y venta) basta (0.18.20): invitar al equipo y la
+        // tienda son sugerencias, y una tienda sin empleados quedaba en «4 de 5» para siempre
+        _steps = steps.take(3).every((s) => s.done) ? const [] : steps;
         _needsFirstSale = needs;
         _firstProduct = pick?.$1;
         _firstVariant = pick?.$2;

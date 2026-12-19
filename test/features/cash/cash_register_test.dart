@@ -300,4 +300,64 @@ void main() {
     expect(countDiff(counted: null, expected: 50000, byDenomination: false, blind: false), isNull);
     expect(countDiff(counted: 50000, expected: 50000, byDenomination: true, blind: true), isNull);
   });
+
+  // 0.18.20: las ventas del turno en Movimientos, una fila por venta
+  test('la lista del turno agrupa cada venta, separa devoluciones y abonos, y cuadra con el resumen', () async {
+    final session = await repo.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: opened);
+    final db = await appDb.database;
+    Future<void> line(String id, String invoice, String product, double total, String method,
+        {String? split, String? returnOf, int minutes = 10, DateTime? at}) async {
+      final when = at ?? opened.add(Duration(minutes: minutes));
+      await db.insert('sales', {
+        'id': id, 'business_id': businessId, 'product_name': product, 'quantity': total < 0 ? -1 : 1,
+        'date': when.toIso8601String(), 'total': total, 'total_cost': 0, 'net_profit': total, 'payment_method': method,
+        'payment_split': split, 'invoice_number': invoice, 'return_of': returnOf, 'seller_name': 'ana@x.com',
+        'created_at': when.toIso8601String(), 'is_synced': 0,
+      });
+    }
+
+    // Venta de dos productos, pago mixto repartido por línea
+    await line('l1', 'F-1', 'Arroz', 6000, 'MIXTO', split: '{"EFECTIVO":4000,"TRANSFERENCIA":2000}', minutes: 10);
+    await line('l2', 'F-1', 'Panela', 3000, 'MIXTO', split: '{"EFECTIVO":2000,"TRANSFERENCIA":1000}', minutes: 10);
+    await line('l3', 'F-2', 'Aceite', 32000, 'TRANSFERENCIA', minutes: 20);
+    await line('l4', 'F-3', 'Café', 5000, 'FIADO', minutes: 30);
+    // Devolución de la panela: mismo número de venta, pero va en su propia fila
+    await line('l5', 'F-1', 'Panela', -3000, 'EFECTIVO', returnOf: 'l2', minutes: 40);
+    // Venta del turno anterior: no entra
+    await line('l0', 'F-0', 'Sal', 1000, 'EFECTIVO', at: opened.subtract(const Duration(hours: 1)));
+    await db.insert('customers', {
+      'id': 'c1', 'business_id': businessId, 'name': 'Carlos', 'debt_balance': 0, 'created_at': opened.toIso8601String(),
+    });
+    await db.insert('customer_payments', {
+      'id': 'a1', 'business_id': businessId, 'customer_id': 'c1', 'amount': 2500, 'payment_method': 'EFECTIVO',
+      'date': opened.add(const Duration(minutes: 50)).toIso8601String(),
+    });
+
+    final until = opened.add(const Duration(hours: 2));
+    final list = await repo.shiftSales(session, until: until);
+    expect(list.map((s) => s.title), ['Carlos', 'Panela', 'Café', 'Aceite', '2 productos']);
+    final mixed = list.last;
+    expect(mixed.total, 9000);
+    expect(mixed.byMethod, {'EFECTIVO': 6000, 'TRANSFERENCIA': 3000});
+    expect(mixed.methodLabel, 'Efectivo + Transferencia');
+    expect(mixed.seller, 'ana@x.com');
+    expect(list[1].isReturn, isTrue);
+    expect(list[1].total, -3000);
+    expect(list[2].isCredit, isTrue);
+    expect(list.first.isPayment, isTrue);
+    expect(list.first.byMethod, {'EFECTIVO': 2500});
+
+    // Cuadra con el resumen del turno: mismas filas, mismos medios
+    final sum = await repo.summarize(session, until: until);
+    final bySale = <String, double>{};
+    for (final s in list.where((s) => !s.isPayment)) {
+      for (final e in s.byMethod.entries) {
+        bySale[e.key] = (bySale[e.key] ?? 0) + e.value;
+      }
+    }
+    for (final e in bySale.entries) {
+      expect(sum.byMethod[e.key], e.value, reason: e.key);
+    }
+    expect(sum.byMethod['ABONO_EFECTIVO'], 2500);
+  });
 }

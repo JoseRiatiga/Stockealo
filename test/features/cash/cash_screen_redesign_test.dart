@@ -137,7 +137,7 @@ void main() {
 
     await tester.tap(find.text('Movimientos'));
     await tester.pump();
-    expect(find.textContaining('Aquí salen las entradas y salidas del turno abierto'), findsOneWidget);
+    expect(find.textContaining('Aquí sale todo lo del turno abierto'), findsOneWidget);
     expect(find.text('Abrir caja'), findsOneWidget, reason: 'botón de abajo');
 
     // «Abrir caja» de abajo lleva a Turno
@@ -177,7 +177,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Movimientos'));
     await tester.pump();
-    expect(find.text('Todavía no hay entradas ni salidas'), findsOneWidget);
+    expect(find.text('Todavía no hay ventas ni entradas o salidas en este turno.'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await drain(tester);
   });
@@ -199,7 +199,7 @@ void main() {
 
     await tester.tap(find.text('Movimientos'));
     await tester.pump();
-    expect(find.text('Entradas y salidas'), findsOneWidget);
+    expect(find.text('Movimientos del turno'), findsOneWidget);
     expect(find.textContaining('Más base'), findsOneWidget);
 
     await tester.tap(find.text('Cierres'));
@@ -250,12 +250,62 @@ void main() {
     await waitFor(tester, find.text('Movimientos'));
     await tester.tap(find.text('Movimientos'));
     await tester.pump();
-    await waitFor(tester, find.text('Todavía no hay entradas ni salidas'));
+    await waitFor(tester, find.text('Todavía no hay ventas ni entradas o salidas en este turno.'));
     expect(find.text('+ Entrada'), findsOneWidget);
     expect(find.text('− Salida'), findsOneWidget);
     await tester.tap(find.text('− Salida'));
     await tester.pumpAndSettle();
     expect(find.text('Gasto'), findsWidgets, reason: 'se abre la hoja de la salida');
+    await drain(tester);
+  });
+
+  // 0.18.20: las ventas del turno también salen en Movimientos, con su filtro
+  testWidgets('Movimientos: las ventas del turno con su forma de pago, el fiado marcado y el filtro', (tester) async {
+    size(tester, 1280);
+    await tester.runAsync(() async {
+      final s = await shift();
+      await cash.addMovement(session: s, kind: CashMovement.exit, reason: 'GASTO', amount: 5000, note: 'Hielo');
+    });
+    await tester.pumpWidget(app());
+    await waitFor(tester, find.text('Movimientos'));
+    await tester.tap(find.text('Movimientos'));
+    await tester.pump();
+    await waitFor(tester, find.text('Movimientos del turno'));
+    expect(find.textContaining('· Corte'), findsNWidgets(3), reason: 'las tres ventas, una fila cada una');
+    expect(find.text('Efectivo'), findsOneWidget);
+    expect(find.text('Nequi'), findsOneWidget);
+    expect(find.text('\$30.000'), findsOneWidget);
+    expect(find.text('Fiado'), findsNWidgets(2), reason: 'su forma de pago y la marca de que no entró');
+    expect(find.textContaining('Gasto (Hielo)'), findsOneWidget);
+
+    await tester.tap(find.text('Ventas'));
+    await tester.pump();
+    expect(find.textContaining('Gasto (Hielo)'), findsNothing);
+    expect(find.textContaining('· Corte'), findsNWidgets(3));
+
+    await tester.tap(find.text('Entradas y salidas'));
+    await tester.pump();
+    expect(find.textContaining('· Corte'), findsNothing);
+    expect(find.textContaining('Gasto (Hielo)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('Movimientos con arqueo ciego: las ventas salen sin su valor', (tester) async {
+    size(tester, 1280);
+    await tester.runAsync(shift);
+    Permissions.applyBusiness(builtins: {
+      Permissions.cashier: Permissions.defaultsFor(Permissions.cashier).difference({Perm.cashExpected}),
+    });
+    addTearDown(Permissions.applyBusiness);
+    await tester.pumpWidget(app(role: Permissions.cashier));
+    await waitFor(tester, find.text('Movimientos'));
+    await tester.tap(find.text('Movimientos'));
+    await tester.pump();
+    await waitFor(tester, find.text('Movimientos del turno'));
+    expect(find.textContaining('· Corte'), findsNWidgets(3));
+    expect(find.text('\$30.000'), findsNothing);
+    expect(find.text('\$20.000'), findsNothing);
     await drain(tester);
   });
 

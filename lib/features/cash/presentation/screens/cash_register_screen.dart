@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../home/navigation/app_pane.dart';
 import '../../../../core/design/module_header.dart';
+import '../../../../core/design/filter_tabs.dart';
 import '../../../../core/design/stat_card.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/services/data_events.dart';
@@ -132,6 +133,16 @@ double? countDiff({required double? counted, required double expected, required 
 }
 
 /// Pestañas de la Caja (boceto 0.18.16): sin «Más», no hay nada más que poner
+/// Filtro de Movimientos (0.18.20)
+enum MovesFilter {
+  all('Todo'),
+  sales('Ventas'),
+  moves('Entradas y salidas');
+
+  final String label;
+  const MovesFilter(this.label);
+}
+
 enum CashSection {
   shift('Turno'),
   moves('Movimientos'),
@@ -154,6 +165,14 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   CashSession? _open;
   CashSummary? _summary;
   List<CashMovement> _movements = const [];
+
+  /// Ventas, devoluciones y abonos del turno abierto (0.18.20)
+  List<CashShiftSale> _shiftSales = const [];
+  MovesFilter _movesFilter = MovesFilter.all;
+
+  /// Filas de Movimientos a la vista: una caja semanal puede tener cientos
+  static const _movesPage = 50;
+  int _movesShown = _movesPage;
   List<CashSession> _history = const [];
 
   /// Con «Todas las sedes»: la caja abierta de cada sede y cuánto hay (0.18.14)
@@ -181,6 +200,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final open = await _repo.getOpenSession(widget.businessId);
     final summary = open != null ? await _repo.summarize(open) : null;
     final moves = open != null ? await _repo.movements(open) : const <CashMovement>[];
+    final shiftSales = open != null ? await _repo.shiftSales(open) : const <CashShiftSale>[];
     final history = await _repo.getClosedSessions(widget.businessId);
     final allOpen = <({String name, CashSession session, CashSummary summary})>[];
     if (BranchRepository.instance.viewAll.value) {
@@ -194,6 +214,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       _open = open;
       _summary = summary;
       _movements = moves;
+      _shiftSales = shiftSales;
       _history = history;
       _loading = false;
     });
@@ -205,6 +226,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   }
 
   String _hour(DateTime d) => clockText(d);
+
+  /// Día y hora de una fila de Movimientos (0.18.20): «hoy 6:38 p. m.» o «30 nov ·
+  /// 11:59 a. m.». Una caja semanal o que quedó abierta junta varios días
+  String _when(DateTime d) => whenText(d);
 
   /// Entrada o salida. Sin [initial] (botón «Entrada o salida» del celular) se elige
   /// adentro si es entrada o salida
@@ -577,7 +602,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     ];
   }
 
-  /// Movimientos: las entradas y salidas del turno abierto
+  /// Movimientos: todo lo del turno abierto, lo más reciente arriba (0.18.20: antes
+  /// solo las entradas y salidas; las ventas no se veían una por una)
   List<Widget> _movesTab() {
     final c = context.colors;
     Widget note(String text) => Padding(
@@ -585,12 +611,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
           child: Text(text, textAlign: TextAlign.center, style: AppText.body(context, color: c.inkMuted)),
         );
     if (BranchRepository.instance.viewAll.value) {
-      return const [AllBranchesNotice(text: 'Estás viendo todas las sedes. Para ver las entradas y salidas, elige una sede.')];
+      return const [AllBranchesNotice(text: 'Estás viendo todas las sedes. Para ver los movimientos de la caja, elige una sede.')];
     }
-    if (_open == null) return [note('La caja está cerrada. Aquí salen las entradas y salidas del turno abierto.')];
-    if (_movements.isEmpty) {
+    if (_open == null) return [note('La caja está cerrada. Aquí sale todo lo del turno abierto: ventas, entradas y salidas.')];
+    if (_movements.isEmpty && _shiftSales.isEmpty) {
       return [
-        note('Todavía no hay entradas ni salidas'),
+        note('Todavía no hay ventas ni entradas o salidas en este turno.'),
         Wrap(
           alignment: WrapAlignment.center,
           spacing: AppSpace.md,
@@ -936,14 +962,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             else ...[
               _cashCard(s),
               if (others != null) ...[const SizedBox(height: AppSpace.md), others],
-              if (_movements.isNotEmpty)
+              if (_movements.isNotEmpty || _shiftSales.isNotEmpty)
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton(
                     onPressed: () => setState(() => _section = CashSection.moves),
-                    child: Text(_movements.length == 1
-                        ? 'Ver la entrada o salida del turno'
-                        : 'Ver las ${_movements.length} entradas y salidas del turno'),
+                    child: const Text('Ver todo lo del turno'),
                   ),
                 ),
             ],
@@ -953,13 +977,90 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
-  Widget _movesCard() => _card(
+  Widget _movesCard() {
+    final c = context.colors;
+    // Una sola lista por hora: ventas y abonos (ya vienen del más reciente) y entradas y salidas
+    final rows = <({DateTime date, Widget row})>[
+      if (_movesFilter != MovesFilter.moves)
+        for (final s in _shiftSales) (date: s.date, row: _shiftSaleRow(s)),
+      if (_movesFilter != MovesFilter.sales)
+        for (final m in _movements) (date: m.date, row: _movementRow(m, withAuthor: true)),
+    ]..sort((a, b) => b.date.compareTo(a.date));
+    final shown = rows.take(_movesShown).toList();
+    return _card(
+      children: [
+        Text('Movimientos del turno', style: AppText.title(context)),
+        const SizedBox(height: AppSpace.sm),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilterTabs<MovesFilter>(
+            options: {for (final f in MovesFilter.values) f: f.label},
+            value: _movesFilter,
+            onChanged: (f) => setState(() {
+              _movesFilter = f;
+              _movesShown = _movesPage;
+            }),
+          ),
+        ),
+        const SizedBox(height: AppSpace.sm),
+        if (rows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
+            child: Text(
+              _movesFilter == MovesFilter.sales ? 'Todavía no hay ventas en este turno.' : 'Todavía no hay entradas ni salidas en este turno.',
+              style: AppText.body(context, color: c.inkMuted),
+            ),
+          ),
+        for (final r in shown) r.row,
+        if (rows.length > shown.length)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => setState(() => _movesShown += _movesPage),
+              child: Text('Ver más (${rows.length - shown.length})'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// Una venta, devolución o abono del turno (0.18.20). Con arqueo ciego sale sin el
+  /// valor: sumándolas se sabría cuánto debería haber. Se anula desde Ventas, no aquí.
+  Widget _shiftSaleRow(CashShiftSale s) {
+    final c = context.colors;
+    final kind = s.isPayment ? 'Abono de fiado' : (s.isReturn ? 'Devolución' : null);
+    final what = [if (kind != null) kind, if (s.title.isNotEmpty) s.title].join(' · ');
+    final seller = s.seller == null ? '' : PersonNames.display(s.seller);
+    final detail = [s.methodLabel, if (seller.isNotEmpty) seller].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
         children: [
-          Text('Entradas y salidas', style: AppText.title(context)),
-          const SizedBox(height: AppSpace.sm),
-          for (final m in _movements) _movementRow(m, withAuthor: true),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${_when(s.date)} · $what', style: AppText.body(context)),
+                Text(detail, style: AppText.caption(context)),
+              ],
+            ),
+          ),
+          if (s.isCredit) ...[
+            const StatusPill('Fiado', tone: AppTone.neutral, compact: true),
+            const SizedBox(width: AppSpace.sm),
+          ],
+          if (!_blind)
+            Text(
+              CurrencyFormatter.format(s.total),
+              style: AppText.amount(context,
+                  size: AppText.sizeBody,
+                  weight: FontWeight.w600,
+                  color: s.isCredit ? c.inkMuted : (s.total < 0 ? c.danger : c.ink)),
+            ),
         ],
-      );
+      ),
+    );
+  }
 
   /// Movimientos anulados y sus anulaciones (0.16.4)
   Set<String> get _voided => CashRegisterRepository.voidedIds(_movements);
@@ -970,8 +1071,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final voided = _voided.contains(m.id);
     final original = m.voidsId == null ? null : _movements.where((o) => o.id == m.voidsId).firstOrNull;
     final label = m.voidsId != null
-        ? '${_hour(m.date)} · Anula ${original == null ? 'un movimiento' : '«${original.reasonLabel}» de las ${_hour(original.date)}'}'
-        : '${_hour(m.date)} · ${m.reasonLabel}${m.visibleNote == null ? '' : ' (${m.visibleNote})'}';
+        ? '${_when(m.date)} · Anula ${original == null ? 'un movimiento' : '«${original.reasonLabel}» de las ${_hour(original.date)}'}'
+        : '${_when(m.date)} · ${m.reasonLabel}${m.visibleNote == null ? '' : ' (${m.visibleNote})'}';
     final canVoid = _open != null && !voided && m.voidsId == null;
     // El nombre de quien la anotó, no su correo, como en Cierres (0.18.18)
     final author = withAuthor && m.createdBy != null ? PersonNames.display(m.createdBy) : null;

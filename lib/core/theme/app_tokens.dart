@@ -33,7 +33,8 @@ class AppPalette {
   static const Color danger = Color(0xFFB91C1C);
   static const Color info = Color(0xFF1D4ED8);
   static const Color successSoft = Color(0xFFDCFCE7);
-  static const Color warningSoft = Color(0xFFFEF3C7);
+  /// Crema cálida (0.18.20): el amarillo pollito venía del diseño de octubre
+  static const Color warningSoft = Color(0xFFFBF3E4);
   /// Relleno de aviso (barras, semáforos): el ámbar de texto es oscuro y junto a un
   /// negocio rojo parecía rojo (0.16.6)
   static const Color warningFill = Color(0xFFF59E0B);

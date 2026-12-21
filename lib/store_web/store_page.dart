@@ -1550,6 +1550,7 @@ class _StorePageState extends State<StorePage> {
           branchId: store.hasBranches ? _branchId : null,
           lines: () => _lines,
           onChanged: _setLine,
+          onOrdered: () => setState(_cart.clear),
           storeContext: context,
           pinnedFooter: pinned,
         );
@@ -1838,12 +1839,18 @@ class _ProductCardState extends State<_ProductCard> {
   bool _colorOpen(String key) =>
       _all.any((v) => _colorKey(v) == key && !v.soldOut && (_size == null || v.size == _size));
 
+  /// ¿La talla elegida (o el producto, si no tiene tallas) tiene colores? (0.18.21:
+  /// antes se miraba el producto entero y las tallas sin color no se podían pedir)
+  bool get _sizeHasColors => _all.any((v) => _colorKey(v) != null && (_size == null || v.size == _size));
+
   /// La opción que quedó elegida; null si falta algo
   StoreVariant? get _chosen {
     final needSize = _sizes.isNotEmpty;
-    final needColor = _colors.isNotEmpty;
-    if ((needSize && _size == null) || (needColor && _color == null)) return null;
-    return _all.where((v) => !v.soldOut && (!needSize || v.size == _size) && (!needColor || _colorKey(v) == _color)).firstOrNull;
+    if (needSize && _size == null) return null;
+    final pool = _all.where((v) => !v.soldOut && (!needSize || v.size == _size));
+    if (_color != null) return pool.where((v) => _colorKey(v) == _color).firstOrNull;
+    // Sin color elegido solo sirve la opción de esa talla que no tiene color
+    return pool.where((v) => _colorKey(v) == null).firstOrNull;
   }
 
   @override
@@ -1901,7 +1908,7 @@ class _ProductCardState extends State<_ProductCard> {
     final sizeName = p.sizeName, option = p.optionName.toLowerCase();
     if (_chosen != null) return [if (_size != null) '$sizeName $_size', if (_chosen!.color != null) _chosen!.color!].join(' · ');
     final missSize = _sizes.isNotEmpty && _size == null;
-    final missColor = _colors.isNotEmpty && _color == null;
+    final missColor = _sizeHasColors && _color == null;
     // «la talla», «la nicotina», «la presentación»; «el color», «el sabor»
     String art(String w) => const {'color', 'sabor', 'tamaño', 'aroma'}.contains(w.toLowerCase()) ? 'el' : 'la';
     final size = sizeName.toLowerCase();
@@ -1931,7 +1938,8 @@ class _ProductCardState extends State<_ProductCard> {
               ],
             ),
           ),
-        if (_colors.isNotEmpty) ...[
+        // Una talla sin colores no muestra colores tachados que no se pueden elegir
+        if (_colors.isNotEmpty && _sizeHasColors) ...[
           const SizedBox(height: 6),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -2217,6 +2225,9 @@ class _CartForm extends StatefulWidget {
   final PublicStore store;
   final List<CartLine> Function() lines;
   final void Function(CartLine, int) onChanged;
+
+  /// El pedido quedó hecho: la página vacía el carrito (0.18.21)
+  final VoidCallback onOrdered;
   final BuildContext storeContext;
 
   /// En el celular (página completa): el total y «Hacer el pedido» quedan fijos abajo
@@ -2230,6 +2241,7 @@ class _CartForm extends StatefulWidget {
     this.branchId,
     required this.lines,
     required this.onChanged,
+    required this.onOrdered,
     required this.storeContext,
     this.pinnedFooter = false,
   });
@@ -2432,6 +2444,8 @@ class _CartFormState extends State<_CartForm> {
       stamp: const TicketStamp('POR CONFIRMAR', tone: AppTone.info),
     );
     final text = _message(lines);
+    // Ya se pidió: el carrito queda vacío para no pedir dos veces lo mismo
+    widget.onOrdered();
     Navigator.of(context).pop();
     final host = widget.storeContext;
     if (!host.mounted) return;

@@ -351,6 +351,67 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // 0.18.21 (65): solo la talla M tiene color; S, L y XL se venden sin color
+  testWidgets('una talla sin color se agrega aunque otra talla tenga color', (tester) async {
+    const store = PublicStore(
+      slug: 's',
+      whatsapp: '573001234567',
+      businessName: 'Prueba Ropa',
+      currency: 'COP',
+      template: StoreTemplate.fashion,
+      products: [
+        StoreProduct(
+          id: 'c',
+          name: 'Camiseta básica',
+          category: 'Camisetas',
+          price: 35000,
+          variants: [
+            StoreVariant(id: 's', size: 'S'),
+            StoreVariant(id: 'm-n', size: 'M', color: 'Negro', hex: '#111111'),
+            StoreVariant(id: 'l', size: 'L'),
+            StoreVariant(id: 'xl', size: 'XL'),
+          ],
+        ),
+      ],
+    );
+    await _pump(tester, store, size: const Size(390, 1600), ratio: 1);
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Talla S\b')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('elige el color'), findsNothing);
+    await tester.tap(find.byTooltip('Agregar al pedido').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ver pedido · 1'), findsOneWidget);
+    // La talla M sí pide su color
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Talla M\b')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Agregar al pedido').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ver pedido · 2'), findsOneWidget, reason: 'M tiene un solo color y queda elegido');
+    expect(tester.takeException(), isNull);
+  });
+
+  // 0.18.21 (54): después de hacer el pedido el carrito queda vacío
+  testWidgets('al hacer el pedido el carrito se vacía', (tester) async {
+    await _pump(tester, _store);
+    await tester.tap(find.byTooltip('Agregar al pedido').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Ver pedido'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continuar'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Tu nombre'), 'Ana');
+    await tester.tap(find.textContaining('Hacer el pedido ·'));
+    await tester.pumpAndSettle();
+    expect(find.text('POR CONFIRMAR'), findsOneWidget);
+    // Se cierra el comprobante: ya no hay nada en el pedido
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(StorePage))).popUntil((r) => r.isFirst);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Ver pedido'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   test('la foto de un color solo se acepta si es https', () {
     StoreVariant v(Object? image) => StoreVariant.fromJson({'id': '1', 'image': image});
     expect(v('https://x.co/a.jpg').imageUrl, 'https://x.co/a.jpg');

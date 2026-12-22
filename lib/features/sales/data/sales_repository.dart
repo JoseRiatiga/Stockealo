@@ -1184,6 +1184,39 @@ class SalesRepository {
 
   static double _round(double v) => (v * 100).roundToDouble() / 100;
 
+  /// Abonos de fiados por forma de pago y banco; [where] filtra `customer_payments`.
+  /// Lo usan la caja y «Ventas de hoy» (0.18.21), para que den lo mismo
+  static Future<List<({String method, Object? bank, double amount})>> paymentsBy(
+      DatabaseExecutor db, String where, List<Object?> args) async {
+    final rows = await db.rawQuery('''
+      SELECT payment_method AS method, transfer_bank, COALESCE(SUM(amount), 0) AS amount FROM customer_payments
+      WHERE $where GROUP BY payment_method, transfer_bank
+    ''', args);
+    return [
+      for (final r in rows)
+        (method: '${r['method'] ?? 'OTRO'}'.toUpperCase(), bank: r['transfer_bank'], amount: (r['amount'] as num).toDouble()),
+    ];
+  }
+
+  /// Propinas de los trabajos de servicios entregados, por forma de pago; [where]
+  /// filtra `work_orders`. Son de quien atendió: no son venta (0.18.21)
+  static Future<Map<String, double>> tipsBy(DatabaseExecutor db, String where, List<Object?> args) async {
+    try {
+      final rows = await db.rawQuery('''
+        SELECT payment_method AS method, COALESCE(SUM(tip), 0) AS amount FROM work_orders
+        WHERE status = 'ENTREGADA' AND tip > 0 AND $where GROUP BY payment_method
+      ''', args);
+      final out = <String, double>{};
+      for (final r in rows) {
+        final method = '${r['method'] ?? 'OTRO'}'.toUpperCase();
+        out[method] = (out[method] ?? 0) + (r['amount'] as num).toDouble();
+      }
+      return out;
+    } on DatabaseException {
+      return {};
+    }
+  }
+
   /// Obtiene el resumen de ventas del día actual de la empresa
   Future<Map<String, dynamic>> getTodaySummary(String businessId) {
     final now = appNow();
@@ -1205,11 +1238,19 @@ class SalesRepository {
     double totalAmount = 0.0;
     double netProfit = 0.0;
     int totalUnits = 0;
+    // Vendido y devuelto por separado (0.18.21): la devolución ya resta del total, pero
+    // se dice, para que «Ventas $70.000 · Devoluciones −$35.000» se entienda
+    double sold = 0.0, returned = 0.0;
     final byMethod = <String, double>{};
     final invoices = <String>{};
 
     for (final s in sales) {
       totalAmount += s.totalAmount;
+      if (s.isReturn) {
+        returned -= s.totalAmount;
+      } else {
+        sold += s.totalAmount;
+      }
       netProfit += s.netProfit;
       totalUnits += s.quantity;
       invoices.add(s.invoiceNumber ?? s.id);
@@ -1218,9 +1259,24 @@ class SalesRepository {
       }
     }
 
+    // Abonos de fiados y propinas del periodo, aparte: no son ventas de hoy (0.18.21)
+    final db = await _dbProvider.database;
+    final range = [from.toIso8601String(), to.toIso8601String()];
+    final paymentsByMethod = <String, double>{};
+    for (final p in await paymentsBy(db, 'business_id = ? AND date >= ? AND date < ?${BranchRepository.scope()}',
+        [businessId, ...range, ...BranchRepository.scopeArgs()])) {
+      paymentsByMethod[p.method] = (paymentsByMethod[p.method] ?? 0) + p.amount;
+    }
+    final tipsByMethod = await tipsBy(db, 'business_id = ? AND updated_at >= ? AND updated_at < ?${BranchRepository.scope()}',
+        [businessId, ...range, ...BranchRepository.scopeArgs()]);
+
     return {
       'count': invoices.length,
       'totalAmount': totalAmount,
+      'sold': sold,
+      'returned': returned,
+      'paymentsByMethod': paymentsByMethod,
+      'tipsByMethod': tipsByMethod,
       'netProfit': netProfit,
       'totalUnits': totalUnits,
       'byMethod': byMethod,

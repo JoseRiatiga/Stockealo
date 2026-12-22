@@ -285,7 +285,8 @@ class CashRegisterRepository {
       out.add(CashShiftSale(
         id: e.key,
         date: DateTime.parse('${first['date']}'),
-        title: lines.length > 1 ? '${lines.length} productos' : (variant.isEmpty ? name : '$name · $variant'),
+        // El nombre guardado ya trae la talla y el color (0.18.21): no se repiten
+        title: lines.length > 1 ? '${lines.length} productos' : (variant.isEmpty || name.contains(variant) ? name : '$name · $variant'),
         total: total,
         byMethod: byMethod,
         seller: first['seller_name'] as String?,
@@ -331,19 +332,26 @@ class CashRegisterRepository {
     }
     var cashSales = 0.0;
     var cashSalesCount = 0;
+    // Lo devuelto en el turno (0.18.21), sin lo fiado: ya resta, pero se muestra
+    var returns = 0.0, cashReturns = 0.0;
     // Un pago mixto suma a cada medio lo que entró por él; una venta es un número
     final cashInvoices = <String>{};
     final branch = session.branchId;
     final branchWhere = branch == null ? 'branch_id IS NULL' : 'branch_id = ?';
     final shift = _shiftFilter(session, until: until);
     final sales = await db.rawQuery('''
-      SELECT payment_method AS method, total, payment_split, transfer_bank, ${SalesRepository.saleKey} AS invoice FROM sales_ok
+      SELECT payment_method AS method, total, payment_split, transfer_bank, return_of, ${SalesRepository.saleKey} AS invoice FROM sales_ok
       WHERE ${shift.where}
     ''', shift.args);
     for (final r in sales) {
       final parts = PaymentMethod.amounts('${r['method'] ?? 'OTRO'}', (r['total'] as num).toDouble(), r['payment_split'] as String?);
+      final isReturn = r['return_of'] != null;
       for (final e in parts.entries) {
         byMethod[e.key] = (byMethod[e.key] ?? 0) + e.value;
+        if (isReturn && e.key != PaymentMethod.credit) {
+          returns -= e.value;
+          if (e.key == _cash) cashReturns -= e.value;
+        }
         if (e.key == PaymentMethod.transfer) addBank(r['transfer_bank'], e.value);
         // Las devoluciones en efectivo (en negativo, 0.15.0) restan, pero no cuentan como venta
         if (e.key == _cash) {
@@ -355,31 +363,18 @@ class CashRegisterRepository {
     cashSalesCount = cashInvoices.length;
     var cashPayments = 0.0;
     // Abonos de la sede de esta caja (0.18.12: antes solo los contaba la Principal)
-    final payments = await db.rawQuery('''
-      SELECT payment_method AS method, transfer_bank, COALESCE(SUM(amount), 0) AS amount FROM customer_payments
-      WHERE ${shift.where} GROUP BY payment_method, transfer_bank
-    ''', shift.args);
-    for (final r in payments) {
-      final method = '${r['method'] ?? 'OTRO'}'.toUpperCase();
-      final amount = (r['amount'] as num).toDouble();
-      byMethod['ABONO_$method'] = (byMethod['ABONO_$method'] ?? 0) + amount;
-      if (method == PaymentMethod.transfer) addBank(r['transfer_bank'], amount);
-      if (method == _cash) cashPayments += amount;
+    for (final p in await SalesRepository.paymentsBy(db, shift.where, shift.args)) {
+      byMethod['ABONO_${p.method}'] = (byMethod['ABONO_${p.method}'] ?? 0) + p.amount;
+      if (p.method == PaymentMethod.transfer) addBank(p.bank, p.amount);
+      if (p.method == _cash) cashPayments += p.amount;
     }
 
-    // Propinas cobradas en efectivo (trabajos de servicios entregados en el turno), de
-    // la sede de esta caja (Servicios por sede, 0.18.13: antes solo la Principal)
-    var tipsIn = 0.0;
-    try {
-      final tips = await db.rawQuery('''
-        SELECT COALESCE(SUM(tip), 0) AS amount FROM work_orders
-        WHERE business_id = ? AND payment_method = ? AND status = 'ENTREGADA' AND tip > 0
-          AND updated_at >= ? AND updated_at <= ? AND $branchWhere
-      ''', [biz, _cash, from, to, if (branch != null) branch]);
-      tipsIn = (tips.first['amount'] as num).toDouble();
-    } on DatabaseException {
-      tipsIn = 0;
-    }
+    // Propinas de los trabajos de servicios entregados en el turno, de la sede de esta
+    // caja (Servicios por sede, 0.18.13). Las de efectivo entran a la caja; las de
+    // otros medios se muestran aparte para que cada medio cuadre (0.18.21)
+    final tips = await SalesRepository.tipsBy(db, 'business_id = ? AND updated_at >= ? AND updated_at <= ? AND $branchWhere',
+        [biz, from, to, if (branch != null) branch]);
+    final tipsIn = tips.remove(_cash) ?? 0.0;
 
     // Entradas y salidas a mano
     var entries = 0.0, exits = 0.0, tipsOut = 0.0;
@@ -416,6 +411,9 @@ class CashRegisterRepository {
       cashPayments: cashPayments,
       tipsIn: tipsIn,
       tipsOut: tipsOut,
+      tipsByMethod: {for (final e in tips.entries) if (e.value.abs() >= 0.5) e.key: e.value},
+      returns: returns,
+      cashReturns: cashReturns,
       entries: entries,
       exits: exits,
       cashPurchases: cashPurchases,
@@ -499,6 +497,9 @@ class CashRegisterRepository {
         _ => PaymentMethod.label(code),
       };
 
+  /// «Propinas (Nequi)»: propinas que entraron por un medio que no es efectivo
+  static String tipsLabel(String code) => 'Propinas (${PaymentMethod.label(code)})';
+
   /// Comprobante del cierre para enviar por WhatsApp
   static String receipt({
     required String businessName,
@@ -516,10 +517,15 @@ class CashRegisterRepository {
       'Cierre de caja · $businessName',
       'Abrió: ${hour(session.openedAt)}${session.closedAt == null ? '' : ' · Cerró: ${hour(session.closedAt!)}'}',
       '',
+      if (summary.returns >= 0.5) ...[
+        'Ventas: ${CurrencyFormatter.format(summary.soldGross)}',
+        'Devoluciones: -${CurrencyFormatter.format(summary.returns)}',
+      ],
       'Total vendido: ${CurrencyFormatter.format(summary.soldTotal)}',
       'Base: ${CurrencyFormatter.format(summary.openingAmount)}',
       for (final e in summary.byMethod.entries) '${methodLabel(e.key)}: ${CurrencyFormatter.format(e.value)}',
       if (summary.tipsIn > 0) 'Propinas en efectivo: ${CurrencyFormatter.format(summary.tipsIn)}',
+      for (final e in summary.tipsByMethod.entries) '${tipsLabel(e.key)}: ${CurrencyFormatter.format(e.value)}',
       if (summary.tipsOut > 0) 'Propinas entregadas: ${CurrencyFormatter.format(summary.tipsOut)}',
       if (summary.entries > 0) 'Entradas: ${CurrencyFormatter.format(summary.entries)}',
       if (summary.exits > 0) 'Salidas: ${CurrencyFormatter.format(summary.exits)}',

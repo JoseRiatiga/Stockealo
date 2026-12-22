@@ -23,7 +23,19 @@ class SalesSummaryCard extends StatelessWidget {
     final double total = (summary['totalAmount'] as num?)?.toDouble() ?? 0;
     final double profit = (summary['netProfit'] as num?)?.toDouble() ?? 0;
     final int count = (summary['count'] as int?) ?? 0;
-    final byMethod = (summary['byMethod'] as Map<String, double>?) ?? const {};
+    final sales0 = (summary['byMethod'] as Map<String, double>?) ?? const {};
+    // Propinas en su forma de pago, para que el Nequi cuadre; no suman al total (0.18.21)
+    final tips = (summary['tipsByMethod'] as Map<String, double>?) ?? const {};
+    final payments = (summary['paymentsByMethod'] as Map<String, double>?) ?? const {};
+    final byMethod = {...sales0};
+    for (final e in tips.entries) {
+      byMethod[e.key] = (byMethod[e.key] ?? 0) + e.value;
+    }
+    final returned = (summary['returned'] as num?)?.toDouble() ?? 0;
+    final sold = (summary['sold'] as num?)?.toDouble() ?? total;
+    final tipsTotal = tips.values.fold(0.0, (a, b) => a + b);
+    final paymentsTotal = payments.values.fold(0.0, (a, b) => a + b);
+    String methodsOf(Map<String, double> m) => m.keys.map(PaymentMethod.label).join(', ');
     // Siempre efectivo, transferencia y fiado; los demás solo si hubo
     const always = [PaymentMethod.cash, PaymentMethod.transfer, PaymentMethod.credit];
     final methods = [
@@ -51,6 +63,12 @@ class SalesSummaryCard extends StatelessWidget {
                     Text('Ventas de hoy', style: AppText.body(context, weight: FontWeight.w600, color: c.inkMuted)),
                     Text(CurrencyFormatter.format(total), style: AppText.display(context)),
                     Text(count == 1 ? '1 venta' : '$count ventas', style: AppText.small(context)),
+                    // La devolución se ve (0.18.21): antes el total bajaba sin decir por qué
+                    if (returned >= 0.5)
+                      Text(
+                        'Ventas ${CurrencyFormatter.format(sold)} · Devoluciones −${CurrencyFormatter.format(returned)}',
+                        style: AppText.small(context, color: c.inkMuted),
+                      ),
                   ],
                 ),
               ),
@@ -92,6 +110,38 @@ class SalesSummaryCard extends StatelessWidget {
                 ),
             ],
           ),
+          // Aparte, sin restar ni sumar al total (0.18.21): las propinas son de quien
+          // atendió y un abono puede ser de un fiado de otro día
+          if (tipsTotal >= 0.5 || paymentsTotal >= 0.5) ...[
+            Divider(height: AppSpace.xl, color: c.line),
+            if (tipsTotal >= 0.5)
+              _extra(context, 'Propinas (${methodsOf(tips)})', tipsTotal, 'Ya están en su forma de pago; no suman a las ventas'),
+            if (paymentsTotal >= 0.5)
+              _extra(context, 'Abonos recibidos (${methodsOf(payments)})', paymentsTotal, 'Pagos de fiados; no son ventas de hoy'),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _extra(BuildContext context, String label, double value, String hint) {
+    final c = context.colors;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.xs),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: AppText.body(context, weight: FontWeight.w600)),
+                Text(hint, style: AppText.caption(context, color: c.inkMuted)),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpace.md),
+          Text(CurrencyFormatter.format(value), style: AppText.amount(context, size: AppText.sizeBody, weight: FontWeight.w600)),
         ],
       ),
     );

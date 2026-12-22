@@ -68,6 +68,9 @@ class ProductProfit {
 /// en el celular; los gastos fijos (arriendo, servicios) todavía no se registran en la app.
 class ProfitReport {
   final double revenue;
+
+  /// Lo devuelto en el periodo, en positivo (0.18.21). Ya está restado de [revenue]
+  final double returns;
   final double cost;
   final double discounts;
   final int salesCount;
@@ -98,6 +101,7 @@ class ProfitReport {
 
   const ProfitReport({
     required this.revenue,
+    this.returns = 0,
     required this.cost,
     required this.discounts,
     required this.salesCount,
@@ -154,6 +158,7 @@ class ProfitReportRepository {
     final totals = (await db.rawQuery('''
       SELECT COUNT(DISTINCT ${SalesRepository.saleKey}) AS n,
              COALESCE(SUM(total), 0) AS revenue,
+             COALESCE(SUM(CASE WHEN return_of IS NOT NULL THEN -total ELSE 0 END), 0) AS returned,
              COALESCE(SUM(total_cost), 0) AS cost,
              COALESCE(SUM(discount_amount), 0) AS discounts,
              -- Las devoluciones restan ganancia, pero no son ventas por debajo del costo (0.16.4)
@@ -241,6 +246,7 @@ class ProfitReportRepository {
 
     return ProfitReport(
       revenue: num0(totals['revenue']),
+      returns: num0(totals['returned']),
       cost: num0(totals['cost']),
       discounts: num0(totals['discounts']),
       salesCount: (totals['n'] as num?)?.toInt() ?? 0,

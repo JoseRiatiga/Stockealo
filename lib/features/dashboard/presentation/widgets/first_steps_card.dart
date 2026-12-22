@@ -112,8 +112,15 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
         published = false;
       }
     }
+    // Un negocio de servicios sin productos (barbería, lavadero) empieza por sus
+    // servicios, no por un producto (0.18.21)
+    final services = b.servicesEnabled && products == 0
+        ? await _count('SELECT COUNT(*) FROM services WHERE business_id = ? AND is_active = 1', [b.id])
+        : null;
     final steps = [
-      FirstStep('Crea tu primer producto', done: products > 0, go: () => AppPlace.go(AppPlace.productos)),
+      services != null
+          ? FirstStep('Agrega tus servicios', done: services > 0, go: () => AppPlace.go(AppPlace.servicios))
+          : FirstStep('Crea tu primer producto', done: products > 0, go: () => AppPlace.go(AppPlace.productos)),
       // Un negocio nuevo trae la caja apagada: primero hay que activarla (0.16.3)
       b.cashRegisterEnabled
           ? FirstStep('Abre la caja', done: cash > 0, go: () => AppPlace.go(AppPlace.caja))

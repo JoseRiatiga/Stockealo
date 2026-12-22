@@ -164,6 +164,21 @@ void main() {
     expect(await tester.runAsync(() => appDb.getSetting(FirstStepsCard.hiddenKey(businessId))), '1');
   });
 
+  // 0.18.21 (50): una barbería no vende productos; el primer paso son sus servicios
+  testWidgets('primeros pasos en una barbería pide agregar los servicios', (tester) async {
+    final barber = business.copyWith(servicesEnabled: true);
+    await tester.runAsync(() async {
+      await (await appDb.database).insert('services', {
+        'id': 's1', 'business_id': businessId, 'name': 'Corte', 'price': 22000, 'is_active': 1,
+        'created_at': now.toIso8601String(), 'updated_at': now.toIso8601String(),
+      });
+    });
+    await pump(tester, FirstStepsCard(business: barber, storePublished: false, now: now));
+    expect(find.text('Agrega tus servicios'), findsOneWidget);
+    expect(find.text('Crea tu primer producto'), findsNothing);
+    expect(find.text('Primeros pasos · 1 de 5'), findsOneWidget, reason: 'ya trae servicios de ejemplo');
+  });
+
   testWidgets('primeros pasos con la caja encendida pide abrirla', (tester) async {
     final withCash = business.copyWith(cashRegisterEnabled: true);
     await pump(tester, FirstStepsCard(business: withCash, storePublished: false, now: now));

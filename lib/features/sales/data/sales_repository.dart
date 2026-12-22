@@ -611,6 +611,8 @@ class SalesRepository {
     final charged = <ChargedLine>[];
     String? customerId;
     var customerIsNew = false;
+    // Quien alquila la silla se queda con todo: para él el costo es el 100 % (0.18.21)
+    final renters = await CommissionsRepository.rentersOf(businessId);
 
     await db.transaction((txn) async {
       if (paymentMethod == 'FIADO' && cleanCustomer != null) {
@@ -654,7 +656,7 @@ class SalesRepository {
         final saleId = const Uuid().v4();
         final staffJson = jsonEncode(line.staffIds);
         // La comisión de quienes lo hicieron es el costo del servicio
-        final commission = CommissionsRepository.commissionOf(lineTotal, line.commissionPct, line.staffIds);
+        final commission = CommissionsRepository.commissionOf(lineTotal, line.commissionPct, line.staffIds, renters: renters);
         charged.add((saleId: saleId, total: lineTotal, line: line));
         await txn.insert('sales', {
           'id': saleId,

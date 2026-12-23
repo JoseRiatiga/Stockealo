@@ -124,7 +124,7 @@ class ProfitReport {
 
   double get margin => revenue > 0 ? netProfit / revenue * 100 : 0;
 
-  bool get isEmpty => salesCount == 0 && shrinkageUnits == 0 && cashExpenses == 0;
+  bool get isEmpty => salesCount == 0 && returns == 0 && shrinkageUnits == 0 && cashExpenses == 0;
 
   /// Cambio de la ganancia bruta frente al periodo anterior, en %. Null si no hay con qué comparar.
   double? get change {
@@ -156,7 +156,7 @@ class ProfitReportRepository {
     const inRange = 'business_id = ? AND date >= ? AND date < ?';
 
     final totals = (await db.rawQuery('''
-      SELECT COUNT(DISTINCT ${SalesRepository.saleKey}) AS n,
+      SELECT ${SalesRepository.salesCountSql} AS n,
              COALESCE(SUM(total), 0) AS revenue,
              COALESCE(SUM(CASE WHEN return_of IS NOT NULL THEN -total ELSE 0 END), 0) AS returned,
              COALESCE(SUM(total_cost), 0) AS cost,

@@ -25,8 +25,12 @@ class SalesRepository {
 
   /// Qué junta las filas de una misma venta: cada fila de `sales` es una línea de
   /// producto y todas las de una venta comparten comprobante. Para contar ventas se
-  /// usa `COUNT(DISTINCT $saleKey)`, nunca `COUNT(*)` (eso cuenta líneas).
+  /// usa [salesCountSql], nunca `COUNT(*)` (eso cuenta líneas).
   static const saleKey = 'COALESCE(invoice_number, id)';
+
+  /// Cuántas ventas hay. Una devolución no es una venta (0.18.22): un día con solo una
+  /// devolución decía «1 venta»
+  static const salesCountSql = 'COUNT(DISTINCT CASE WHEN return_of IS NULL THEN $saleKey END)';
   final AppDatabase _dbProvider = AppDatabase.instance;
 
   /// Registra una venta aislada por empresa y descuenta stock
@@ -273,12 +277,19 @@ class SalesRepository {
     String? deliveryStatus,
     String? deliveryNote,
 
+    /// Costo del domicilio (0.18.22): es del domiciliario; se guarda en la primera línea
+    /// y no suma en la venta
+    double deliveryFee = 0,
+
     /// Transferencia (0.18.12): banco y referencia, opcionales
     TransferInfo? transfer,
   }) async {
     final tx = TransferInfo.appliesTo(paymentMethod, paymentSplit) && !(transfer?.isEmpty ?? true) ? transfer : null;
     if (items.isEmpty) {
       throw Exception('El carrito está vacío. Agrega al menos un producto.');
+    }
+    if (paymentMethod == PaymentMethod.onDelivery && deliveryStatus != Sale.toDeliver) {
+      throw Exception('«Paga al recibir» es solo para pedidos que se entregan después.');
     }
 
     final db = await _dbProvider.database;
@@ -456,7 +467,7 @@ class SalesRepository {
           'total_cost': item.totalCost,
           'net_profit': itemProfit,
           'payment_method': paymentMethod,
-          'payment_status': creditTotal > 0 ? 'PENDIENTE' : 'PAGADO',
+          'payment_status': creditTotal > 0 || paymentMethod == PaymentMethod.onDelivery ? 'PENDIENTE' : 'PAGADO',
           'notes': notes,
           'invoice_number': invoiceNumber,
           'discount_amount': itemDiscount + item.lineDiscount + (promo == null ? 0 : item.promoDiscount),
@@ -469,6 +480,7 @@ class SalesRepository {
           'line_discount': item.lineDiscount,
           'delivery_status': deliveryStatus,
           'delivery_note': deliveryNote,
+          'delivery_fee': li == 0 ? deliveryFee : 0.0,
           'created_at': now.toIso8601String(),
           'branch_id': branch,
           if (tx != null) ...tx.columns,
@@ -511,6 +523,7 @@ class SalesRepository {
           lineDiscount: item.lineDiscount,
           deliveryStatus: deliveryStatus,
           deliveryNote: deliveryNote,
+          deliveryFee: li == 0 ? deliveryFee : 0,
           branchId: branch,
           transferBank: tx?.bank,
           transferRef: tx?.ref,
@@ -872,8 +885,11 @@ class SalesRepository {
   Future<List<List<Sale>>> pendingDeliveries(String businessId) async {
     final db = await _dbProvider.database;
     final rows = await db.query('sales',
-        where: 'business_id = ? AND delivery_status = ? AND voided_at IS NULL${BranchRepository.scope()}',
-        whereArgs: [businessId, Sale.toDeliver, ...BranchRepository.scopeArgs()],
+        // Lo que falta cobrar al recibir no sale de la lista, aunque una versión vieja de
+        // la app lo haya marcado entregado sin preguntar cómo pagó (0.18.22)
+        where: 'business_id = ? AND (delivery_status = ? OR (payment_method = ? AND return_of IS NULL)) '
+            'AND voided_at IS NULL${BranchRepository.scope()}',
+        whereArgs: [businessId, Sale.toDeliver, PaymentMethod.onDelivery, ...BranchRepository.scopeArgs()],
         orderBy: 'date ASC');
     final groups = <String, List<Sale>>{};
     for (final r in rows) {
@@ -883,23 +899,88 @@ class SalesRepository {
     return groups.values.toList();
   }
 
-  /// «Entregado»: guarda la fecha y lo sube a la nube
-  Future<void> markDelivered(List<Sale> lines) async {
+  /// Lo que hay que cobrar al entregar un «Paga al recibir» (0.18.22): los productos, sin
+  /// lo que ya se devolvió, más el domicilio. 0 si ya está pagado
+  Future<double> amountToCollect(List<Sale> lines) async {
     final db = await _dbProvider.database;
+    var total = 0.0;
+    for (final s in lines.where((s) => s.paymentMethod == PaymentMethod.onDelivery)) {
+      final rows = await db.rawQuery(
+          'SELECT COALESCE(SUM(total), 0) AS t FROM sales WHERE (id = ? OR return_of = ?) AND voided_at IS NULL', [s.id, s.id]);
+      total += (rows.first['t'] as num).toDouble() + s.deliveryFee;
+    }
+    return total;
+  }
+
+  /// «Entregado»: guarda la fecha y lo sube a la nube. Si era «Paga al recibir»
+  /// (0.18.22), hay que decir cómo pagó: la plata entra ahora, al turno de caja abierto
+  Future<void> markDelivered(List<Sale> lines, {String? paymentMethod, TransferInfo? transfer}) async {
+    final db = await _dbProvider.database;
+    final toCollect = lines.any((s) => s.paymentMethod == PaymentMethod.onDelivery);
+    if (toCollect) {
+      if (!PaymentMethod.forOrders.contains(paymentMethod)) throw StateError('Elige cómo pagó el cliente.');
+      await CashRegisterRepository.instance.requireOpen(lines.first.businessId);
+    }
     final now = appNow().toIso8601String();
-    for (final s in lines) {
-      await db.update('sales', {'delivery_status': Sale.delivered, 'delivered_at': now}, where: 'id = ?', whereArgs: [s.id]);
-      final row = await db.query('sales', where: 'id = ?', whereArgs: [s.id], limit: 1);
-      if (row.isNotEmpty) SupabaseService.instance.insertSaleToCloud(row.first);
+    final changed = <String, Map<String, Object?>>{};
+    var collected = 0.0;
+    await db.transaction((txn) async {
+      for (final s in lines) {
+        // Se lee de nuevo: dos toques casi a la vez no cobran dos veces. Una devolución
+        // hecha antes de cobrar se cobra junto con su venta
+        final rows = await txn.query('sales',
+            columns: ['id', 'payment_method', 'total', 'return_of'],
+            where: '(id = ? OR return_of = ?) AND voided_at IS NULL',
+            whereArgs: [s.id, s.id]);
+        for (final r in rows) {
+          final pending = r['payment_method'] == PaymentMethod.onDelivery;
+          final fields = <String, Object?>{
+            if (r['return_of'] == null) ...{'delivery_status': Sale.delivered, 'delivered_at': now},
+            if (pending) ...{
+              'payment_method': paymentMethod,
+              'paid_at': now,
+              if (paymentMethod == PaymentMethod.transfer && transfer != null) ...transfer.columns,
+            },
+          };
+          if (fields.isEmpty) continue;
+          if (pending) collected += (r['total'] as num).toDouble();
+          final id = r['id'] as String;
+          await txn.update('sales', {...fields, if (pending) 'payment_status': 'PAGADO'}, where: 'id = ?', whereArgs: [id]);
+          changed[id] = fields;
+        }
+      }
+    });
+    for (final e in changed.entries) {
+      SupabaseService.instance.updateSaleDeliveryInCloud(e.key, e.value);
+    }
+    if (toCollect && changed.values.any((f) => f.containsKey('paid_at'))) {
+      ActivityRepository.instance.log(
+        businessId: lines.first.businessId,
+        action: ActivityAction.sale,
+        summary: 'Cobró al entregar ${CurrencyFormatter.format(collected)} (${PaymentMethod.label(paymentMethod).toLowerCase()})'
+            '${lines.first.customerName?.isNotEmpty == true ? ' a ${lines.first.customerName}' : ''}',
+        data: {'invoice': lines.first.invoiceNumber, 'total': collected},
+      );
+      DataEvents.instance.cashChanged();
     }
     DataEvents.instance.salesChanged();
   }
 
-  /// Elimina una cotización
+  /// Elimina una cotización con sus productos. Un pedido de la tienda ya vendido no se
+  /// elimina (0.18.22): la nube lo marcaba «Rechazado» aunque ya era una venta
   Future<void> deleteQuotation(String quotationId) async {
     final db = await _dbProvider.database;
+    final sold = await db.query('quotations',
+        columns: ['id'],
+        where: "id = ? AND source = ? AND status = 'FACTURADA'",
+        whereArgs: [quotationId, Quotation.sourceStore],
+        limit: 1);
+    if (sold.isNotEmpty) throw StateError('Este pedido ya se vendió y no se puede eliminar.');
     await _tellStoreOrder(db, quotationId, 'RECHAZADO');
-    await db.delete('quotations', where: 'id = ?', whereArgs: [quotationId]);
+    await db.transaction((txn) async {
+      await txn.delete('quotation_items', where: 'quotation_id = ?', whereArgs: [quotationId]);
+      await txn.delete('quotations', where: 'id = ?', whereArgs: [quotationId]);
+    });
   }
 
   /// Si era un pedido de la tienda, la nube sabe que se confirmó o se rechazó
@@ -929,9 +1010,10 @@ class SalesRepository {
   }) async {
     final db = await _dbProvider.database;
     String sql = '''
-      SELECT s.*, COALESCE(s.product_photo_path, p.photo_path) AS resolved_photo, p.name AS current_name
+      SELECT s.*, COALESCE(s.product_photo_path, p.photo_path) AS resolved_photo, p.name AS current_name, w.plate AS order_plate
       FROM sales s
       LEFT JOIN products p ON s.product_id = p.id
+      LEFT JOIN work_orders w ON w.id = s.work_order_id
       WHERE s.business_id = ?${BranchRepository.scope('s.branch_id')}
     ''';
     // Sede elegida (0.18.0)
@@ -955,7 +1037,8 @@ class SalesRepository {
     final db = await _dbProvider.database;
     // Con el nombre de hoy de cada producto, para la lista (0.16.8, D1)
     final rows = await db.rawQuery(
-        'SELECT s.*, p.name AS current_name FROM sales s LEFT JOIN products p ON p.id = s.product_id '
+        'SELECT s.*, p.name AS current_name, w.plate AS order_plate FROM sales s LEFT JOIN products p ON p.id = s.product_id '
+        'LEFT JOIN work_orders w ON w.id = s.work_order_id '
         'WHERE s.business_id = ? AND s.invoice_number = ? ORDER BY s.rowid',
         [sale.businessId, sale.invoiceNumber]);
     return rows.isEmpty ? [sale] : [for (final r in rows) saleFromRow(r)];
@@ -1009,11 +1092,14 @@ class SalesRepository {
       deliveryStatus: map['delivery_status'] as String?,
       deliveryNote: map['delivery_note'] as String?,
       deliveredAt: DateTime.tryParse('${map['delivered_at'] ?? ''}'),
+      deliveryFee: (map['delivery_fee'] as num?)?.toDouble() ?? 0,
+      paidAt: DateTime.tryParse('${map['paid_at'] ?? ''}'),
       returnOf: map['return_of'] as String?,
       branchId: map['branch_id'] as String?,
       transferBank: map['transfer_bank'] as String?,
       transferRef: map['transfer_ref'] as String?,
       currentName: map['current_name'] as String?,
+      plate: map['order_plate'] as String?,
     );
   }
 
@@ -1252,10 +1338,10 @@ class SalesRepository {
         returned -= s.totalAmount;
       } else {
         sold += s.totalAmount;
+        invoices.add(s.invoiceNumber ?? s.id);
       }
       netProfit += s.netProfit;
       totalUnits += s.quantity;
-      invoices.add(s.invoiceNumber ?? s.id);
       for (final e in PaymentMethod.amounts(s.paymentMethod, s.totalAmount, s.paymentSplit).entries) {
         byMethod[e.key] = (byMethod[e.key] ?? 0) + e.value;
       }

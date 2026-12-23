@@ -69,7 +69,7 @@ class DashboardRepository {
     // 2. Ventas y ganancias del periodo
     final salesRes = await db.rawQuery('''
       SELECT 
-        COUNT(DISTINCT ${SalesRepository.saleKey}) as count,
+        ${SalesRepository.salesCountSql} as count,
         COALESCE(SUM(s.total), 0.0) as total_amount,
         COALESCE(SUM(s.net_profit), 0.0) as net_profit,
         COALESCE(SUM(s.quantity), 0) as units_sold

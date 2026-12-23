@@ -236,7 +236,8 @@ class CashRegisterRepository {
     if (rows.isEmpty || (rows.first['cash_register_enabled'] as int? ?? 0) != 1) return false;
     final open = await getOpenSession(sale.businessId, branchId: sale.branchId);
     if (open == null) return true;
-    return sale.date.isBefore(open.openedAt);
+    // Un «Paga al recibir» entró a la caja el día que se cobró (0.18.22)
+    return (sale.paidAt ?? sale.date).isBefore(open.openedAt);
   }
 
   /// El turno para el resumen y para la lista de Movimientos (0.18.20): mismo negocio,
@@ -250,17 +251,29 @@ class CashRegisterRepository {
     );
   }
 
+  /// Las ventas del turno: como [_shiftFilter], pero un «Paga al recibir» cuenta en el
+  /// turno en que se cobró y, sin cobrar, en ninguno (0.18.22)
+  ({String where, List<Object> args}) _shiftSalesFilter(CashSession session, {DateTime? until}) {
+    final f = _shiftFilter(session, until: until);
+    return (
+      where: "payment_method <> '${PaymentMethod.onDelivery}' AND ${f.where.replaceAll('date ', 'COALESCE(paid_at, date) ')}",
+      args: f.args,
+    );
+  }
+
   /// Las ventas, devoluciones y abonos de fiado del turno, lo más reciente primero
   /// (0.18.20). Salen de las mismas filas que [summarize]: una venta de varios
   /// productos es una fila, y una devolución va aparte aunque tenga el mismo número.
   Future<List<CashShiftSale>> shiftSales(CashSession session, {DateTime? until}) async {
     final db = await _dbProvider.database;
     final shift = _shiftFilter(session, until: until);
+    final sold = _shiftSalesFilter(session, until: until);
     final rows = await db.rawQuery('''
-      SELECT id, product_name, variant_name, payment_method AS method, total, payment_split, seller_name, date, return_of,
+      SELECT id, product_name, variant_name, payment_method AS method, total, payment_split, seller_name,
+        COALESCE(paid_at, date) AS date, return_of,
         ${SalesRepository.saleKey} AS invoice FROM sales_ok
-      WHERE ${shift.where} ORDER BY date ASC
-    ''', shift.args);
+      WHERE ${sold.where} ORDER BY COALESCE(paid_at, date) ASC
+    ''', sold.args);
     final groups = <String, List<Map<String, Object?>>>{};
     for (final r in rows) {
       final key = r['return_of'] != null ? 'R|${r['invoice']}|${r['date']}' : 'V|${r['invoice']}';
@@ -291,6 +304,7 @@ class CashRegisterRepository {
         byMethod: byMethod,
         seller: first['seller_name'] as String?,
         isReturn: e.key.startsWith('R|'),
+        saleId: first['id'] as String?,
       ));
     }
     final payments = await db.rawQuery('''
@@ -339,11 +353,21 @@ class CashRegisterRepository {
     final branch = session.branchId;
     final branchWhere = branch == null ? 'branch_id IS NULL' : 'branch_id = ?';
     final shift = _shiftFilter(session, until: until);
+    final sold = _shiftSalesFilter(session, until: until);
+    // Domicilios que el cliente le pagó al negocio (0.18.22): son del domiciliario
+    final deliveryFees = <String, double>{};
     final sales = await db.rawQuery('''
-      SELECT payment_method AS method, total, payment_split, transfer_bank, return_of, ${SalesRepository.saleKey} AS invoice FROM sales_ok
-      WHERE ${shift.where}
-    ''', shift.args);
+      SELECT payment_method AS method, total, payment_split, transfer_bank, return_of, delivery_fee, paid_at,
+        ${SalesRepository.saleKey} AS invoice FROM sales_ok
+      WHERE ${sold.where}
+    ''', sold.args);
     for (final r in sales) {
+      final fee = (r['delivery_fee'] as num?)?.toDouble() ?? 0;
+      final feeMethod = '${r['method'] ?? 'OTRO'}'.toUpperCase();
+      // En efectivo al recibir, el domiciliario ya se quedó con su parte
+      if (fee > 0 && !(r['paid_at'] != null && feeMethod == _cash)) {
+        deliveryFees[feeMethod] = (deliveryFees[feeMethod] ?? 0) + fee;
+      }
       final parts = PaymentMethod.amounts('${r['method'] ?? 'OTRO'}', (r['total'] as num).toDouble(), r['payment_split'] as String?);
       final isReturn = r['return_of'] != null;
       for (final e in parts.entries) {
@@ -419,6 +443,7 @@ class CashRegisterRepository {
       cashPurchases: cashPurchases,
       byMethod: byMethod,
       byBank: byBank,
+      deliveryFees: deliveryFees,
     );
   }
 
@@ -493,12 +518,15 @@ class CashRegisterRepository {
   static String methodLabel(String code) => switch (code) {
         'ABONO_EFECTIVO' => 'Abonos en efectivo',
         'ABONO_TRANSFERENCIA' => 'Abonos por transferencia',
-        _ when code.startsWith('ABONO_') => 'Abonos (${code.substring(6).toLowerCase()})',
+        _ when code.startsWith('ABONO_') => 'Abonos (${PaymentMethod.label(code.substring(6))})',
         _ => PaymentMethod.label(code),
       };
 
   /// «Propinas (Nequi)»: propinas que entraron por un medio que no es efectivo
   static String tipsLabel(String code) => 'Propinas (${PaymentMethod.label(code)})';
+
+  /// «Domicilios cobrados (Nequi)»: plata del domiciliario que entró al negocio
+  static String deliveryFeesLabel(String code) => 'Domicilios cobrados (${PaymentMethod.label(code)})';
 
   /// Comprobante del cierre para enviar por WhatsApp
   static String receipt({
@@ -526,6 +554,8 @@ class CashRegisterRepository {
       for (final e in summary.byMethod.entries) '${methodLabel(e.key)}: ${CurrencyFormatter.format(e.value)}',
       if (summary.tipsIn > 0) 'Propinas en efectivo: ${CurrencyFormatter.format(summary.tipsIn)}',
       for (final e in summary.tipsByMethod.entries) '${tipsLabel(e.key)}: ${CurrencyFormatter.format(e.value)}',
+      for (final e in summary.deliveryFees.entries)
+        '${deliveryFeesLabel(e.key)}, son del domiciliario: ${CurrencyFormatter.format(e.value)}',
       if (summary.tipsOut > 0) 'Propinas entregadas: ${CurrencyFormatter.format(summary.tipsOut)}',
       if (summary.entries > 0) 'Entradas: ${CurrencyFormatter.format(summary.entries)}',
       if (summary.exits > 0) 'Salidas: ${CurrencyFormatter.format(summary.exits)}',

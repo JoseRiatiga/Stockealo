@@ -73,6 +73,17 @@ class Quotation {
   /// Cuándo se abrió (pedidos de la tienda): sin abrir lleva la marca «Nuevo»
   final DateTime? openedAt;
 
+  /// Entrega que eligió el cliente en la tienda (0.18.22): [pickup], [shipping] o null
+  final String? deliveryMethod;
+  final String? deliveryAddress;
+
+  /// Costo del domicilio del pedido; null = se acuerda por WhatsApp
+  final double? deliveryFee;
+
+  static const pickup = 'RECOGE';
+  static const shipping = 'ENVIO';
+  bool get isShipping => deliveryMethod == shipping;
+
   bool get isNew => fromStore && openedAt == null && status == 'PENDIENTE';
 
   /// Ya pasó la fecha y nadie la confirmó (los pedidos de la tienda vencen a los 7 días)
@@ -94,6 +105,9 @@ class Quotation {
     this.items = const [],
     this.source = sourceLocal,
     this.openedAt,
+    this.deliveryMethod,
+    this.deliveryAddress,
+    this.deliveryFee,
   });
 
   Map<String, dynamic> toMap() => {
@@ -110,6 +124,9 @@ class Quotation {
     'created_at': createdAt.toIso8601String(),
     'seller_name': sellerName,
     'source': source,
+    'delivery_method': deliveryMethod,
+    'delivery_address': deliveryAddress,
+    'delivery_fee': deliveryFee,
   };
 
   factory Quotation.fromMap(Map<String, dynamic> map, [List<QuotationItem> items = const []]) => Quotation(
@@ -128,5 +145,8 @@ class Quotation {
     items: items,
     source: map['source'] as String? ?? sourceLocal,
     openedAt: DateTime.tryParse('${map['opened_at'] ?? ''}'),
+    deliveryMethod: map['delivery_method'] as String?,
+    deliveryAddress: map['delivery_address'] as String?,
+    deliveryFee: (map['delivery_fee'] as num?)?.toDouble(),
   );
 }

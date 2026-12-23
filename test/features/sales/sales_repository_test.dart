@@ -3,6 +3,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stockealo/features/reports/data/profit_report_repository.dart';
+import 'package:stockealo/features/dashboard/data/home_data.dart';
+import 'package:stockealo/features/dashboard/data/dashboard_repository.dart';
+import 'package:stockealo/core/utils/business_clock.dart';
 import 'package:stockealo/core/database/app_database.dart';
 import 'package:stockealo/core/services/supabase_service.dart';
 import 'package:stockealo/features/business/models/business.dart';
@@ -196,6 +200,35 @@ void main() {
       expect(moves.single['quantity'], 2);
       expect(moves.single['resulting_stock'], 9);
       expect(moves.single['reason'] as String, contains('vuelven 2'));
+    });
+
+    test('un día con solo una devolución dice 0 ventas en Ventas, Inicio y Reportes', () async {
+      final product = await addProduct('dev', stock: 10);
+      final sale = await repo.recordSale(product: product, quantity: 2, paymentMethod: 'EFECTIVO');
+      final db = await appDb.database;
+      final now = appNow();
+      final yesterday = DateTime(now.year, now.month, now.day).subtract(const Duration(hours: 12));
+      await db.update('sales', {'date': yesterday.toIso8601String()}, where: 'id = ?', whereArgs: [sale.id]);
+      await repo.returnSale(sale, quantity: 1, restock: true);
+
+      Future<List<Object?>> counts() async {
+        final today = DateTime(now.year, now.month, now.day);
+        final report = await ProfitReportRepository.instance.buildRange(businessId, today, today.add(const Duration(days: 1)),
+            prevFrom: today.subtract(const Duration(days: 1)), prevTo: today);
+        expect(report.isEmpty, isFalse, reason: 'la devolución se sigue viendo en Reportes');
+        return [
+          (await repo.getTodaySummary(businessId))['count'],
+          (await DashboardRepository.instance.getDashboardSummary(businessId, period: 'today'))['periodCount'],
+          (await HomeRepository.instance.load(businessId)).todayCount,
+          report.salesCount,
+        ];
+      }
+
+      expect(await counts(), [0, 0, 0, 0]);
+      expect((await repo.getTodaySummary(businessId))['returned'], greaterThan(0));
+
+      await repo.recordSale(product: product, quantity: 1, paymentMethod: 'EFECTIVO');
+      expect(await counts(), [1, 1, 1, 1], reason: 'una venta y una devolución es 1 venta');
     });
 
     test('anular una venta sin comprobante que ya tuvo devolución: también se anula la devolución', () async {

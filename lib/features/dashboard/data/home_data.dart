@@ -144,7 +144,7 @@ class HomeRepository {
   static const overdueDays = 30;
 
   /// Una venta = un número de factura (cada producto vendido es una fila)
-  static const _saleKey = SalesRepository.saleKey;
+  static const _salesCount = SalesRepository.salesCountSql;
 
   static String _day(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -157,7 +157,7 @@ class HomeRepository {
 
     // Hoy y el mismo día de la semana pasada
     final todayRow = (await db.rawQuery(
-      'SELECT COALESCE(SUM(total), 0) AS t, COUNT(DISTINCT $_saleKey) AS n FROM sales_here WHERE business_id = ? AND date >= ? AND date < ?',
+      'SELECT COALESCE(SUM(total), 0) AS t, $_salesCount AS n FROM sales_here WHERE business_id = ? AND date >= ? AND date < ?',
       [businessId, today.toIso8601String(), tomorrow.toIso8601String()],
     ))
         .first;
@@ -356,7 +356,7 @@ class HomeRepository {
     };
     final keyLen = byMonth ? 7 : 10;
     final rows = await db.rawQuery(
-      'SELECT substr(date, 1, $keyLen) AS k, SUM(total) AS t, COUNT(DISTINCT $_saleKey) AS n FROM sales_here WHERE business_id = ? AND date >= ? GROUP BY k',
+      'SELECT substr(date, 1, $keyLen) AS k, SUM(total) AS t, $_salesCount AS n FROM sales_here WHERE business_id = ? AND date >= ? GROUP BY k',
       [businessId, starts.first.toIso8601String()],
     );
     final map = {for (final r in rows) '${r['k']}': r};

@@ -120,6 +120,15 @@ class ActivityRepository {
     required String action,
     required String summary,
     Map<String, dynamic>? data,
+  }) =>
+      // Nadie lo espera: se anota como pendiente, para no cerrar la base a mitad de guardarlo
+      SupabaseService.instance.track(_log(businessId: businessId, action: action, summary: summary, data: data));
+
+  Future<void> _log({
+    required String businessId,
+    required String action,
+    required String summary,
+    Map<String, dynamic>? data,
   }) async {
     try {
       final user = AuthRepository.instance.currentUser;

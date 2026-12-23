@@ -35,6 +35,8 @@ import '../../../../core/design/app_dialog.dart';
 import '../../../products/data/product_templates.dart';
 import '../widgets/store_qr_sheet.dart';
 import '../widgets/store_map.dart';
+import '../../../../core/design/choice_box.dart';
+import '../../../../core/utils/money_input.dart';
 import '../../../business/data/business_repository.dart';
 import 'store_stats_screen.dart';
 import 'store_coupons_screen.dart';
@@ -63,6 +65,11 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
   final _welcomeController = TextEditingController();
   final _heroController = TextEditingController();
   final _paymentController = TextEditingController();
+
+  /// Domicilios (0.18.22): costo fijo o se acuerda, y la nota para el cliente
+  final _deliveryFeeController = TextEditingController();
+  final _deliveryNoteController = TextEditingController();
+  bool _fixedDeliveryFee = true;
 
   /// Hashtags propios para Instagram (0.16.0, fase 3)
   final _hashtagsController = TextEditingController();
@@ -125,6 +132,8 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
     _welcomeController.dispose();
     _heroController.dispose();
     _paymentController.dispose();
+    _deliveryFeeController.dispose();
+    _deliveryNoteController.dispose();
     _hashtagsController.dispose();
     super.dispose();
   }
@@ -159,6 +168,9 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
         _look = saved?.look ?? StoreLook(adult: suggested?.adult ?? false);
         _open = saved == null ? {'basics'} : {};
         _paymentController.text = _look.payment ?? '';
+        _fixedDeliveryFee = !_look.delivery || _look.deliveryFee != null;
+        _deliveryFeeController.text = _look.deliveryFee == 0 ? '0' : MoneyInput.text(_look.deliveryFee ?? 0);
+        _deliveryNoteController.text = _look.deliveryNote ?? '';
         _hashtagsController.text = _look.hashtags.join(' ');
         _cleanSignature = _signature;
       });
@@ -256,16 +268,12 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
       AppToast.show(context, message: 'Revisa el número de WhatsApp que recibe los pedidos.', type: ToastType.warning);
       return;
     }
-    if (_enabled && !_pro) {
-      final result = await ProUpsellSheet.show(
-        context,
-        business: widget.business,
-        title: 'Tu tienda en línea',
-        message: 'Publica tu catálogo con carrito en stockealo.online y recibe los pedidos por WhatsApp.',
-        highlight: ProBenefit.onlineStore,
-      );
-      if (result != ProUpsellResult.pro || !mounted) return;
+    if (!_deliveryReady) {
+      AppToast.show(context, message: 'Escribe cuánto cuesta el domicilio, o elige «Se acuerda por WhatsApp».', type: ToastType.warning);
+      return;
     }
+    if (_enabled && !await _canPublish()) return;
+    if (!mounted) return;
     if (_cover == _coverOwn && _coverUrl == null) {
       AppToast.show(context, message: 'Sube tu foto de portada o elige otra opción.', type: ToastType.warning);
       return;
@@ -305,7 +313,9 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
       });
       if (lookSaved) {
         AppToast.show(context,
-            message: saved.enabled ? 'Tu tienda está publicada.' : 'Guardado. La tienda está apagada.', type: ToastType.success);
+            message: saved.enabled ? 'Tu tienda está publicada.' : 'Guardado. La tienda está apagada.',
+            type: ToastType.success,
+            above: _barHeight);
       }
     } catch (e) {
       if (mounted) AppToast.show(context, message: '$e', type: ToastType.error);
@@ -313,6 +323,59 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
       if (mounted) setState(() => _saving = false);
     }
   }
+
+  /// La tienda publicada es Pro: sin plan, lo ofrece
+  Future<bool> _canPublish() async {
+    if (_pro) return true;
+    final result = await ProUpsellSheet.show(
+      context,
+      business: widget.business,
+      title: 'Tu tienda en línea',
+      message: 'Publica tu catálogo con carrito en stockealo.online y recibe los pedidos por WhatsApp.',
+      highlight: ProBenefit.onlineStore,
+    );
+    return result == ProUpsellResult.pro;
+  }
+
+  /// «Tienda encendida» se guarda al tocarlo (0.18.22). Manda lo que ya estaba guardado:
+  /// los demás cambios de la pantalla siguen esperando «Guardar cambios».
+  Future<void> _toggleStore(bool on) async {
+    final now = _saved;
+    if (now == null) return;
+    if (on && !await _canPublish()) return;
+    if (!mounted) return;
+    setState(() {
+      _enabled = on;
+      _saving = true;
+    });
+    try {
+      final saved = await _service.save(
+        businessId: widget.business.id,
+        slug: now.slug,
+        enabled: on,
+        whatsapp: now.whatsapp,
+        welcome: now.welcome,
+        showStock: now.showStock,
+        heroPhotos: now.heroPhotos,
+        heroImageUrl: now.heroImageUrl,
+        template: now.template,
+        heroTitle: now.heroTitle,
+      );
+      if (!mounted) return;
+      setState(() => _saved = saved);
+      AppToast.show(context,
+          message: on ? 'Tu tienda está encendida.' : 'Tu tienda está apagada.', type: ToastType.success, above: _barHeight);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _enabled = !on);
+      AppToast.show(context, message: '$e', type: ToastType.error, above: _barHeight);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  /// Alto de [_bottomBar], para que el aviso salga encima y no tape «Guardar cambios»
+  static const _barHeight = 72.0;
 
   /// Nombre del archivo de la portada en la nube (uno por negocio: al cambiarla se reemplaza)
   static const _coverFile = 'store-cover';
@@ -479,6 +542,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
             _saved == null ? 'Sin publicar' : (_enabled ? 'Encendida' : 'Apagada'),
             if (slug.isNotEmpty) 'tienda/$slug',
             _whatsapp == null ? 'falta el WhatsApp' : 'WhatsApp listo',
+            if (_look.delivery) 'con domicilios',
             if (_paymentController.text.trim().isNotEmpty) 'datos de pago',
           ].join(' · '),
           children: _basics(c),
@@ -660,7 +724,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
           title: Text('Tienda encendida', style: AppText.body(context, weight: FontWeight.w600)),
           subtitle: Text('Apágala cuando no quieras recibir pedidos', style: AppText.small(context, color: c.inkMuted)),
           value: _enabled,
-          onChanged: (v) => setState(() => _enabled = v),
+          onChanged: _saving ? null : _toggleStore,
         ),
       const SizedBox(height: AppSpace.sm),
       TextField(
@@ -781,8 +845,66 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
           helperText: 'Salen al final del pedido, para que el cliente sepa cómo pagarte.',
         ),
       ),
+      const SizedBox(height: AppSpace.sm),
+      ..._deliveries(c),
     ];
   }
+
+  /// Domicilios (0.18.22): apagado, la tienda es solo para recoger en el local
+  List<Widget> _deliveries(StockealoColors c) => [
+        SwitchListTile(
+          key: const ValueKey('store-delivery'),
+          contentPadding: EdgeInsets.zero,
+          title: Text('Hago domicilios', style: AppText.body(context, weight: FontWeight.w600)),
+          subtitle: Text(
+            _look.delivery ? 'El cliente elige recoger o domicilio' : 'Apagado: solo recoger en el local',
+            style: AppText.small(context, color: c.inkMuted),
+          ),
+          value: _look.delivery,
+          onChanged: (v) => setState(() => _look = _look.copyWith(delivery: v)),
+        ),
+        if (_look.delivery) ...[
+          const SizedBox(height: AppSpace.xs),
+          Text('¿Cuánto cuesta?', style: AppText.body(context, weight: FontWeight.w600)),
+          const SizedBox(height: AppSpace.sm),
+          ChoiceBoxes<bool>(
+            options: const [
+              (value: true, label: 'Precio fijo', detail: null),
+              (value: false, label: 'Se acuerda por WhatsApp', detail: null),
+            ],
+            value: _fixedDeliveryFee,
+            onChanged: (v) => setState(() => _fixedDeliveryFee = v),
+          ),
+          if (_fixedDeliveryFee) ...[
+            const SizedBox(height: AppSpace.md),
+            TextField(
+              key: const ValueKey('store-delivery-fee'),
+              controller: _deliveryFeeController,
+              keyboardType: TextInputType.number,
+              inputFormatters: MoneyInput.formatters,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: 'Costo del domicilio',
+                prefixText: '\$ ',
+                helperText: _deliveryFeeController.text.isEmpty ? 'Escribe cuánto cobras. Con 0 sale gratis.' : null,
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpace.md),
+          TextField(
+            controller: _deliveryNoteController,
+            maxLength: StoreLook.maxDeliveryNote,
+            textCapitalization: TextCapitalization.sentences,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(labelText: 'Nota para el cliente (opcional)', hintText: 'Ej.: Solo en el barrio'),
+          ),
+          Text('El costo es del domiciliario: no suma en tus ventas ni en tu ganancia.',
+              style: AppText.small(context, color: c.inkMuted)),
+        ],
+      ];
+
+  /// Con «Precio fijo» hay que escribir cuánto cuesta el domicilio
+  bool get _deliveryReady => !_look.delivery || !_fixedDeliveryFee || _deliveryFeeController.text.isNotEmpty;
 
   /// 2. Cómo se ve: plantilla, portada, bienvenida, color, modo oscuro e íconos
   List<Widget> _looks(StockealoColors c, bool fashion) => [
@@ -962,6 +1084,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
     return [
       _template, _heroController.text.trim(), _welcomeController.text.trim(), _cover, _coverUrl, _heroPhotos,
       l.accent, l.dark, l.featured.join(','), l.payment, l.adult, l.hashtags.join(','), l.lat, l.lng, l.icons, l.address,
+      l.delivery, l.deliveryFee, l.deliveryNote,
     ].join('|');
   }
 
@@ -970,7 +1093,14 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
 
   StoreLook get _lookToSave {
     final pay = _paymentController.text.trim();
-    final look = _look.copyWith(hashtags: StoreLook.parseHashtags(_hashtagsController.text));
+    final note = _deliveryNoteController.text.trim();
+    final look = _look.copyWith(
+      hashtags: StoreLook.parseHashtags(_hashtagsController.text),
+      deliveryTerms: (
+        fee: _fixedDeliveryFee && _deliveryFeeController.text.isNotEmpty ? MoneyInput.parse(_deliveryFeeController.text) : null,
+        note: note.isEmpty ? null : note,
+      ),
+    );
     return pay.isEmpty ? look.copyWith(clearPayment: true) : look.copyWith(payment: pay);
   }
 

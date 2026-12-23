@@ -53,7 +53,8 @@ class ColorSwatchDot extends StatelessWidget {
       width: size,
       height: size,
       padding: const EdgeInsets.all(1),
-      decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: c.lineStrong)),
+      decoration: BoxDecoration(shape: BoxShape.circle, // Que se vea también el negro en modo oscuro y el blanco en claro (0.18.22)
+          border: Border.all(color: c.inkFaint)),
       child: ClipOval(child: fill),
     );
   }

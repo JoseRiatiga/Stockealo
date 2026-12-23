@@ -27,7 +27,7 @@ class StoreOrdersRepository {
 
   static const validDays = 7;
 
-  /// Pedidos sin ver: el número de Ventas y de Cotizaciones. Se pone en 0 al abrir Cotizaciones.
+  /// Pedidos sin ver: el número de «Pedidos de la tienda» en el menú. Se pone en 0 al abrirlo.
   final ValueNotifier<int> unseen = ValueNotifier(0);
 
   /// Si un pedido lleva este tiempo sin abrir, se recuerda una vez
@@ -36,7 +36,7 @@ class StoreOrdersRepository {
   static String _seenKey(String businessId) => 'orders_seen_at_$businessId';
   static const _remindedKey = 'orders_reminded';
 
-  /// Recalcula cuántos pedidos llegaron después de la última vez que se abrió Cotizaciones
+  /// Recalcula cuántos pedidos llegaron después de la última vez que se abrieron los pedidos
   Future<int> refreshUnseen(String businessId) async {
     final db = await AppDatabase.instance.database;
     final seen = await AppDatabase.instance.getSetting(_seenKey(businessId)) ?? '';
@@ -51,7 +51,7 @@ class StoreOrdersRepository {
     return n;
   }
 
-  /// Se abrió Cotizaciones: el número se quita (los pedidos siguen «Por confirmar»)
+  /// Se abrió «Pedidos de la tienda»: el número se quita (los pedidos siguen «Por confirmar»)
   Future<void> markAllSeen(String businessId) async {
     await AppDatabase.instance.setSetting(_seenKey(businessId), appNow().toIso8601String());
     unseen.value = 0;
@@ -108,15 +108,28 @@ class StoreOrdersRepository {
     if (client == null || client.auth.currentSession == null) return const [];
     try {
       final rows = await client.from('store_orders').select().eq('business_id', businessId).eq('status', 'PENDIENTE');
-      final db = await AppDatabase.instance.database;
-      final added = <NewStoreOrder>[];
-      for (final raw in rows) {
-        final o = Map<String, dynamic>.from(raw as Map);
-        final id = o['id'] as String;
-        final exists = await db.query('quotations', columns: ['id'], where: 'id = ?', whereArgs: [id], limit: 1);
-        if (exists.isNotEmpty) continue;
-        final created = (DateTime.tryParse('${o['created_at']}') ?? appNow()).toLocal();
-        await db.transaction((txn) async {
+      return await saveOrders(businessId, rows);
+    } catch (e) {
+      debugPrint('Pedidos de la tienda: $e');
+      return const [];
+    }
+  }
+
+  /// Guarda en el equipo los pedidos bajados de la nube y devuelve solo los nuevos
+  @visibleForTesting
+  Future<List<NewStoreOrder>> saveOrders(String businessId, List<dynamic> rows) async {
+    final db = await AppDatabase.instance.database;
+    final added = <NewStoreOrder>[];
+    for (final raw in rows) {
+      final o = Map<String, dynamic>.from(raw as Map);
+      final id = o['id'] as String;
+      final lines = o['lines'] as List? ?? const [];
+      final created = (DateTime.tryParse('${o['created_at']}') ?? appNow()).toLocal();
+      // Se mira si ya está DENTRO de la transacción (0.18.22): Inicio y el menú bajan los
+      // pedidos a la vez, y los dos guardaban los productos del mismo pedido
+      final isNew = await db.transaction((txn) async {
+        final exists = await txn.query('quotations', columns: ['id'], where: 'id = ?', whereArgs: [id], limit: 1);
+        if (exists.isEmpty) {
           await txn.insert(
             'quotations',
             {
@@ -135,43 +148,58 @@ class StoreOrdersRepository {
               'source': Quotation.sourceStore,
               // Sede donde se pidió (0.18.3): el pedido sale en esa sede
               if ((o['branch_id'] as String?)?.isNotEmpty == true) 'branch_id': o['branch_id'],
+              // Cómo lo quiere el cliente (0.18.22); vacío en los pedidos de antes
+              'delivery_method': o['delivery_method'],
+              'delivery_address': o['delivery_address'],
+              'delivery_fee': (o['delivery_fee'] as num?)?.toDouble(),
             },
-            conflictAlgorithm: ConflictAlgorithm.ignore,
           );
-          for (final l in (o['lines'] as List? ?? const [])) {
-            final line = Map<String, dynamic>.from(l as Map);
-            final qty = (line['quantity'] as num?)?.toInt() ?? 1;
-            final price = (line['unit_price'] as num?)?.toDouble() ?? 0;
-            await txn.insert('quotation_items', {
-              'id': const Uuid().v4(),
-              'quotation_id': id,
-              'product_id': line['product_id'] ?? '',
-              'product_name': line['name'] ?? 'Producto',
-              'quantity': qty,
-              'unit_price': price,
-              'subtotal': (line['subtotal'] as num?)?.toDouble() ?? price * qty,
-              'variant_id': line['variant_id'],
-              'variant_name': line['variant_name'],
-            });
-          }
-        });
-        added.add((
-          id: id,
-          code: o['code'] as String,
-          name: o['customer_name'] as String?,
-          total: (o['total'] as num?)?.toDouble() ?? 0,
-        ));
-      }
-      return added;
-    } catch (e) {
-      debugPrint('Pedidos de la tienda: $e');
-      return const [];
+        } else {
+          final saved = Sqflite.firstIntValue(
+                  await txn.rawQuery('SELECT COUNT(*) FROM quotation_items WHERE quotation_id = ?', [id])) ??
+              0;
+          if (saved <= lines.length) return false;
+          // Quedó con los productos repetidos en una versión anterior: se escriben de nuevo
+          await txn.delete('quotation_items', where: 'quotation_id = ?', whereArgs: [id]);
+        }
+        for (final l in lines) {
+          final line = Map<String, dynamic>.from(l as Map);
+          final qty = (line['quantity'] as num?)?.toInt() ?? 1;
+          final price = (line['unit_price'] as num?)?.toDouble() ?? 0;
+          await txn.insert('quotation_items', {
+            'id': const Uuid().v4(),
+            'quotation_id': id,
+            'product_id': line['product_id'] ?? '',
+            'product_name': line['name'] ?? 'Producto',
+            'quantity': qty,
+            'unit_price': price,
+            'subtotal': (line['subtotal'] as num?)?.toDouble() ?? price * qty,
+            'variant_id': line['variant_id'],
+            'variant_name': line['variant_name'],
+          });
+        }
+        return exists.isEmpty;
+      });
+      if (!isNew) continue;
+      added.add((
+        id: id,
+        code: o['code'] as String,
+        name: o['customer_name'] as String?,
+        total: (o['total'] as num?)?.toDouble() ?? 0,
+      ));
     }
+    return added;
   }
 
   /// La nota del pedido y, si trae cupón, cuál fue
   static String? _notes(Map<String, dynamic> o) {
-    final note = (o['note'] as String?)?.trim() ?? '';
+    var note = (o['note'] as String?)?.trim() ?? '';
+    // La nube repite la dirección al principio de la nota para las versiones viejas de la
+    // app; aquí ya se muestra aparte (0.18.22)
+    final shipping = 'Envío: ${o['delivery_address']}';
+    if (o['delivery_method'] == Quotation.shipping && note.startsWith(shipping)) {
+      note = note.substring(shipping.length).replaceFirst(RegExp(r'^ · '), '');
+    }
     final coupon = o['coupon_code'] as String?;
     final branch = (o['branch_id'] as String?)?.isNotEmpty == true ? BranchRepository.instance.nameOf(o['branch_id'] as String) : null;
     final parts = [

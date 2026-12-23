@@ -10,7 +10,7 @@ import '../../../suppliers/presentation/screens/suppliers_screen.dart';
 import '../../../../core/permissions/permissions.dart';
 
 /// Lugar «Caja»: abrir, movimientos y cierre. Si el negocio no usa caja, explica
-/// para qué sirve y lleva a Módulos para encenderla.
+/// para qué sirve y la enciende.
 class CashPlace extends StatelessWidget {
   final Business? business;
   final String role;
@@ -48,14 +48,15 @@ class CashPlace extends StatelessWidget {
                 const SizedBox(height: AppSpace.xs),
                 Text(
                   'Con la caja anotas con cuánto efectivo empiezas, cada entrada y salida, '
-                  'y al cerrar ves si cuadra. Se enciende en Ajustes › Módulos.',
+                  'y al cerrar ves si cuadra.${canEdit ? '' : ' La enciende el dueño o un administrador.'}',
                   textAlign: TextAlign.center,
                   style: AppText.body(context, color: c.inkMuted),
                 ),
                 if (canEdit) ...[
                   const SizedBox(height: AppSpace.lg),
                   FilledButton(
-                    onPressed: () => ModulesScreen.open(context, business: biz, canEdit: true),
+                    // La enciende de una (0.18.22): el negocio cambia y aquí mismo sale abrir la caja
+                    onPressed: () => ModulesScreen.setCash(context, biz.id, true),
                     child: const Text('Encender la caja'),
                   ),
                 ],

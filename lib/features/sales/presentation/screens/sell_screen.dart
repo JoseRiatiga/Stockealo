@@ -172,6 +172,9 @@ class _LastSale {
       );
 }
 
+/// Un cliente de la lista, o el nombre escrito que todavía no existe
+typedef _CustomerOption = ({String name, bool isNew});
+
 class _SellScreenState extends State<SellScreen> {
   final _cart = SellCart.instance;
   final _pay = _Payment();
@@ -943,7 +946,9 @@ class _SellScreenState extends State<SellScreen> {
                 children: [
                   Text(
                     'Venta registrada · ${last.units} ${last.units == 1 ? 'producto' : 'productos'} · '
-                    '${CurrencyFormatter.format(last.total)} · ${PaymentMethod.label(last.method)}',
+                    '${CurrencyFormatter.format(last.total)} · ${PaymentMethod.label(last.method)}'
+                    // A quién se le fió (0.18.22)
+                    '${last.method == PaymentMethod.credit && (last.sales.first.customerName ?? '').isNotEmpty ? ' a ${last.sales.first.customerName}' : ''}',
                     style: AppText.small(context, weight: FontWeight.w600, color: t.text),
                   ),
                   if (last.change > 0)
@@ -1308,6 +1313,15 @@ class _SellScreenState extends State<SellScreen> {
     );
   }
 
+  /// «Cobrar \$35.000», o «Fiar \$35.000 a Ana» si todo queda fiado (0.18.22)
+  String _chargeLabel(double total) {
+    if (_saving) return 'Cobrando…';
+    final amount = CurrencyFormatter.format(total);
+    if (_pay.method != PaymentMethod.credit) return 'Cobrar $amount';
+    final who = _customer.text.trim();
+    return who.isEmpty ? 'Fiar $amount' : 'Fiar $amount a $who';
+  }
+
   /// «Cobrar», «Para después» y «Cotizar»
   Widget _chargeActions({BuildContext? sheet}) {
     final c = context.colors;
@@ -1323,8 +1337,12 @@ class _SellScreenState extends State<SellScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(_saving ? 'Cobrando…' : 'Cobrar ${CurrencyFormatter.format(total)}',
-                    style: AppText.bodyLarge(context, weight: FontWeight.w700, color: c.onAccent)),
+                Flexible(
+                  child: Text(_chargeLabel(total),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.bodyLarge(context, weight: FontWeight.w700, color: c.onAccent)),
+                ),
               ],
             ),
           ),
@@ -1373,18 +1391,63 @@ class _SellScreenState extends State<SellScreen> {
     );
   }
 
+  Future<void> _createCustomer(String name) async {
+    try {
+      final created = await CustomerRepository.instance.createCustomer(businessId: widget.business.id, name: name);
+      if (!mounted) return;
+      setState(() => _customers = [..._customers, created.name]);
+      AppToast.showSuccess(context, 'Cliente «${created.name}» creado.');
+    } catch (e) {
+      if (mounted) AppToast.showError(context, 'No se pudo crear el cliente: $e');
+    }
+  }
+
   Widget _customerField() {
     final credit = _pay.creditOf(_cart.total) > 0;
-    return Autocomplete<String>(
+    return Autocomplete<_CustomerOption>(
+      displayStringForOption: (o) => o.name,
       optionsBuilder: (v) {
-        final q = v.text.trim().toLowerCase();
-        if (q.isEmpty) return const Iterable<String>.empty();
-        return _customers.where((n) => n.toLowerCase().contains(q)).take(5);
+        final typed = v.text.trim();
+        final q = typed.toLowerCase();
+        if (q.isEmpty) return const Iterable<_CustomerOption>.empty();
+        return [
+          for (final n in _customers.where((n) => n.toLowerCase().contains(q)).take(5)) (name: n, isNew: false),
+          // Un nombre que no está (0.18.22): se ve que es nuevo y no que quedó mal escrito
+          if (!_customers.any((n) => n.trim().toLowerCase() == q)) (name: typed, isNew: true),
+        ];
       },
-      onSelected: (n) {
-        _cart.setCustomer(n);
-        _checkDebtElsewhere(n);
+      onSelected: (o) {
+        _cart.setCustomer(o.name);
+        if (o.isNew) {
+          _createCustomer(o.name);
+        } else {
+          _checkDebtElsewhere(o.name);
+        }
       },
+      optionsViewBuilder: (context, onSelected, options) => Align(
+        alignment: Alignment.topLeft,
+        child: Material(
+          elevation: 4,
+          color: context.colors.surface,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 260, maxWidth: 340),
+            child: ListView(
+              padding: EdgeInsets.zero,
+              shrinkWrap: true,
+              children: [
+                for (final o in options)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(o.isNew ? Icons.person_add_alt_outlined : Icons.person_outline, size: 20),
+                    title: Text(o.isNew ? 'Crear cliente "${o.name}"' : o.name, style: AppText.body(context)),
+                    onTap: () => onSelected(o),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
       fieldViewBuilder: (context, controller, focus, onSubmit) {
         if (controller.text != _customer.text) controller.text = _customer.text;
         return TextField(

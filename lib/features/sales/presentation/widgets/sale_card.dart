@@ -1,3 +1,4 @@
+import '../../../../core/utils/join_names.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/utils/clock_text.dart';
 import 'package:intl/intl.dart';
@@ -42,7 +43,7 @@ class SaleCard extends StatelessWidget {
 
   String get _title {
     final variant = sale.variantName;
-    final name = variant == null || variant.isEmpty ? sale.listName : '${sale.listName} · $variant';
+    final name = withPlate(sale, variant == null || variant.isEmpty ? sale.listName : '${sale.listName} · $variant');
     // Una devolución se nombra como tal (0.16.4): antes parecía otra venta en negativo
     return sale.isReturn ? 'Devolución · $name' : name;
   }
@@ -224,6 +225,10 @@ class SaleCard extends StatelessWidget {
   }
 }
 
+/// El nombre con la placa adelante, si es un servicio de un vehículo
+@visibleForTesting
+String withPlate(Sale sale, String name) => (sale.plate ?? '').trim().isEmpty ? name : '${sale.plate!.trim()} · $name';
+
 /// Una venta con varios productos en una sola tarjeta (0.16.4): «Arroz y 3 más».
 /// Antes cada producto salía como una venta aparte y la lista decía «9 ventas»
 /// cuando eran 4. Al tocarla se ven sus productos; cada uno abre su detalle
@@ -253,7 +258,12 @@ class SaleGroupCard extends StatelessWidget {
   bool get _voided => lines.every((l) => l.isVoided);
   double get _total => lines.where((l) => !l.isVoided || _voided).fold(0.0, (s, l) => s + l.totalAmount);
   int get _units => lines.fold(0, (s, l) => s + l.quantity);
-  String get _title => '${_first.listName} y ${lines.length - 1} más';
+  /// «Arroz y 3 más»; un servicio, con su placa y lo que se hizo (0.18.22):
+  /// «XYZ123 · Lavado completo y Aspirado»
+  @visibleForTesting
+  String get title => _first.workOrderId == null
+      ? '${_first.listName} y ${lines.length - 1} más'
+      : withPlate(_first, joinNames([for (final l in lines) l.listName], max: 3));
 
   String _meta() {
     final customer = lines.map((l) => l.customerName ?? '').firstWhere((n) => n.trim().isNotEmpty, orElse: () => '');
@@ -350,7 +360,7 @@ class SaleGroupCard extends StatelessWidget {
     final radius = BorderRadius.circular(AppRadius.control + 2);
     return Semantics(
       button: true,
-      label: '$_title, ${CurrencyFormatter.format(_total)}, $meta${voided ? ', anulada' : ''}',
+      label: '$title, ${CurrencyFormatter.format(_total)}, $meta${voided ? ', anulada' : ''}',
       excludeSemantics: true,
       child: Material(
         color: c.surface,
@@ -375,7 +385,7 @@ class SaleGroupCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.bodyLarge(context, weight: FontWeight.w600)),
+                        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.bodyLarge(context, weight: FontWeight.w600)),
                         const SizedBox(height: 2),
                         Text(
                           meta,

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../../../sales/presentation/widgets/deliveries.dart';
 import '../../../business/presentation/screens/transfers_screen.dart';
 
 import '../../../../core/design/app_dialog.dart';
@@ -90,6 +91,8 @@ class _QuickActionsSectionState extends State<QuickActionsSection> {
     switch (f.id) {
       case 'quotes':
         await QuotationsListModal.show(context, businessId: biz.id);
+      case 'deliveries':
+        await DeliveriesSheet.show(context, businessId: biz.id);
       case 'new_product':
         await AppPane.open(context, (_) => ProductFormScreen(businessId: biz.id, userRole: widget.role));
       case 'import_excel':

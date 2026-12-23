@@ -13,7 +13,6 @@ import '../../../products/presentation/widgets/restock_order_modal.dart';
 import '../../../suppliers/data/supplier_repository.dart';
 import '../../../suppliers/models/supplier.dart';
 import '../../data/home_data.dart';
-import '../../../sales/presentation/widgets/quotations_list_modal.dart';
 import '../../../sales/presentation/widgets/deliveries.dart';
 import '../../data/sold_out_prefs.dart';
 import '../../../products/data/product_repository.dart';
@@ -58,7 +57,7 @@ extension AttentionLook on AttentionItem {
         AttentionKind.overdueDebt => neverPaid ? 'Hace $days días · no ha abonado' : 'Último abono hace $days días',
         AttentionKind.cashLeftOpen => 'Desde el ${DateFormat("d MMM, h:mm a", 'es_CO').format(since!)}',
         AttentionKind.storeOrders => 'Llegaron de tu tienda en línea · vencen a los 7 días',
-        AttentionKind.toDeliver => 'Ya se cobraron: recoge después o envío',
+        AttentionKind.toDeliver => 'El cliente los recoge o van por domicilio',
         AttentionKind.bookings => 'Pedidas desde tu tienda en línea',
       };
 
@@ -264,12 +263,9 @@ class _PanelBody extends StatelessWidget {
         ),
         _Solution(
           title: 'Confirmar y cobrar',
-          detail: 'Ábrelos en Cotizaciones y pásalos a venta con un toque.',
+          detail: 'Ábrelos en «Pedidos de la tienda» y pásalos a venta con un toque.',
           primary: 'Ver pedidos',
-          onPrimary: () {
-            Navigator.of(context).maybePop();
-            QuotationsListModal.show(host, businessId: business.id);
-          },
+          onPrimary: () => _go(context, AppPlace.pedidos),
         ),
       ];
 
@@ -278,7 +274,7 @@ class _PanelBody extends StatelessWidget {
           icon: '?',
           tone: AppTone.info,
           title: 'Qué es',
-          text: 'Pedidos que ya se cobraron pero el cliente recoge después o van por envío. El stock ya se descontó.',
+          text: 'Pedidos vendidos que el cliente recoge después o van por domicilio. El stock ya se descontó.',
         ),
         _Solution(
           title: 'Marcar lo entregado',

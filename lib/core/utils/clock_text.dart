@@ -26,3 +26,13 @@ String dayText(DateTime d, {DateTime? now}) {
   final year = d.year == (now ?? DateTime.now()).year ? '' : ' ${d.year}';
   return '${d.day} ${months[d.month - 1]}$year';
 }
+
+/// Hace cuánto (0.18.22): «hace 5 min», «hace 3 horas»; de ayer para atrás, [whenText]
+String agoText(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  final diff = n.difference(d);
+  if (diff.isNegative || diff.inMinutes < 1) return 'ahora';
+  if (diff.inMinutes < 60) return 'hace ${diff.inMinutes} min';
+  if (d.day == n.day && diff.inHours < 24) return 'hace ${diff.inHours} ${diff.inHours == 1 ? 'hora' : 'horas'}';
+  return whenText(d, now: n);
+}

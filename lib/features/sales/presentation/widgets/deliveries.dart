@@ -1,90 +1,26 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/design/app_card.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/status_pill.dart';
+import '../../../../core/permissions/permissions.dart';
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/utils/app_clipboard.dart';
+import '../../../../core/utils/business_clock.dart';
+import '../../../../core/utils/clock_text.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/whatsapp_share.dart';
 import '../../../../core/widgets/app_toast.dart';
+import '../../../auth/data/auth_repository.dart';
+import '../../../business/presentation/active_business_scope.dart';
+import '../../../cash/presentation/widgets/open_cash.dart';
+import '../../../store/data/online_store_service.dart';
 import '../../data/sales_repository.dart';
+import '../../models/payment_method.dart';
 import '../../models/quotation.dart';
 import '../../models/sale.dart';
-
-/// Cómo se entrega un pedido al cobrarlo (0.13.4). Solo se pregunta en los pedidos
-/// (cotizaciones), no en las ventas de mostrador.
-class DeliveryChoice {
-  /// null = ya se lo llevó; si no, [Sale.toDeliver]
-  final String? status;
-  final String? note;
-
-  const DeliveryChoice(this.status, this.note);
-
-  /// «¿Cómo se entrega?». null si se cancela.
-  static Future<DeliveryChoice?> ask(BuildContext context) async {
-    final address = TextEditingController();
-    String option = 'now';
-    final result = await AppDialog.show<DeliveryChoice>(
-      context: context,
-      icon: Icons.local_shipping_outlined,
-      title: '¿Cómo se entrega?',
-      subtitle: 'Si no se lo lleva ya, queda en Ventas › Por entregar hasta que lo marques entregado.',
-      content: StatefulBuilder(
-        builder: (ctx, set) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            RadioGroup<String>(
-              groupValue: option,
-              onChanged: (v) => set(() => option = v ?? option),
-              child: Column(
-                children: [
-                  for (final o in const [
-                    ('now', 'Ya se lo llevó', Icons.check_circle_outline),
-                    ('pickup', 'Lo recoge después', Icons.storefront_outlined),
-                    ('ship', 'Envío', Icons.local_shipping_outlined),
-                  ])
-                    RadioListTile<String>(
-                      contentPadding: EdgeInsets.zero,
-                      value: o.$1,
-                      title: Text(o.$2),
-                      secondary: Icon(o.$3),
-                    ),
-                ],
-              ),
-            ),
-            if (option == 'ship')
-              TextField(
-                controller: address,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(labelText: 'Dirección o indicaciones'),
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        Builder(
-          builder: (ctx) => TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-        ),
-        Builder(
-          builder: (ctx) => FilledButton(
-            onPressed: () => Navigator.pop(
-              ctx,
-              switch (option) {
-                'pickup' => const DeliveryChoice(Sale.toDeliver, 'Lo recoge después'),
-                'ship' => DeliveryChoice(Sale.toDeliver,
-                    address.text.trim().isEmpty ? 'Envío' : 'Envío: ${address.text.trim()}'),
-                _ => const DeliveryChoice(null, null),
-              },
-            ),
-            child: const Text('Cobrar'),
-          ),
-        ),
-      ],
-    );
-    address.dispose();
-    return result;
-  }
-}
+import 'order_sale.dart';
 
 /// De dónde vino un pedido en el local (al cotizar en Vender). null si se cancela.
 Future<String?> askQuotationSource(BuildContext context) => AppDialog.show<String>(
@@ -113,7 +49,7 @@ Future<String?> askQuotationSource(BuildContext context) => AppDialog.show<Strin
       ),
     );
 
-/// Ventas › Por entregar: lo que se cobró y todavía no se ha entregado
+/// Ventas › Por entregar: lo que se vendió y todavía no se ha entregado
 class DeliveriesSheet extends StatefulWidget {
   final String businessId;
 
@@ -122,16 +58,35 @@ class DeliveriesSheet extends StatefulWidget {
   static Future<void> show(BuildContext context, {required String businessId}) => AppSidePanel.show<void>(
         context: context,
         title: 'Por entregar',
-        subtitle: 'Pedidos cobrados que el cliente recoge después o se envían.',
+        subtitle: 'Pedidos que el cliente recoge después o que van por domicilio.',
         builder: (_) => DeliveriesSheet(businessId: businessId),
       );
+
+  /// Los datos para el domiciliario: quién, a dónde, qué lleva y cuánto cobrar
+  static String courierText(List<Sale> lines, {required double toCollect}) {
+    final s = lines.first;
+    final fee = lines.fold<double>(0, (t, l) => t + l.deliveryFee);
+    const money = CurrencyFormatter.format;
+    return [
+      '*${s.isShipping ? 'Domicilio' : 'Pedido para recoger'}*',
+      if (s.customerName?.isNotEmpty == true) 'Cliente: ${s.customerName}',
+      if (s.deliveryPhone != null) 'Celular: ${s.deliveryPhone}',
+      if (s.shippingAddress.isNotEmpty) 'Dirección: ${s.shippingAddress}',
+      'Lleva: ${lines.map((l) => '${l.quantity} × ${l.productName}').join(', ')}',
+      if (toCollect <= 0)
+        s.paymentMethod == PaymentMethod.credit ? 'Va fiado, no hay que cobrar' : 'Ya está pagado, no hay que cobrar'
+      else
+        'Cobrar: ${money(toCollect)}${fee > 0 ? ' (${money(fee)} son del domicilio)' : ''}',
+    ].join('\n');
+  }
 
   @override
   State<DeliveriesSheet> createState() => _DeliveriesSheetState();
 }
 
 class _DeliveriesSheetState extends State<DeliveriesSheet> {
-  List<List<Sale>>? _groups;
+  List<({List<Sale> lines, double toCollect})>? _groups;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -140,15 +95,78 @@ class _DeliveriesSheetState extends State<DeliveriesSheet> {
   }
 
   Future<void> _load() async {
-    final groups = await SalesRepository.instance.pendingDeliveries(widget.businessId);
+    final repo = SalesRepository.instance;
+    final groups = [
+      for (final g in await repo.pendingDeliveries(widget.businessId)) (lines: g, toCollect: await repo.amountToCollect(g)),
+    ];
     if (mounted) setState(() => _groups = groups);
   }
 
-  Future<void> _deliver(List<Sale> lines) async {
-    await SalesRepository.instance.markDelivered(lines);
-    if (!mounted) return;
-    AppToast.showSuccess(context, 'Marcado como entregado.');
-    await _load();
+  /// «Entregado». Si faltaba cobrar, primero la caja y cómo pagó: la plata entra ahora
+  Future<void> _deliver(({List<Sale> lines, double toCollect}) g) async {
+    if (_busy) return;
+    final pending = g.lines.any((s) => s.paymentMethod == PaymentMethod.onDelivery);
+    if (pending && !Permissions.mine(Perm.sell)) {
+      AppToast.showWarning(context, 'Tu rol no puede cobrar. Pídele a alguien que venda que lo marque entregado.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      String? method;
+      if (pending) {
+        final biz = ActiveBusinessScope.read(context);
+        final user = AuthRepository.instance.currentUser;
+        if (biz != null && !await CashGate.ensureOpen(context, business: biz, userName: user?.displayName ?? '')) return;
+        if (!mounted) return;
+        method = await _askPayment(g);
+        if (method == null) return;
+      }
+      await SalesRepository.instance.markDelivered(g.lines, paymentMethod: method);
+      if (!mounted) return;
+      AppToast.showSuccess(context, method == null ? 'Marcado como entregado.' : 'Entregado y cobrado ${PaymentMethod.phrase(method)}.');
+      await _load();
+    } catch (e) {
+      if (mounted) AppToast.showError(context, '$e'.replaceFirst('Bad state: ', '').replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// «¿Cómo pagó Ana?»
+  Future<String?> _askPayment(({List<Sale> lines, double toCollect}) g) {
+    final fee = g.lines.fold<double>(0, (t, l) => t + l.deliveryFee);
+    final first = (g.lines.first.customerName ?? '').trim().split(' ').first;
+    var method = PaymentMethod.cash;
+    return AppSheet.show<String>(
+      context: context,
+      title: first.isEmpty ? '¿Cómo pagó?' : '¿Cómo pagó $first?',
+      subtitle: 'La plata entra hoy a tu caja.',
+      maxWidth: 460,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AmountsBox(rows: [
+              ('Productos (entra a tu caja)', g.toCollect - fee),
+              if (fee > 0) ('Domicilio (del domiciliario)', fee),
+            ], total: ('Total', g.toCollect)),
+            const SizedBox(height: AppSpace.md),
+            PaymentBoxes(value: method, onChanged: (v) => set(() => method = v)),
+            const SizedBox(height: AppSpace.lg),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              onPressed: () => Navigator.pop(ctx, method),
+              child: const Text('Entregado y cobrado'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _send(String text) async {
+    if (!await shareByWhatsApp(text) && mounted) AppToast.showWarning(context, 'No se pudo abrir WhatsApp. Usa «Copiar».');
   }
 
   @override
@@ -162,59 +180,91 @@ class _DeliveriesSheetState extends State<DeliveriesSheet> {
         child: Text('No hay nada por entregar.', textAlign: TextAlign.center, style: AppText.body(context, color: c.inkMuted)),
       );
     }
-    final day = DateFormat("d MMM, h:mm a", 'es_CO');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final g in groups)
-          Container(
-            margin: const EdgeInsets.only(bottom: AppSpace.sm),
-            padding: const EdgeInsets.all(AppSpace.md),
-            decoration: BoxDecoration(
-              color: c.surface,
-              borderRadius: BorderRadius.circular(AppRadius.card),
-              border: Border.all(color: c.line),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        g.first.customerName?.isNotEmpty == true ? g.first.customerName! : 'Sin nombre',
-                        style: AppText.bodyLarge(context, weight: FontWeight.w700),
-                      ),
-                    ),
-                    Text(CurrencyFormatter.format(g.fold<double>(0, (s, l) => s + l.totalAmount)),
-                        style: AppText.amount(context, size: AppText.sizeBody)),
-                  ],
+        for (final g in groups) Padding(padding: const EdgeInsets.only(bottom: AppSpace.md), child: _card(c, g)),
+      ],
+    );
+  }
+
+  Widget _card(StockealoColors c, ({List<Sale> lines, double toCollect}) g) {
+    final s = g.lines.first;
+    final address = s.shippingAddress;
+    final text = DeliveriesSheet.courierText(g.lines, toCollect: g.toCollect);
+    final sold = g.lines.fold<double>(0, (t, l) => t + l.totalAmount);
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(s.customerName?.isNotEmpty == true ? s.customerName! : 'Sin nombre',
+                    style: AppText.bodyLarge(context, weight: FontWeight.w700)),
+              ),
+              const SizedBox(width: AppSpace.sm),
+              Text(CurrencyFormatter.format(g.toCollect > 0 ? g.toCollect : sold), style: AppText.amount(context, size: AppText.sizeBodyLarge)),
+            ],
+          ),
+          const SizedBox(height: AppSpace.xs),
+          Wrap(
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.xs,
+            children: [
+              if (g.toCollect > 0)
+                const StatusPill('Por cobrar', tone: AppTone.warning, compact: true)
+              else if (s.paymentMethod == PaymentMethod.credit)
+                const StatusPill('Fiado', tone: AppTone.warning, compact: true)
+              else
+                const StatusPill('Pagado', tone: AppTone.success, compact: true),
+              StatusPill(s.isShipping ? 'Domicilio' : 'Lo recoge', compact: true),
+            ],
+          ),
+          const SizedBox(height: AppSpace.sm),
+          for (final l in g.lines) Text('${l.quantity} × ${l.productName}', style: AppText.body(context)),
+          const SizedBox(height: AppSpace.xs),
+          Text(
+            [
+              if (address.isNotEmpty) address,
+              if (s.deliveryPhone != null) s.deliveryPhone!,
+              [if ((s.invoiceNumber ?? '').isNotEmpty) s.invoiceNumber!, whenText(s.date, now: appNow())].join(' · '),
+            ].join('\n'),
+            style: AppText.small(context, color: c.inkMuted),
+          ),
+          const SizedBox(height: AppSpace.md),
+          if (s.isShipping) ...[
+            OutlinedButton(onPressed: () => _send(text), child: const Text('Enviar al domiciliario')),
+            const SizedBox(height: AppSpace.sm),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => AppClipboard.copy(context, text, message: 'Datos del pedido copiados.'),
+                  child: const Text('Copiar'),
                 ),
-                Text(
-                  [
-                    if ((g.first.invoiceNumber ?? '').isNotEmpty) g.first.invoiceNumber!,
-                    day.format(g.first.date),
-                    for (final l in g) '${l.quantity} × ${l.productName}',
-                  ].join(' · '),
-                  style: AppText.small(context),
-                ),
-                const SizedBox(height: AppSpace.xs),
-                Row(
-                  children: [
-                    StatusPill(g.first.deliveryNote ?? 'Por entregar', tone: AppTone.warning, compact: true),
-                    const Spacer(),
-                    FilledButton.icon(
-                      onPressed: () => _deliver(g),
-                      icon: const Icon(Icons.check_outlined, size: 18),
-                      label: const Text('Entregado'),
-                    ),
-                  ],
+              ),
+              if (address.isNotEmpty) ...[
+                const SizedBox(width: AppSpace.sm),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => launchUrl(PublicStore.mapsUrl(address), mode: LaunchMode.externalApplication),
+                    child: const Text('Ver en el mapa'),
+                  ),
                 ),
               ],
-            ),
+            ],
           ),
-      ],
+          const SizedBox(height: AppSpace.sm),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            onPressed: _busy ? null : () => _deliver(g),
+            child: const Text('Entregado'),
+          ),
+        ],
+      ),
     );
   }
 }

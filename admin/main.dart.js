@@ -33950,16 +33950,16 @@ break A}if(2===a){s="Podr\xe1s seguir vendiendo: lo que hagas se guarda en este 
 break A}s="La app no estar\xe1 disponible durante ese horario. Tus datos est\xe1n a salvo."
 break A}return s},
 anP:function anP(a){this.a=a},
-cd(a,b,c,d){var s,r=B.a0M
-try{A.bby(a.ak(t.Pu).f,r,b,c,d)}catch(s){}},
-bby(a,b,c,d,a0){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e=null
+cd(a,b,c,d){var s,r=0,q=B.a0M
+try{A.bby(a.ak(t.Pu).f,r,q,b,c,d)}catch(s){}},
+bby(a,b,c,a0,a1,a2){var s,r,q,p,o,n,m,l,k,j,i,h,g,f,e,d=null
 try{A.alJ()}catch(n){}m=a.c
 m.toString
 s=m
 r=A.c_(s)
 q=null
 p=null
-switch(a0.a){case 0:m=B.aie
+switch(a2.a){case 0:m=B.aie
 break
 case 1:m=B.aiU
 break
@@ -33969,7 +33969,7 @@ case 4:m=B.aj5
 break
 case 3:m=B.aj4
 break
-default:m=e}l=m.a
+default:m=d}l=m.a
 q=l
 k=m.b
 p=k
@@ -33977,13 +33977,14 @@ try{a.a6D()
 m=r.db
 j=A.ag(s,B.eA,t.l).w.a.a
 i=j>=600?Math.max(16,(j-420)/2):16
-j=A.ce(12)
-h=A.bS(q,p,e,20)
-g=t.p
-o=A.b([],g)
-f=r.dx
-J.e_(o,A.O(c,e,e,e,e,A.cP(s,f,B.r),e,e,e))
-a.abw(A.b3J(e,e,e,m,B.t0,B.P,e,A.bd(A.b([h,B.bX,A.bF(A.aP(o,B.O,B.j,B.aP,0,B.v),1)],g),B.G,B.j,B.n,0,e),B.Ah,b,0,e,e,new A.ab(i,0,i,16),e,B.Aw,e,new A.c7(j,B.B),e,e))}catch(n){}},
+j=new A.ab(i,0,i,16).W(0,new A.ab(0,0,0,b))
+h=A.ce(12)
+g=A.bS(q,p,d,20)
+f=t.p
+o=A.b([],f)
+e=r.dx
+J.e_(o,A.O(a0,d,d,d,d,A.cP(s,e,B.r),d,d,d))
+a.abw(A.b3J(d,d,d,m,B.t0,B.P,d,A.bd(A.b([g,B.bX,A.bF(A.aP(o,B.O,B.j,B.aP,0,B.v),1)],f),B.G,B.j,B.n,0,d),B.Ah,c,0,d,d,j,d,B.Aw,d,new A.c7(h,B.B),d,d))}catch(n){}},
 z2:function z2(a,b){this.a=a
 this.b=b},
 a_X:function a_X(){},
@@ -115614,7 +115615,7 @@ yC(a,b,c){return this.axJ(a,b,c)},
 axJ(a,b,c){var s=0,r=A.t(t.H),q=1,p=[],o=this,n,m,l,k,j
 var $async$yC=A.u(function(d,e){if(d===1){p.push(e)
 s=q}for(;;)switch(s){case 0:q=3
-l=c==="CORREGIDO"?"0.18.21":null
+l=c==="CORREGIDO"?"0.18.22":null
 s=6
 return A.m(o.Cw(b.a,c,l),$async$yC)
 case 6:if(a.e!=null)A.cl(a,!1).ev(null)
@@ -115718,7 +115719,7 @@ A.aC7.prototype={
 $1(a){var s,r,q,p,o,n,m,l,k=null,j=this.b,i=A.Zr(j.b,A.e1(a,14,B.an,k,1.45,k),k),h=A.O("Estado: "+j.gTK(),k,k,k,k,A.cP(a,A.c_(a).r,B.r),k,k,k),g=t.p,f=A.b([],g)
 for(s=B.ro.ghc(),s=s.ga6(s),r=this.a,q=j.x,p=!j.z;s.t();){o=s.gN()
 n=o.a
-m=A.O(n==="CORREGIDO"?"Corregido en 0.18.21":o.b,k,k,k,k,k,k,k,k)
+m=A.O(n==="CORREGIDO"?"Corregido en 0.18.22":o.b,k,k,k,k,k,k,k,k)
 n=q===n&&p
 f.push(A.Cz(m,new A.aC5(r,a,j,o),n))}f=A.fD(B.bc,f,B.c8,4,4)
 s=A.b([],g)
@@ -119038,7 +119039,7 @@ f=i.length>500?B.c.a5(i,0,500):i
 if(h==null)e=null
 else e=h.length>4000?B.c.a5(h,0,4000):h
 d=t.z
-m=A.a4(["p_app",k,"p_version","0.18.21+81","p_platform",j,"p_kind",a1,"p_fingerprint",g,"p_message",f,"p_stack",e],t.N,d)
+m=A.a4(["p_app",k,"p_version","0.18.22+82","p_platform",j,"p_kind",a1,"p_fingerprint",g,"p_message",f,"p_stack",e],t.N,d)
 l=null
 p=4
 s=l!=null?7:9

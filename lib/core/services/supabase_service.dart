@@ -999,7 +999,7 @@ class SupabaseService {
             'id', 'variant_id', 'variant_name', 'seller_name', 'invoice_number', 'product_photo_path', 'discount_amount',
             'service_id', 'work_order_id', 'staff_ids', 'voided_at', 'void_reason', 'voided_by', 'payment_split',
             'promotion_id', 'promotion_name', 'promotion_discount', 'delivery_status', 'delivery_note', 'delivered_at',
-            'return_of', 'line_discount', 'transfer_bank', 'transfer_ref',
+            'return_of', 'line_discount', 'transfer_bank', 'transfer_ref', 'payment_method', 'delivery_fee', 'paid_at',
           ]))
             r['id'] as String: r,
         };
@@ -1081,7 +1081,11 @@ class SupabaseService {
               'total': totalAmount,
               'total_cost': calcTotalCost,
               'net_profit': totalAmount - calcTotalCost,
-              'payment_method': s['payment_method'] ?? 'Efectivo',
+              // Cobrado al entregar en este equipo y todavía sin subir (0.18.22): no vuelve atrás
+              'payment_method':
+                  (s['paid_at'] == null && local?['paid_at'] != null ? local!['payment_method'] : s['payment_method']) ?? 'Efectivo',
+              'paid_at': s['paid_at'] ?? local?['paid_at'],
+              'delivery_fee': s['delivery_fee'] ?? local?['delivery_fee'] ?? 0.0,
               'payment_status': 'PAGADO',
               'notes': s['notes'],
               'created_at': s['sale_date'] ?? DateTime.now().toIso8601String(),
@@ -1289,13 +1293,22 @@ class SupabaseService {
   // Con async el tipo real es Future<void>: así `.timeout(onTimeout: () {})` no falla
   // en la web (antes era Future<List<void>> y la espera de Pro se caía, 0.18.13)
   Future<void> waitForPendingWrites() async {
-    await Future.wait(_pendingWrites.toList());
+    // Una escritura puede empezar otra (el registro de actividad sube al terminar)
+    while (_pendingWrites.isNotEmpty) {
+      final batch = _pendingWrites.toList();
+      await Future.wait(batch);
+      _pendingWrites.removeAll(batch);
+    }
+  }
+
+  /// Suma a [waitForPendingWrites] un trabajo que nadie espera (0.18.22)
+  Future<void> track(Future<void> work) {
+    _pendingWrites.add(work);
+    return work.whenComplete(() => _pendingWrites.remove(work));
   }
 
   Future<void> _write(String operation, Map<String, dynamic> payload) {
-    final write = _enqueueAndFlush(operation, payload);
-    _pendingWrites.add(write);
-    return write.whenComplete(() => _pendingWrites.remove(write));
+    return track(_enqueueAndFlush(operation, payload));
   }
 
   Future<void> _enqueueAndFlush(String operation, Map<String, dynamic> payload) async {
@@ -1502,6 +1515,14 @@ class SupabaseService {
         });
       case 'upsert_sale':
         await _sendSale(db, p);
+      case 'update_sale_delivery':
+        // Entregado o cobrado al entregar (0.18.22): solo esos campos, sin reescribir la venta
+        final deliveryFields = {...p}
+          ..remove('id')
+          ..remove(_editedAtKey);
+        final delivery = db.from('sales').update(deliveryFields).eq('id', p['id'] as String);
+        // Si otro equipo ya lo cobró, vale el primero
+        await (p.containsKey('paid_at') ? delivery.isFilter('paid_at', null) : delivery);
       case 'delete_sale':
         await db.from('sales').delete().eq('id', p['id'] as String);
       case 'upsert_business':
@@ -1910,6 +1931,9 @@ class SupabaseService {
   static const _sale0166Columns = ['invoice_number', 'seller_name', 'discount_amount'];
 
   static Map<String, dynamic> _saleV13Fields(Map<String, dynamic> s) => {
+        // Domicilio y cobro al entregar (0.18.22): solo viajan si tienen valor
+        if (((s['delivery_fee'] as num?) ?? 0) > 0) 'delivery_fee': s['delivery_fee'],
+        if ((s['paid_at'] as String?)?.isNotEmpty == true) 'paid_at': s['paid_at'],
         for (final c in _saleV13Columns)
           if ((s[c] as String?)?.isNotEmpty == true) c: s[c],
         // Promoción (0.13.4): cuánto se descontó en la línea
@@ -2400,6 +2424,10 @@ class SupabaseService {
 
   /// Registra una venta en Supabase
   Future<void> insertSaleToCloud(Map<String, dynamic> s) => _write('upsert_sale', s);
+
+  /// «Entregado» y, si era «Paga al recibir», cómo y cuándo se cobró (0.18.22)
+  Future<void> updateSaleDeliveryInCloud(String saleId, Map<String, Object?> fields) =>
+      _write('update_sale_delivery', {...fields, 'id': saleId});
 
   /// Elimina una venta anulada de Supabase
   Future<void> deleteSaleFromCloud(String saleId) => _write('delete_sale', {'id': saleId});

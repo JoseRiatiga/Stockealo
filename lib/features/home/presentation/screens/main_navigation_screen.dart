@@ -11,6 +11,7 @@ import '../../../../core/theme/app_tokens.dart';
 import '../../../business/presentation/active_business_scope.dart';
 import '../../../../core/services/supabase_service.dart';
 import 'package:flutter/material.dart';
+import '../../../store/presentation/screens/store_orders_screen.dart';
 import '../../../business/data/branch_repository.dart';
 import '../../../business/data/transfer_repository.dart';
 import '../../../team/data/shift_lead.dart';
@@ -196,6 +197,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
 
   void _onUnseenChanged() {
     if (mounted) setState(() {});
+    _seeOrders();
+  }
+
+  /// Si «Pedidos de la tienda» está a la vista, lo que llega ya se vio: sin número
+  void _seeOrders() {
+    final biz = _activeBusiness;
+    if (biz == null || _currentIndex != AppPlace.pedidos || StoreOrdersRepository.instance.unseen.value == 0) return;
+    StoreOrdersRepository.instance.markAllSeen(biz.id);
   }
 
   /// Baja los pedidos nuevos de la tienda; avisa de los nuevos y de los que esperan
@@ -212,7 +221,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
       final total = CurrencyFormatter.format(o.total);
       NotificationService.instance.addNotification(
         title: 'Nuevo pedido ${o.code}',
-        message: '${o.name ?? 'Un cliente'} · $total. Ábrelo en Ventas › Cotizaciones.',
+        message: '${o.name ?? 'Un cliente'} · $total. Ábrelo en Pedidos de la tienda.',
         type: NotificationType.order,
         data: {'business_id': businessId, 'quotation_id': o.id},
       );
@@ -538,6 +547,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
       _currentIndex = index;
       _opened.add(index);
     });
+    _seeOrders();
   }
 
   /// Servicios se ve con Pro Servicios y, desde la 0.14.0, gratis (hasta 3 empleados)
@@ -600,6 +610,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
             ? const SizedBox.shrink()
             : SellScreen(key: ValueKey('sell-${_activeBusiness!.id}'), business: _activeBusiness!, role: _userRole),
         AppPlace.ventas => SalesHistoryScreen(businessId: null, userRole: _userRole),
+        AppPlace.pedidos => _activeBusiness == null
+            ? const SizedBox.shrink()
+            : StoreOrdersScreen(key: ValueKey('orders-${_activeBusiness!.id}'), business: _activeBusiness!, role: _userRole),
         AppPlace.caja => CashPlace(business: _activeBusiness, role: _userRole),
         AppPlace.servicios => _showServices
             ? ServicesTab(business: _activeBusiness, userRole: _userRole, onOpenTeam: _openTeam)
@@ -627,6 +640,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
   static const _allPlaces = [
     AppPlace.inicio, AppPlace.productos, AppPlace.ventas, AppPlace.ajustes, AppPlace.reportes, AppPlace.servicios,
     AppPlace.vender, AppPlace.caja, AppPlace.stock, AppPlace.personas, AppPlace.tienda,
+    AppPlace.pedidos,
   ];
 
   @override
@@ -707,7 +721,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
           // Pedidos de la tienda sin ver (0.13.5)
           badges: {
             if (StoreOrdersRepository.instance.unseen.value > 0)
-              AppPlace.ventas: (count: StoreOrdersRepository.instance.unseen.value, tone: AppTone.info),
+              AppPlace.pedidos: (count: StoreOrdersRepository.instance.unseen.value, tone: AppTone.info),
           },
         );
 

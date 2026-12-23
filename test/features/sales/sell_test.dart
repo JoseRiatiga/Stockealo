@@ -438,6 +438,48 @@ void main() {
     cart.clear();
   });
 
+  // 0.18.22 (hallazgos 17, 18 y 19)
+  testWidgets('fiar: el botón dice a quién, un nombre nuevo se crea y el aviso dice a quién se le fió', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> waitFor(Finder f) async {
+      for (var i = 0; i < 40 && f.evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    await tester.runAsync(() async => SellCart.instance.add((await ProductRepository.instance.getProductById('huevos', businessId))!));
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.build(Brightness.light),
+      home: Scaffold(body: SellScreen(business: business, role: 'OWNER')),
+    ));
+    await waitFor(find.text('Fiado'));
+    expect(find.textContaining('Cobrar'), findsOneWidget);
+    await tester.tap(find.text('Fiado'));
+    await tester.pump();
+    expect(find.textContaining('Fiar '), findsOneWidget);
+
+    await tester.enterText(find.widgetWithIcon(TextField, Icons.person_outline), 'Ana Prueba');
+    await tester.pump();
+    expect(find.textContaining('a Ana Prueba'), findsOneWidget, reason: 'el botón');
+    await waitFor(find.text('Crear cliente "Ana Prueba"'));
+    await tester.tap(find.text('Crear cliente "Ana Prueba"'));
+    await waitFor(find.textContaining('creado'));
+    final created = await tester.runAsync(() => CustomerRepository.instance.getCustomers(businessId));
+    expect(created!.map((c) => c.name), ['Ana Prueba']);
+
+    await tester.tap(find.textContaining('Fiar '));
+    await waitFor(find.textContaining('Venta registrada'));
+    expect(find.textContaining('Fiado a Ana Prueba'), findsOneWidget);
+    final after = await tester.runAsync(() => CustomerRepository.instance.getCustomers(businessId));
+    expect(after!.single.debtBalance, 18900, reason: 'no se duplicó el cliente');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 2));
+    SellCart.instance.reset();
+  });
+
   Future<void> loadInter() async {
     final loader = FontLoader('Inter');
     for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold']) {

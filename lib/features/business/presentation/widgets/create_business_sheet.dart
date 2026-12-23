@@ -395,7 +395,9 @@ initialValue: _currency,
                 ),
               ],
               const SizedBox(height: AppSpace.xxl),
+              // Con el color que se está eligiendo, no el del negocio abierto (0.18.22)
               FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: color, foregroundColor: Colors.white),
                   onPressed: _submit, child: Text(_isEditing ? 'Guardar cambios' : 'Crear negocio')),
               const SizedBox(height: AppSpace.sm),
               TextButton(

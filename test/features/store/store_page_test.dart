@@ -69,6 +69,9 @@ Future<void> _pump(WidgetTester tester, PublicStore? store, {Size size = const S
   await tester.pumpAndSettle();
 }
 
+/// La barra «N · Ver mi pedido · total» con [units] productos
+Finder _bar(String units) => find.descendant(of: find.byKey(const ValueKey('cart-bar')), matching: find.text(units));
+
 Future<void> _save(WidgetTester tester, GlobalKey key, String name) async {
   final out = Platform.environment['PREVIEW_OUT'];
   if (out == null) return;
@@ -109,7 +112,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(add.first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Ver pedido · 2'), findsOneWidget);
+    expect(_bar('2'), findsOneWidget);
 
     // El café solo tiene 1 unidad: después de agregarlo, no deja más
     await tester.tap(add.last);
@@ -117,7 +120,7 @@ void main() {
     final cafeAdd = tester.widget<IconButton>(find.ancestor(of: find.byTooltip('Agregar al pedido').last, matching: find.byType(IconButton)).first);
     expect(cafeAdd.onPressed, isNull);
 
-    await tester.tap(find.textContaining('Ver pedido'));
+    await tester.tap(find.text('Ver mi pedido'));
     await tester.pumpAndSettle();
     expect(find.text('Tu pedido'), findsOneWidget);
     // 0.15.0: paso 1, el pedido; los datos van en el paso 2
@@ -140,6 +143,7 @@ void main() {
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Tu nombre'), 'Ana');
+    await tester.enterText(find.widgetWithText(TextField, 'Tu celular'), '300 123 4567');
     await tester.tap(find.textContaining('Hacer el pedido ·'));
     await tester.pumpAndSettle();
     // Sale el tiquete «Por confirmar» con el botón de WhatsApp
@@ -153,15 +157,143 @@ void main() {
     expect(find.text('Esta tienda no está disponible en este momento.'), findsOneWidget);
   });
 
-  testWidgets('en un computador ancho el botón del pedido se ve (no queda en blanco)', (tester) async {
-    await _pump(tester, _store, size: const Size(1920, 1080), ratio: 1);
+  // 0.18.22 (63): en el computador el pedido queda en una columna fija
+  testWidgets('a 1200 px el pedido sale en una columna con el total y «Hacer el pedido»', (tester) async {
+    await _pump(tester, _store, size: const Size(1200, 900), ratio: 1);
+    expect(find.byKey(const ValueKey('cart-column')), findsNothing, reason: 'vacío no hay columna');
     await tester.tap(find.byTooltip('Agregar al pedido').first);
     await tester.pumpAndSettle();
-    final button = find.textContaining('Ver pedido · 1');
-    expect(button, findsOneWidget);
-    final size = tester.getSize(find.ancestor(of: button, matching: find.byWidgetPredicate((w) => w is FilledButton)));
-    expect(size.width, greaterThan(300)); // antes quedaba sin espacio
+    final column = find.byKey(const ValueKey('cart-column'));
+    expect(column, findsOneWidget);
+    expect(find.byKey(const ValueKey('cart-bar')), findsNothing);
+    expect(find.descendant(of: column, matching: find.text('Tu pedido')), findsOneWidget);
+    await tester.tap(find.descendant(of: column, matching: find.byTooltip('Agregar uno')));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: column, matching: find.text('\$10.000')), findsWidgets);
+    // «Hacer el pedido» va directo a los datos: lo que lleva ya está a la vista
+    await tester.tap(find.descendant(of: column, matching: find.text('Hacer el pedido')));
+    await tester.pumpAndSettle();
+    expect(find.text('Tus datos'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a 360 px la barra dice cuántos, «Ver mi pedido» y el total, y avisa lo agregado', (tester) async {
+    await _pump(tester, _store, size: const Size(360, 800), ratio: 1);
+    await tester.tap(find.byTooltip('Agregar al pedido').first);
+    await tester.pumpAndSettle();
+    expect(_bar('1'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('cart-bar')), matching: find.text('\$5.000')), findsOneWidget);
+    expect(find.text('Agregado: Arroz'), findsOneWidget);
+    expect(find.byKey(const ValueKey('cart-column')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  // 0.18.22 (64): la combinación que no existe se dice y no se puede agregar
+  testWidgets('«No hay L en Negro» se lee claro y el carrito queda apagado', (tester) async {
+    await _pump(tester, _moda, size: const Size(390, 1600), ratio: 1);
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Talla L\b')).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Color Negro\b')).first);
+    await tester.pumpAndSettle();
+    expect(find.text('No hay L en Negro'), findsOneWidget);
+    final add = find.ancestor(of: find.byTooltip('Elige talla o color').first, matching: find.byType(IconButton)).first;
+    expect(tester.widget<IconButton>(add).onPressed, isNull);
+    // La talla S sí tiene negro
+    await tester.tap(find.bySemanticsLabel(RegExp(r'^Talla S\b')).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Talla S · Negro · quedan pocas'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // 0.18.22 (62, 66, 78): domicilios
+  group('Domicilios', () {
+    PublicStore shop({double? fee = 5000}) => PublicStore(
+          slug: 'dona-ana',
+          whatsapp: '573001234567',
+          businessName: 'Doña Ana',
+          currency: 'COP',
+          products: _store.products,
+          look: StoreLook(delivery: true, deliveryFee: fee, deliveryNote: 'Solo en el barrio'),
+        );
+
+    Future<void> toData(WidgetTester tester, PublicStore store) async {
+      await _pump(tester, store, size: const Size(360, 1500), ratio: 1);
+      await tester.tap(find.byTooltip('Agregar al pedido').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ver mi pedido'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Tu nombre'), 'Ana');
+    }
+
+    testWidgets('sin domicilios no se pregunta, y el celular es obligatorio con 10 números', (tester) async {
+      await toData(tester, _store);
+      expect(find.text('¿Cómo lo quieres?'), findsNothing);
+      await tester.enterText(find.widgetWithText(TextField, 'Tu celular'), '300 12');
+      await tester.tap(find.textContaining('Hacer el pedido ·'));
+      await tester.pumpAndSettle();
+      expect(find.text('Escribe tu celular con sus 10 números'), findsOneWidget);
+      expect(find.text('POR CONFIRMAR'), findsNothing);
+    });
+
+    testWidgets('elige domicilio: pide la dirección y suma el costo', (tester) async {
+      await toData(tester, shop());
+      await tester.enterText(find.widgetWithText(TextField, 'Tu celular'), '+57 300 123 4567');
+      await tester.tap(find.textContaining('Hacer el pedido ·'));
+      await tester.pumpAndSettle();
+      expect(find.text('Elige si lo recoges o te lo llevan'), findsOneWidget);
+      await tester.tap(find.text('Domicilio').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Solo en el barrio'), findsOneWidget);
+      expect(find.text('Productos (1)'), findsOneWidget);
+      expect(find.text('Hacer el pedido · \$10.000'), findsOneWidget);
+      await tester.tap(find.textContaining('Hacer el pedido ·'));
+      await tester.pumpAndSettle();
+      expect(find.text('Escribe la dirección para llevarte el pedido'), findsOneWidget);
+      await tester.enterText(find.byKey(const ValueKey('cart-address')), 'Calle 10 # 5-20');
+      await tester.tap(find.textContaining('Hacer el pedido ·'));
+      await tester.pumpAndSettle();
+      expect(find.text('POR CONFIRMAR'), findsOneWidget);
+      expect(find.text('ENVÍO A'), findsOneWidget);
+      expect(find.text('Calle 10 # 5-20'), findsOneWidget);
+      expect(find.text('TOTAL A PAGAR'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('para recoger: sin dirección y sin costo', (tester) async {
+      await toData(tester, shop(fee: null));
+      await tester.enterText(find.widgetWithText(TextField, 'Tu celular'), '3001234567');
+      expect(find.text('Se acuerda por WhatsApp'), findsOneWidget);
+      await tester.tap(find.text('Recoger'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('cart-address')), findsNothing);
+      expect(find.text('Hacer el pedido · \$5.000'), findsOneWidget);
+      await tester.tap(find.textContaining('Hacer el pedido ·'));
+      await tester.pumpAndSettle();
+      expect(find.text('Para recoger'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    test('el mensaje de WhatsApp y los datos de la tienda', () {
+      String msg({bool? shipping, double? fee}) => OnlineStoreService.orderMessage(
+            businessName: 'Doña Ana',
+            lines: [CartLine(_store.products.first, 2)],
+            currency: 'COP',
+            shipping: shipping,
+            address: 'Calle 10',
+            deliveryFee: fee,
+          );
+      expect(msg(shipping: true, fee: 5000), allOf(contains('Domicilio: \$5.000'), contains('Total: \$15.000'), contains('Envío a: Calle 10')));
+      expect(msg(shipping: true), contains('lo acordamos por aquí'));
+      expect(msg(shipping: false), allOf(contains('Lo recojo en el local'), contains('Total: \$10.000'), isNot(contains('Domicilio'))));
+      expect(msg(), isNot(contains('Lo recojo')));
+      final look = StoreLook.fromJson(shop().look.toJson());
+      expect((look.delivery, look.deliveryFee, look.deliveryNote), (true, 5000, 'Solo en el barrio'));
+      expect(StoreLook.fromJson(null).delivery, isFalse);
+      expect(OnlineStoreService.deliveryError('phone_required'), isNotNull);
+      expect(OnlineStoreService.deliveryError('otra cosa'), isNull);
+    });
   });
 
   testWidgets('Moda: portada, ofertas, filtro por talla y elegir la talla al agregar', (tester) async {
@@ -226,7 +358,7 @@ void main() {
     await _save(tester, key, 'tienda_talla_celular');
     await tester.tap(find.byTooltip('Agregar al pedido').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('Ver pedido'));
+    await tester.tap(find.text('Ver mi pedido'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, 'Tu pedido'), findsOneWidget);
     expect(find.text('Continuar'), findsOneWidget);
@@ -344,7 +476,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Agregar al pedido').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('Ver pedido'));
+    await tester.tap(find.text('Ver mi pedido'));
     await tester.pumpAndSettle();
     expect(find.text('Talla M'), findsOneWidget);
     expect(showsPhoto(black), isTrue, reason: 'el carrito muestra la foto del color elegido');
@@ -380,13 +512,13 @@ void main() {
     expect(find.textContaining('elige el color'), findsNothing);
     await tester.tap(find.byTooltip('Agregar al pedido').first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Ver pedido · 1'), findsOneWidget);
+    expect(_bar('1'), findsOneWidget);
     // La talla M sí pide su color
     await tester.tap(find.bySemanticsLabel(RegExp(r'^Talla M\b')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Agregar al pedido').first);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Ver pedido · 2'), findsOneWidget, reason: 'M tiene un solo color y queda elegido');
+    expect(_bar('2'), findsOneWidget, reason: 'M tiene un solo color y queda elegido');
     expect(tester.takeException(), isNull);
   });
 
@@ -395,11 +527,12 @@ void main() {
     await _pump(tester, _store);
     await tester.tap(find.byTooltip('Agregar al pedido').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('Ver pedido'));
+    await tester.tap(find.text('Ver mi pedido'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'Tu nombre'), 'Ana');
+    await tester.enterText(find.widgetWithText(TextField, 'Tu celular'), '300 123 4567');
     await tester.tap(find.textContaining('Hacer el pedido ·'));
     await tester.pumpAndSettle();
     expect(find.text('POR CONFIRMAR'), findsOneWidget);
@@ -408,7 +541,7 @@ void main() {
     await tester.pumpAndSettle();
     Navigator.of(tester.element(find.byType(StorePage))).popUntil((r) => r.isFirst);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Ver pedido'), findsNothing);
+    expect(find.text('Ver mi pedido'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

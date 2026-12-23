@@ -331,7 +331,16 @@ class _AgendaViewState extends State<AgendaView> {
         _shown,
       );
 
-  static String _hourLabel(int h) => '${h % 12 == 0 ? 12 : h % 12}:00';
+  /// «1:00 p. m.»: sin la parte del día no se sabía si era mañana o tarde (0.18.22)
+  static String _hourLabel(int h) => clockText(DateTime(2000, 1, 1, h));
+
+  /// La hora ya terminó: ahí no se agenda (0.18.22)
+  bool _isPast(int h) => !DateTime(_day.year, _day.month, _day.day, h + 1).isAfter(appNow());
+
+  Widget _pastHour() => SizedBox(
+        height: 44,
+        child: Center(child: Text('Ya pasó', style: AppText.small(context, color: context.colors.inkFaint))),
+      );
 
   /// Celular: una fila por hora; la cita en su hora, y las horas sin cita «Libre»
   List<Widget> _hours() {
@@ -349,14 +358,16 @@ class _AgendaViewState extends State<AgendaView> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  width: 48,
+                  width: 76,
                   child: Padding(
                     padding: const EdgeInsets.only(top: AppSpace.xs),
                     child: Text(_hourLabel(h), style: AppText.small(context)),
                   ),
                 ),
                 Expanded(
-                  child: here.isEmpty
+                  child: here.isEmpty && _isPast(h)
+                      ? _pastHour()
+                      : here.isEmpty
                       ? Padding(
                           padding: const EdgeInsets.only(bottom: AppSpace.xs),
                           child: OutlinedButton(
@@ -384,7 +395,7 @@ class _AgendaViewState extends State<AgendaView> {
     final (from, to) = _range;
     final loose = list.any((a) => a.staffId == null || !_staff.containsKey(a.staffId));
     final cols = <(String?, String)>[
-      for (final s in _staff.values) (s.id, s.name.split(' ').first.toUpperCase()),
+      for (final s in _staff.values) (s.id, s.name.trim()),
       if (loose) (null, 'Cualquiera'),
     ];
     List<Appointment> at(String? id, int h) => [
@@ -406,13 +417,13 @@ class _AgendaViewState extends State<AgendaView> {
           width: math.max(box.maxWidth, 72.0 + cols.length * 200),
           child: Table(
             defaultColumnWidth: const FlexColumnWidth(),
-            columnWidths: const {0: FixedColumnWidth(72)},
+            columnWidths: const {0: FixedColumnWidth(92)},
             border: TableBorder(horizontalInside: BorderSide(color: c.line)),
             children: [
               TableRow(children: [
                 const SizedBox(),
                 for (final (_, name) in cols)
-                  Padding(padding: const EdgeInsets.all(AppSpace.sm), child: Text(name, style: AppText.body(context, weight: FontWeight.w700))),
+                  Padding(padding: const EdgeInsets.all(AppSpace.sm), child: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.body(context, weight: FontWeight.w700))),
               ]),
               for (var h = from; h < to; h++)
                 TableRow(children: [
@@ -422,7 +433,9 @@ class _AgendaViewState extends State<AgendaView> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         for (final a in at(id, h)) _cell(a),
-                        if (at(id, h).isEmpty)
+                        if (at(id, h).isEmpty && _isPast(h))
+                          _pastHour()
+                        else if (at(id, h).isEmpty)
                           TextButton(
                             onPressed: () => _new(hour: h, staffId: id),
                             style: TextButton.styleFrom(foregroundColor: c.inkFaint, minimumSize: const Size.fromHeight(44)),
@@ -763,7 +776,8 @@ class _AppointmentEditorState extends State<AppointmentEditor> {
           ],
         ),
         const SizedBox(height: AppSpace.xs),
-        Text('Dura unos $_minutes minutos', style: AppText.caption(context)),
+        // Solo con el servicio elegido (0.18.22): antes decía 30 y la cita quedaba de 45
+        if (_services.isNotEmpty) Text('Dura unos $_minutes minutos', style: AppText.caption(context)),
         const SizedBox(height: AppSpace.md),
         TextField(
           controller: _notes,

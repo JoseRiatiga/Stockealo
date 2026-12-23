@@ -147,6 +147,7 @@ actions: [
           total: e.total,
           totalLabel: 'Total pagado',
           customerName: name,
+          customerLabel: 'Empleado',
           closing: _summary(e),
           stamp: TicketStamp('PAGADO', detail: dayText(now), tone: AppTone.success),
         ),

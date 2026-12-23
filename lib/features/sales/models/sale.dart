@@ -55,6 +55,13 @@ class Sale {
   final String? deliveryNote;
   final DateTime? deliveredAt;
 
+  /// Costo del domicilio (0.18.22): es del domiciliario. Va en la primera línea del
+  /// comprobante y ninguna suma de ventas, ganancia o caja lo cuenta
+  final double deliveryFee;
+
+  /// Cuándo se cobró un «Paga al recibir» (0.18.22); null = se cobró al vender
+  final DateTime? paidAt;
+
   /// Devolución (0.15.0): la venta de la que se devolvió; la cantidad y el total van en
   /// negativo, con el mismo medio de pago, así la caja y los reportes se ajustan solos
   final String? returnOf;
@@ -73,11 +80,34 @@ class Sale {
 
   bool get pendingDelivery => deliveryStatus == toDeliver && !isVoided;
 
+  /// Cómo se escribe la entrega en [deliveryNote] (0.18.22): «Envío: dirección · Cel.
+  /// 300…» o «Lo recoge después · Cel. 300…». Es texto para que cualquier versión de la
+  /// app lo muestre tal cual.
+  static String deliveryNoteFor({String? address, String? phone}) {
+    final a = address?.trim() ?? '', p = phone?.trim() ?? '';
+    return '${address == null ? 'Lo recoge después' : 'Envío${a.isEmpty ? '' : ': $a'}'}${p.isEmpty ? '' : ' · Cel. $p'}';
+  }
+
+  static final _phoneInNote = RegExp(r' · Cel\. ([+\d][\d ()-]*)$');
+
+  /// ¿Va por domicilio?
+  bool get isShipping => deliveryNote?.startsWith('Envío') ?? false;
+
+  /// La dirección del domicilio, sin el celular
+  String get shippingAddress =>
+      isShipping ? deliveryNote!.replaceFirst(_phoneInNote, '').replaceFirst(RegExp(r'^Envío:?\s*'), '').trim() : '';
+
+  /// El celular de quien recibe
+  String? get deliveryPhone => _phoneInNote.firstMatch(deliveryNote ?? '')?.group(1)?.trim();
+
   bool get isService => serviceId != null || productId.isEmpty;
 
   /// Nombre de hoy del producto (0.16.8, decisión D1): solo se llena al leer de la
   /// base con el producto; no se guarda
   final String? currentName;
+
+  /// Placa del vehículo si se cobró en Servicios (0.18.22): también solo al leer, de su orden
+  final String? plate;
 
   /// Para listas y reportes: el nombre de hoy. El recibo usa [productName], el del día
   String get listName => (currentName ?? '').trim().isNotEmpty ? currentName!.trim() : productName;
@@ -116,11 +146,14 @@ class Sale {
     this.deliveryStatus,
     this.deliveryNote,
     this.deliveredAt,
+    this.deliveryFee = 0,
+    this.paidAt,
     this.returnOf,
     this.branchId,
     this.transferBank,
     this.transferRef,
     this.currentName,
+    this.plate,
   });
 
   Map<String, dynamic> toMap() {
@@ -157,6 +190,8 @@ class Sale {
       'delivery_status': deliveryStatus,
       'delivery_note': deliveryNote,
       'delivered_at': deliveredAt?.toIso8601String(),
+      if (deliveryFee > 0) 'delivery_fee': deliveryFee,
+      if (paidAt != null) 'paid_at': paidAt!.toIso8601String(),
       'return_of': returnOf,
       'branch_id': branchId,
       if ((transferBank ?? '').isNotEmpty) 'transfer_bank': transferBank,
@@ -198,6 +233,8 @@ class Sale {
       deliveryStatus: map['delivery_status'] as String?,
       deliveryNote: map['delivery_note'] as String?,
       deliveredAt: DateTime.tryParse('${map['delivered_at'] ?? ''}'),
+      deliveryFee: (map['delivery_fee'] as num?)?.toDouble() ?? 0,
+      paidAt: DateTime.tryParse('${map['paid_at'] ?? ''}'),
       returnOf: map['return_of'] as String?,
       branchId: map['branch_id'] as String?,
       transferBank: map['transfer_bank'] as String?,

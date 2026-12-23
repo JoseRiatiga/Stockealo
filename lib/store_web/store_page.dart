@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/design/app_dialog.dart';
+import '../core/design/choice_box.dart';
 import '../core/design/color_swatch_dot.dart';
 import '../core/design/status_pill.dart';
 import '../core/services/maintenance_service.dart';
@@ -15,6 +16,7 @@ import '../core/theme/app_theme.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/utils/currency_formatter.dart';
 import '../core/widgets/maintenance_gate.dart';
+import '../features/sales/models/quotation.dart';
 import '../features/sales/presentation/widgets/sale_document.dart';
 import '../features/store/data/online_store_service.dart';
 import '../features/store/presentation/widgets/store_map.dart';
@@ -407,6 +409,14 @@ class _StorePageState extends State<StorePage> {
     final current = _cart[key]?.quantity ?? 0;
     _setLine(CartLine(p, current, variant), current + 1);
     _countAdd(p);
+    // En el celular el pedido no está a la vista: se dice qué entró (0.18.22)
+    if (!mounted || _sideCart || (_cart[key]?.quantity ?? 0) <= current) return;
+    AppToast.show(
+      _themed ?? context,
+      message: 'Agregado: ${[p.name, if (variant?.size != null) variant!.size!, if (variant?.color != null) variant!.color!].join(', ')}',
+      type: ToastType.success,
+      duration: const Duration(seconds: 2),
+    );
   }
 
   /// Cambia la sede que se mira. El pedido es de una sede: si ya hay algo en el
@@ -526,13 +536,35 @@ class _StorePageState extends State<StorePage> {
       child: Builder(
         builder: (context) {
           _themed = context;
-          final view = switch (store.template) {
-            StoreTemplate.fashion => _fashion(context, store),
-            StoreTemplate.market => _market(context, store),
-            StoreTemplate.menu => _menu(context, store),
-            StoreTemplate.boutique => _boutique(context, store),
-            _ => _classic(context, store),
-          };
+          Widget template(BuildContext context) => switch (store.template) {
+                StoreTemplate.fashion => _fashion(context, store),
+                StoreTemplate.market => _market(context, store),
+                StoreTemplate.menu => _menu(context, store),
+                StoreTemplate.boutique => _boutique(context, store),
+                _ => _classic(context, store),
+              };
+          // En el computador, con algo en el pedido, la columna queda fija a la derecha
+          // (0.18.22) y la plantilla se acomoda al ancho que sobra
+          final side = _sideCart;
+          final media = MediaQuery.of(context);
+          final view = Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: MediaQuery(
+                  data: side ? media.copyWith(size: Size(media.size.width - _CartColumn.width, media.size.height)) : media,
+                  child: Builder(builder: template),
+                ),
+              ),
+              if (side)
+                _CartColumn(
+                  store: store,
+                  lines: _lines,
+                  onChanged: _setLine,
+                  onOrder: () => _openCart(context, store, step: 2),
+                ),
+            ],
+          );
           final banner = shared == null || _sharedClosed
               ? null
               : MaterialBanner(
@@ -689,7 +721,7 @@ class _StorePageState extends State<StorePage> {
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty)),
         ],
       ),
-      bottomNavigationBar: _lines.isEmpty ? null : _cartBar(context, store),
+      bottomNavigationBar: _bottomCart(context, store),
     );
   }
 
@@ -899,7 +931,7 @@ class _StorePageState extends State<StorePage> {
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty)),
         ],
       ),
-      bottomNavigationBar: _lines.isEmpty ? null : _cartBar(context, store),
+      bottomNavigationBar: _bottomCart(context, store),
     );
   }
 
@@ -998,7 +1030,7 @@ class _StorePageState extends State<StorePage> {
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty)),
         ],
       ),
-      bottomNavigationBar: _lines.isEmpty ? null : _cartBar(context, store),
+      bottomNavigationBar: _bottomCart(context, store),
     );
   }
 
@@ -1076,7 +1108,7 @@ class _StorePageState extends State<StorePage> {
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty)),
         ],
       ),
-      bottomNavigationBar: _lines.isEmpty ? null : _cartBar(context, store),
+      bottomNavigationBar: _bottomCart(context, store),
     );
   }
 
@@ -1244,7 +1276,7 @@ class _StorePageState extends State<StorePage> {
           SliverToBoxAdapter(child: _footer(context, side, _lines.isEmpty, fashion: true)),
         ],
       ),
-      bottomNavigationBar: _lines.isEmpty || wide ? null : _cartBar(context, store),
+      bottomNavigationBar: _bottomCart(context, store),
     );
   }
 
@@ -1514,6 +1546,12 @@ class _StorePageState extends State<StorePage> {
     );
   }
 
+  /// El pedido se ve en una columna fija a la derecha: en el computador, apenas hay algo
+  bool get _sideCart => _lines.isNotEmpty && MediaQuery.sizeOf(context).width >= _CartColumn.from;
+
+  Widget? _bottomCart(BuildContext context, PublicStore store) =>
+      _lines.isEmpty || _sideCart ? null : _cartBar(context, store);
+
   Widget _cartBar(BuildContext context, PublicStore store) {
     final c = context.colors;
     final lines = _lines;
@@ -1528,11 +1566,34 @@ class _StorePageState extends State<StorePage> {
           heightFactor: 1,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            child: FilledButton(
+              key: const ValueKey('cart-bar'),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(60)),
               onPressed: () => _openCart(context, store),
-              icon: const Icon(Icons.shopping_bag_outlined),
-              label: Text('Ver pedido · $units · ${CurrencyFormatter.formatIn(total, store.currency)}', overflow: TextOverflow.ellipsis),
+              child: Row(
+                children: [
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(color: c.onAccent, borderRadius: BorderRadius.circular(AppRadius.pill)),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Text('$units', style: AppText.body(context, weight: FontWeight.w800, color: c.accent)),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpace.md),
+                  Expanded(
+                    child: Text('Ver mi pedido',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.bodyLarge(context, weight: FontWeight.w700, color: c.onAccent)),
+                  ),
+                  const SizedBox(width: AppSpace.sm),
+                  Text(CurrencyFormatter.formatIn(total, store.currency),
+                      style: AppText.bodyLarge(context, weight: FontWeight.w800, color: c.onAccent)),
+                ],
+              ),
             ),
           ),
         ),
@@ -1543,7 +1604,8 @@ class _StorePageState extends State<StorePage> {
   /// El carrito como en las tiendas grandes: a la derecha en el computador y en
   /// página completa en el celular, con el total y «Hacer el pedido» fijos abajo
   /// [ctx] es el de la plantilla: así el carrito toma su tema (Moda es oscura)
-  Future<void> _openCart(BuildContext ctx, PublicStore store) {
+  /// [step]: 2 abre de una vez los datos (la columna del computador ya muestra el pedido)
+  Future<void> _openCart(BuildContext ctx, PublicStore store, {int step = 1}) {
     final theme = Theme.of(ctx);
     Widget form({required bool pinned}) => _CartForm(
           store: store,
@@ -1553,9 +1615,11 @@ class _StorePageState extends State<StorePage> {
           onOrdered: () => setState(_cart.clear),
           storeContext: context,
           pinnedFooter: pinned,
+          initialStep: step,
         );
-    if (MediaQuery.sizeOf(ctx).width >= AppSidePanel.wideFrom) {
-      return AppSidePanel.show<void>(context: ctx, title: 'Tu pedido', builder: (_) => form(pinned: false));
+    // El ancho de la página, no el que deja la columna del pedido
+    if (MediaQuery.sizeOf(context).width >= AppSidePanel.wideFrom) {
+      return AppSidePanel.show<void>(context: _themed ?? ctx, title: 'Tu pedido', builder: (_) => form(pinned: false));
     }
     return Navigator.of(ctx).push<void>(MaterialPageRoute(
       fullscreenDialog: true,
@@ -1843,6 +1907,12 @@ class _ProductCardState extends State<_ProductCard> {
   /// antes se miraba el producto entero y las tallas sin color no se podían pedir)
   bool get _sizeHasColors => _all.any((v) => _colorKey(v) != null && (_size == null || v.size == _size));
 
+  /// Hay talla y color elegidos, pero esa combinación no existe o se agotó (0.18.22)
+  bool get _impossible => _size != null && _color != null && _chosen == null;
+
+  /// ¿Queda este color en alguna talla?
+  bool _colorAnywhere(String key) => _all.any((v) => _colorKey(v) == key && !v.soldOut);
+
   /// La opción que quedó elegida; null si falta algo
   StoreVariant? get _chosen {
     final needSize = _sizes.isNotEmpty;
@@ -1874,8 +1944,9 @@ class _ProductCardState extends State<_ProductCard> {
   void _pickSize(String size) => setState(() {
         _nudge = false;
         _size = _size == size ? null : size;
-        // El color elegido no existe en la talla nueva: se quita
-        if (_color != null && _size != null && !_colorOpen(_color!)) _color = null;
+        // Si esa talla no maneja colores, el elegido se quita. Si los maneja pero no hay
+        // ese, se deja y se dice «No hay XL en Negro» (0.18.22)
+        if (_size != null && !_sizeHasColors) _color = null;
         if (_size != null) _autoPick();
       });
 
@@ -1907,6 +1978,10 @@ class _ProductCardState extends State<_ProductCard> {
     final p = widget.product;
     final sizeName = p.sizeName, option = p.optionName.toLowerCase();
     if (_chosen != null) return [if (_size != null) '$sizeName $_size', if (_chosen!.color != null) _chosen!.color!].join(' · ');
+    if (_impossible) {
+      final name = _all.where((v) => _colorKey(v) == _color).firstOrNull?.color ?? 'ese color';
+      return 'No hay $_size en $name';
+    }
     final missSize = _sizes.isNotEmpty && _size == null;
     final missColor = _sizeHasColors && _color == null;
     // «la talla», «la nicotina», «la presentación»; «el color», «el sabor»
@@ -1953,7 +2028,7 @@ class _ProductCardState extends State<_ProductCard> {
                       hex: v.hex,
                       selected: _color == _colorKey(v),
                       soldOut: !_colorOpen(_colorKey(v)!),
-                      onTap: () => _pickColor(_colorKey(v)!),
+                      onTap: _colorAnywhere(_colorKey(v)!) ? () => _pickColor(_colorKey(v)!) : null,
                     ),
                   ),
               ],
@@ -1967,8 +2042,8 @@ class _ProductCardState extends State<_ProductCard> {
           overflow: TextOverflow.ellipsis,
           style: AppText.caption(
             context,
-            weight: _nudge || chosen != null ? FontWeight.w700 : FontWeight.w400,
-            color: _nudge ? c.warning : (chosen != null ? c.ink : c.inkFaint),
+            weight: _nudge || _impossible || chosen != null ? FontWeight.w700 : FontWeight.w400,
+            color: _nudge || _impossible ? c.warning : (chosen != null ? c.ink : c.inkFaint),
           ),
         ),
       ],
@@ -2079,7 +2154,7 @@ class _ProductCardState extends State<_ProductCard> {
                   child: IconButton.filled(
                     tooltip: inline && _chosen == null ? 'Elige talla o color' : 'Agregar al pedido',
                     style: IconButton.styleFrom(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control + 2))),
-                    onPressed: maxed ? null : _add,
+                    onPressed: maxed || _impossible ? null : _add,
                     icon: const Icon(Icons.add_shopping_cart_outlined, size: 20),
                   ),
                 ),
@@ -2099,7 +2174,7 @@ class _ProductCardState extends State<_ProductCard> {
   Widget _placeholder(StockealoColors c) => Center(child: NoPhotoIcon(size: 36, color: c.inkFaint));
 }
 
-/// Una talla en la tarjeta: la elegida llena y con borde grueso; la agotada tachada
+/// Una talla en la tarjeta: la elegida con el color y el borde del negocio; la agotada tachada
 class _SizeChip extends StatelessWidget {
   final String label;
   final bool selected;
@@ -2125,9 +2200,9 @@ class _SizeChip extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 9),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: selected ? c.ink : null,
+              color: selected ? c.accent.withValues(alpha: 0.16) : null,
               borderRadius: BorderRadius.circular(AppRadius.control),
-              border: Border.all(color: selected ? c.ink : (soldOut ? c.line : c.lineStrong), width: selected ? 2 : 1),
+              border: Border.all(color: selected ? c.accent : (soldOut ? c.line : c.lineStrong), width: selected ? 2 : 1),
             ),
             foregroundDecoration: soldOut ? _Crossed(c.inkMuted) : null,
             child: Text(
@@ -2135,7 +2210,7 @@ class _SizeChip extends StatelessWidget {
               style: AppText.caption(
                 context,
                 weight: selected ? FontWeight.w800 : FontWeight.w600,
-                color: selected ? c.surface : (soldOut ? c.inkFaint : c.ink),
+                color: soldOut ? c.inkFaint : c.ink,
               ),
             ),
           ),
@@ -2152,7 +2227,9 @@ class _ColorChoice extends StatelessWidget {
   final String? hex;
   final bool selected;
   final bool soldOut;
-  final VoidCallback onTap;
+
+  /// null = no queda en ninguna talla
+  final VoidCallback? onTap;
 
   const _ColorChoice({required this.name, required this.hex, required this.selected, required this.soldOut, required this.onTap});
 
@@ -2167,7 +2244,7 @@ class _ColorChoice extends StatelessWidget {
       child: Tooltip(
         message: soldOut ? '$name · agotado en esta talla' : name,
         child: InkWell(
-          onTap: soldOut ? null : onTap,
+          onTap: onTap,
           customBorder: swatch ? const CircleBorder() : null,
           borderRadius: swatch ? null : BorderRadius.circular(AppRadius.control),
           child: Container(
@@ -2178,7 +2255,7 @@ class _ColorChoice extends StatelessWidget {
             decoration: BoxDecoration(
               shape: swatch ? BoxShape.circle : BoxShape.rectangle,
               borderRadius: swatch ? null : BorderRadius.circular(AppRadius.control),
-              border: Border.all(color: selected ? c.ink : c.lineStrong, width: selected ? 2 : 1),
+              border: Border.all(color: selected ? c.accent : c.lineStrong, width: selected ? 2 : 1),
             ),
             foregroundDecoration: soldOut ? _Crossed(c.inkMuted) : null,
             child: swatch
@@ -2236,6 +2313,8 @@ class _CartForm extends StatefulWidget {
   /// Sede del pedido (0.18.3); null = el negocio no tiene sedes
   final String? branchId;
 
+  final int initialStep;
+
   const _CartForm({
     required this.store,
     this.branchId,
@@ -2244,6 +2323,7 @@ class _CartForm extends StatefulWidget {
     required this.onOrdered,
     required this.storeContext,
     this.pinnedFooter = false,
+    this.initialStep = 1,
   });
 
   @override
@@ -2263,13 +2343,30 @@ class _CartFormState extends State<_CartForm> {
   bool _sending = false;
 
   /// 1 = el pedido; 2 = los datos del comprador
-  int _step = 1;
+  late int _step = widget.initialStep;
 
   /// Cupón de la tienda (0.16.0): lo revisa la nube y lo vuelve a calcular al pedir
   final _couponField = TextEditingController();
   bool _showCoupon = false;
   bool _checkingCoupon = false;
   bool _phoneMissing = false;
+
+  /// Domicilio (0.18.22): solo si la tienda los hace. null = no ha elegido
+  bool? _shipping;
+  final _address = TextEditingController();
+  bool _addressMissing = false;
+  bool _choiceMissing = false;
+
+  bool get _ships => widget.store.look.delivery && _shipping == true;
+  double get _fee => _ships ? widget.store.look.deliveryFee ?? 0 : 0;
+
+  /// El celular va completo: en Colombia, 10 dígitos (con o sin el 57). Es la misma
+  /// limpieza que hace la nube.
+  bool get _phoneOk {
+    var digits = _phone.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 12 && digits.startsWith('57')) digits = digits.substring(2);
+    return widget.store.currency == 'COP' ? digits.length == 10 : digits.length >= 7 && digits.length <= 15;
+  }
   String? _couponError;
   Coupon? _coupon;
 
@@ -2370,6 +2467,7 @@ class _CartFormState extends State<_CartForm> {
     _name.dispose();
     _note.dispose();
     _phone.dispose();
+    _address.dispose();
     super.dispose();
   }
 
@@ -2383,12 +2481,106 @@ class _CartFormState extends State<_CartForm> {
         phone: _phone.text,
         couponCode: _coupon?.code,
         discount: _discount(lines.fold<double>(0, (s, l) => s + l.subtotal)),
+        shipping: widget.store.look.delivery ? _ships : null,
+        address: _address.text,
+        deliveryFee: widget.store.look.deliveryFee,
       );
 
   Future<void> _sendWhatsApp(List<CartLine> lines) async {
     final text = _message(lines);
     final uri = Uri.parse('https://wa.me/${widget.store.whatsapp}?text=${Uri.encodeComponent(text)}');
     await launchUrl(uri, mode: LaunchMode.externalApplication, webOnlyWindowName: '_blank');
+  }
+
+  /// «$5.000», «Gratis» o «Se acuerda por WhatsApp»
+  String _feeText(StoreLook look) => switch (look.deliveryFee) {
+        null => 'Se acuerda por WhatsApp',
+        0 => 'Gratis',
+        final fee => _money(fee),
+      };
+
+  /// Revisa los datos; si falta algo lo marca y no sigue
+  bool _checkData() {
+    final look = widget.store.look;
+    setState(() {
+      _nameMissing = _name.text.trim().isEmpty;
+      _phoneMissing = !_phoneOk;
+      _choiceMissing = look.delivery && _shipping == null;
+      _addressMissing = _ships && _address.text.trim().length < 5;
+    });
+    return !_nameMissing && !_phoneMissing && !_choiceMissing && !_addressMissing;
+  }
+
+  /// «¿Cómo lo quieres?»: recoger o domicilio, con la dirección (0.18.22)
+  List<Widget> _deliveryFields(StockealoColors c) {
+    final look = widget.store.look;
+    return [
+      Text('¿Cómo lo quieres?', style: AppText.body(context, weight: FontWeight.w700)),
+      const SizedBox(height: AppSpace.sm),
+      ChoiceBoxes<bool>(
+        options: [
+          (value: false, label: 'Recoger', detail: 'En el local'),
+          (value: true, label: 'Domicilio', detail: _feeText(look)),
+        ],
+        value: _shipping,
+        onChanged: (v) => setState(() {
+          _shipping = v;
+          _choiceMissing = false;
+        }),
+      ),
+      if (_choiceMissing) ...[
+        const SizedBox(height: AppSpace.xs),
+        Text('Elige si lo recoges o te lo llevan', style: AppText.small(context, color: c.danger)),
+      ],
+      if (_ships) ...[
+        const SizedBox(height: AppSpace.md),
+        TextField(
+          key: const ValueKey('cart-address'),
+          controller: _address,
+          maxLength: 200,
+          textCapitalization: TextCapitalization.sentences,
+          onChanged: (_) {
+            if (_addressMissing) setState(() => _addressMissing = false);
+          },
+          decoration: InputDecoration(
+            labelText: 'Dirección',
+            hintText: 'Ej.: Calle 10 # 5-20, barrio Centro',
+            helperText: look.deliveryNote,
+            helperMaxLines: 3,
+            counterText: '',
+            errorText: _addressMissing ? 'Escribe la dirección para llevarte el pedido' : null,
+          ),
+        ),
+      ],
+      const SizedBox(height: AppSpace.md),
+    ];
+  }
+
+  /// «Productos (2) $70.000 · Domicilio $5.000 · Total $75.000»
+  Widget _totals(StockealoColors c, int count, double products) {
+    Widget row(String label, String value, {bool strong = false}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            children: [
+              Expanded(child: Text(label, style: strong ? AppText.title(context) : AppText.body(context, color: c.inkMuted))),
+              const SizedBox(width: AppSpace.sm),
+              Text(value, style: strong ? AppText.title(context) : AppText.body(context, weight: FontWeight.w600)),
+            ],
+          ),
+        );
+    return Container(
+      margin: const EdgeInsets.only(top: AppSpace.md),
+      padding: const EdgeInsets.all(AppSpace.md),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(AppRadius.card), border: Border.all(color: c.line)),
+      child: Column(
+        children: [
+          row('Productos ($count)', _money(products)),
+          row('Domicilio', widget.store.look.deliveryFee == null ? 'Se acuerda' : _feeText(widget.store.look)),
+          Divider(color: c.line),
+          row('Total', _money(products + _fee), strong: true),
+        ],
+      ),
+    );
   }
 
   /// El tiquete del pedido, con el sello POR CONFIRMAR
@@ -2407,6 +2599,8 @@ class _CartFormState extends State<_CartForm> {
         coupon: _coupon?.code,
         money: _money,
         branchId: widget.branchId,
+        deliveryMethod: _ships ? Quotation.shipping : Quotation.pickup,
+        deliveryAddress: _ships ? _address.text : null,
       );
       if (!mounted) return;
       if (saved.blocked) {
@@ -2440,6 +2634,9 @@ class _CartFormState extends State<_CartForm> {
       discount: discount,
       customerName: _name.text.trim().isEmpty ? null : _name.text.trim(),
       notes: _note.text.trim().isEmpty ? null : _note.text.trim(),
+      before: DeliveryRows.where(address: _ships ? _address.text.trim() : null, pickup: widget.store.look.delivery),
+      totalLabel: _ships ? 'Productos' : null,
+      after: _ships ? DeliveryRows.fee(widget.store.look.deliveryFee, total, money: _money) : const [],
       closing: 'El negocio te confirma el precio final y la entrega.',
       stamp: const TicketStamp('POR CONFIRMAR', tone: AppTone.info),
     );
@@ -2456,7 +2653,7 @@ class _CartFormState extends State<_CartForm> {
       doc: doc,
       headline: 'Tu pedido',
       headlineTone: AppTone.info,
-      subline: CurrencyFormatter.formatIn(total, widget.store.currency),
+      subline: CurrencyFormatter.formatIn(total + _fee, widget.store.currency),
       text: text,
       primary: (label: 'Enviar pedido por WhatsApp', icon: Icons.chat_outlined, onTap: () => _sendWhatsApp(lines)),
     );
@@ -2586,46 +2783,41 @@ class _CartFormState extends State<_CartForm> {
             controller: _phone,
             keyboardType: TextInputType.phone,
             decoration: InputDecoration(
-              labelText: _coupon != null ? 'Tu celular (lo pide el cupón)' : 'Tu celular (recomendado)',
-              hintText: 'Para avisarte cuando esté listo',
-              errorText: _phoneMissing ? CouponText.error('coupon_phone_required') : null,
+              labelText: 'Tu celular',
+              helperText: 'Para avisarte cuando esté listo',
+              errorText: _phoneMissing
+                  ? (widget.store.currency == 'COP' ? 'Escribe tu celular con sus 10 números' : 'Escribe tu celular completo')
+                  : null,
             ),
             onChanged: (_) {
               if (_phoneMissing) setState(() => _phoneMissing = false);
             },
           ),
           const SizedBox(height: AppSpace.md),
+          if (widget.store.look.delivery) ..._deliveryFields(c),
           TextField(
             controller: _note,
             textCapitalization: TextCapitalization.sentences,
             maxLines: 2,
             minLines: 1,
-            decoration: const InputDecoration(labelText: 'Nota (opcional)', hintText: 'Ej.: dirección de entrega, forma de pago'),
+            decoration: InputDecoration(labelText: 'Nota (opcional)', hintText: widget.store.look.delivery ? 'Ej.: tocar el timbre' : 'Ej.: forma de pago, a qué hora pasas'),
           ),
           // Cupón de la tienda (0.16.0)
           _couponBox(c, subtotal),
+          if (_ships) _totals(c, count, total),
         ],
       );
       footer = [
         FilledButton.icon(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           onPressed: () {
-            if (_name.text.trim().isEmpty) {
-              setState(() => _nameMissing = true);
-              return;
-            }
-            // Con cupón el celular es obligatorio: se usa una vez por cliente
-            if (_coupon != null && _phone.text.replaceAll(RegExp(r'\D'), '').length < 7) {
-              setState(() => _phoneMissing = true);
-              return;
-            }
-            _showTicket(lines);
+            if (_checkData()) _showTicket(lines);
           },
           icon: const Icon(Icons.receipt_long_outlined),
-          label: Text(_sending ? 'Guardando tu pedido…' : 'Hacer el pedido · ${money(total)}'),
+          label: Text(_sending ? 'Guardando tu pedido…' : 'Hacer el pedido · ${money(total + _fee)}'),
         ),
         // Dónde recoger (0.16.9): la dirección del local
-        if (widget.store.shownAddress != null) ...[
+        if (widget.store.shownAddress != null && !_ships) ...[
           const SizedBox(height: AppSpace.sm),
           _CartNotice(icon: Icons.place_outlined, tone: AppTone.info, title: 'Para recoger', text: widget.store.shownAddress!),
         ],
@@ -2669,6 +2861,75 @@ class _CartFormState extends State<_CartForm> {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// «Tu pedido» fijo a la derecha en el computador (0.18.22): lo que lleva, el total y
+/// «Hacer el pedido», siempre a la vista mientras compra
+class _CartColumn extends StatelessWidget {
+  static const width = 360.0;
+
+  /// Desde este ancho de página cabe la columna sin apretar los productos
+  static const from = 1100.0;
+
+  final PublicStore store;
+  final List<CartLine> lines;
+  final void Function(CartLine, int) onChanged;
+  final VoidCallback onOrder;
+
+  const _CartColumn({required this.store, required this.lines, required this.onChanged, required this.onOrder});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    String money(num v) => CurrencyFormatter.formatIn(v, store.currency);
+    final units = lines.fold<int>(0, (s, l) => s + l.quantity);
+    return Material(
+      key: const ValueKey('cart-column'),
+      color: c.surface,
+      child: Container(
+        width: width,
+        padding: const EdgeInsets.all(AppSpace.lg),
+        decoration: BoxDecoration(border: Border(left: BorderSide(color: c.line))),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('Tu pedido', style: AppText.title(context))),
+                StatusPill('$units', tone: AppTone.neutral),
+              ],
+            ),
+            Expanded(
+              child: ListView(
+                children: [
+                  for (final l in lines)
+                    _CartItem(
+                      line: l,
+                      money: money,
+                      onMinus: () => onChanged(l, l.quantity - 1),
+                      onPlus: l.stock == null || l.quantity < l.stock! ? () => onChanged(l, l.quantity + 1) : null,
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpace.md),
+            Row(
+              children: [
+                Expanded(child: Text('Total', style: AppText.title(context))),
+                Text(money(lines.fold<double>(0, (s, l) => s + l.subtotal)), style: AppText.amount(context, size: AppText.sizeHeading)),
+              ],
+            ),
+            const SizedBox(height: AppSpace.md),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              onPressed: onOrder,
+              child: const Text('Hacer el pedido'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

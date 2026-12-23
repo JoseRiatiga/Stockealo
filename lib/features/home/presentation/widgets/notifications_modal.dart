@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../core/widgets/stocky_empty_state.dart';
-import '../../../sales/presentation/widgets/quotations_list_modal.dart';
 
 class NotificationsModal extends StatelessWidget {
   final Function(int tabIndex)? onNavigateToTab;
@@ -191,14 +190,11 @@ class NotificationsModal extends StatelessWidget {
     return InkWell(
       onTap: () {
         NotificationService.instance.markAsRead(notif.id);
-        final host = Navigator.of(context).context;
         Navigator.pop(context);
 
-        // Un pedido de la tienda abre Cotizaciones, donde está ese pedido (0.13.5)
-        final bizId = notif.data?['business_id'] as String?;
-        if (notif.type == NotificationType.order && bizId != null) {
-          onNavigateToTab?.call(AppPlace.ventas);
-          QuotationsListModal.show(host, businessId: bizId);
+        // Un pedido de la tienda abre «Pedidos de la tienda»; una reserva, la Agenda
+        if (notif.type == NotificationType.order) {
+          onNavigateToTab?.call(notif.data?['appointment_id'] != null ? AppPlace.servicios : AppPlace.pedidos);
           return;
         }
 

@@ -224,6 +224,9 @@ class CashShiftSale {
   final bool isPayment;
   final bool isReturn;
 
+  /// Una de sus líneas, para abrir el recibo (0.18.22); null en un abono
+  final String? saleId;
+
   const CashShiftSale({
     required this.id,
     required this.date,
@@ -233,6 +236,7 @@ class CashShiftSale {
     this.seller,
     this.isPayment = false,
     this.isReturn = false,
+    this.saleId,
   });
 
   /// Todo fiado: esa plata no entró a la caja
@@ -279,6 +283,10 @@ class CashSummary {
   /// Transferencias (ventas y abonos) por banco (0.18.12); «Sin banco» si no se dijo
   final Map<String, double> byBank;
 
+  /// Domicilios que el cliente le pagó al negocio, por medio (0.18.22). Son del
+  /// domiciliario: se muestran para que el medio cuadre, no suman a nada
+  final Map<String, double> deliveryFees;
+
   /// El desglose para mostrar: solo si al menos una transferencia dijo su banco.
   /// Del banco con más plata al de menos; «Sin banco» al final
   List<MapEntry<String, double>> get bankBreakdown {
@@ -304,6 +312,7 @@ class CashSummary {
     this.cashPurchases = 0,
     this.byMethod = const {},
     this.byBank = const {},
+    this.deliveryFees = const {},
   });
 
   double get tipsToDeliver => tipsIn - tipsOut;
@@ -335,6 +344,7 @@ class CashSummary {
         'exits': exits,
         'cash_purchases': cashPurchases,
         'by_method': byMethod,
+        if (deliveryFees.isNotEmpty) 'delivery_fees': deliveryFees,
         'expected': expected,
       };
 }

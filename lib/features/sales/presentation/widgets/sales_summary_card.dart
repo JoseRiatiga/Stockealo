@@ -35,6 +35,8 @@ class SalesSummaryCard extends StatelessWidget {
     final sold = (summary['sold'] as num?)?.toDouble() ?? total;
     final tipsTotal = tips.values.fold(0.0, (a, b) => a + b);
     final paymentsTotal = payments.values.fold(0.0, (a, b) => a + b);
+    // «Paga al recibir» sin cobrar (0.18.22): ya es venta, pero la plata no ha entrado
+    final toCollect = sales0[PaymentMethod.onDelivery] ?? 0;
     String methodsOf(Map<String, double> m) => m.keys.map(PaymentMethod.label).join(', ');
     // Siempre efectivo, transferencia y fiado; los demás solo si hubo
     const always = [PaymentMethod.cash, PaymentMethod.transfer, PaymentMethod.credit];
@@ -112,8 +114,10 @@ class SalesSummaryCard extends StatelessWidget {
           ),
           // Aparte, sin restar ni sumar al total (0.18.21): las propinas son de quien
           // atendió y un abono puede ser de un fiado de otro día
-          if (tipsTotal >= 0.5 || paymentsTotal >= 0.5) ...[
+          if (tipsTotal >= 0.5 || paymentsTotal >= 0.5 || toCollect >= 0.5) ...[
             Divider(height: AppSpace.xl, color: c.line),
+            if (toCollect >= 0.5)
+              _extra(context, 'Por cobrar al entregar', toCollect, 'Entra a la caja cuando lo marques «Entregado»'),
             if (tipsTotal >= 0.5)
               _extra(context, 'Propinas (${methodsOf(tips)})', tipsTotal, 'Ya están en su forma de pago; no suman a las ventas'),
             if (paymentsTotal >= 0.5)

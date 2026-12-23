@@ -249,4 +249,21 @@ void main() {
       expect((await db.query('services')).single['price'], 10000);
     });
   });
+
+  group('upgradeSchema v38 -> v39', () {
+    test('agrega el domicilio y la fecha de cobro, y sales_ok ya los ve', () async {
+      await db.execute('CREATE TABLE quotations (id TEXT PRIMARY KEY)');
+      await db.execute('CREATE TABLE sales (id TEXT PRIMARY KEY, total REAL, voided_at TEXT)');
+      await db.execute('CREATE VIEW sales_ok AS SELECT * FROM sales WHERE voided_at IS NULL');
+      await db.insert('sales', {'id': 's1', 'total': 1000});
+
+      await AppDatabase.upgradeSchema(db, 38, 39);
+      await expectLater(AppDatabase.upgradeSchema(db, 38, 39), completes);
+
+      final row = (await db.rawQuery('SELECT total, delivery_fee, paid_at FROM sales_ok')).single;
+      expect(row, {'total': 1000, 'delivery_fee': 0, 'paid_at': null});
+      final cols = (await db.rawQuery('PRAGMA table_info(quotations)')).map((c) => c['name']).toSet();
+      expect(cols, containsAll(['delivery_method', 'delivery_address', 'delivery_fee']));
+    });
+  });
 }

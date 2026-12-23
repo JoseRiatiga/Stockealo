@@ -23,7 +23,9 @@ import '../../../services/data/commissions_repository.dart';
 import '../../../services/data/services_repository.dart';
 import '../../../services/models/service_models.dart';
 import '../../data/cash_register_repository.dart';
+import '../../../sales/data/sales_repository.dart';
 import '../../../sales/models/payment_method.dart';
+import '../../../sales/presentation/widgets/digital_ticket_modal.dart';
 import '../../models/cash_session.dart';
 import '../widgets/open_cash.dart';
 import '../../../sales/presentation/widgets/sale_document.dart';
@@ -87,6 +89,8 @@ SaleDocument cashTicket(CashSession s, CashSummary sum, [List<String> servicesLi
       for (final e in sum.bankBreakdown) TicketRow('  ${e.key}', money(e.value)),
       if (sum.tipsIn > 0) TicketRow('Propinas en efectivo', money(sum.tipsIn)),
       for (final e in sum.tipsByMethod.entries) TicketRow(CashRegisterRepository.tipsLabel(e.key), money(e.value)),
+      // Del domiciliario, no del negocio (0.18.22)
+      for (final e in sum.deliveryFees.entries) TicketRow(CashRegisterRepository.deliveryFeesLabel(e.key), money(e.value)),
       if (sum.tipsOut > 0) TicketRow('Propinas entregadas', '-${money(sum.tipsOut)}'),
       if (sum.entries > 0) TicketRow('Entradas', money(sum.entries)),
       if (sum.exits > 0) TicketRow('Salidas', '-${money(sum.exits)}'),
@@ -500,12 +504,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
-  /// «BARBERÍA · Principal · Caja abierta · Jose»; la hora ya está en la barra de arriba
+  /// «Barbería · Principal · Caja abierta · Jose»; la hora ya está en la barra de arriba
   String _line() {
     final branches = BranchRepository.instance;
     final open = _open;
     return [
-      ((ActiveBusinessScope.of(context) ?? ActiveBusinessScope.read(context))?.name ?? 'Mi negocio').toUpperCase(),
+      ((ActiveBusinessScope.of(context) ?? ActiveBusinessScope.read(context))?.name ?? 'Mi negocio'),
       if (branches.hasBranches) branches.viewAll.value ? 'Todas las sedes' : branches.nameOf(BranchRepository.active),
       if (!branches.viewAll.value && !_loading)
         open == null ? 'Caja cerrada' : 'Caja abierta · ${PersonNames.display(open.openedBy)}',
@@ -857,7 +861,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     const cashCodes = {PaymentMethod.cash, 'ABONO_EFECTIVO', PaymentMethod.credit};
     final others = [for (final e in s.byMethod.entries) if (!cashCodes.contains(e.key) && e.value.abs() >= 0.5) e];
     final credit = s.byMethod[PaymentMethod.credit] ?? 0;
-    if (others.isEmpty && credit.abs() < 0.5 && s.tipsByMethod.isEmpty) return null;
+    if (others.isEmpty && credit.abs() < 0.5 && s.tipsByMethod.isEmpty && s.deliveryFees.isEmpty) return null;
     return _card(
       children: [
         Text('Cobrado por otros medios', style: AppText.title(context)),
@@ -868,6 +872,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
           for (final e in others) _row(CashRegisterRepository.methodLabel(e.key), e.value),
         // Propinas por Nequi o transferencia (0.18.21): para que el medio cuadre; no son venta
         for (final e in s.tipsByMethod.entries) _row(CashRegisterRepository.tipsLabel(e.key), e.value),
+        // Domicilios que el cliente le pagó al negocio (0.18.22): para que el medio cuadre
+        if (s.deliveryFees.isNotEmpty) ...[
+          for (final e in s.deliveryFees.entries) _row(CashRegisterRepository.deliveryFeesLabel(e.key), e.value),
+          Text('Son del domiciliario: no cuentan como venta ni en el efectivo esperado.', style: AppText.caption(context, color: c.inkMuted)),
+        ],
         // Transferencias por banco (0.18.12)
         if (s.bankBreakdown.isNotEmpty) ...[
           const SizedBox(height: AppSpace.sm),
@@ -1047,7 +1056,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final what = [if (kind != null) kind, if (s.title.isNotEmpty) s.title].join(' · ');
     final seller = s.seller == null ? '' : PersonNames.display(s.seller);
     final detail = [s.methodLabel, if (seller.isNotEmpty) seller].join(' · ');
-    return Padding(
+    // Al tocarla se ve su recibo (0.18.22). Con arqueo ciego no: el recibo trae el valor
+    final canOpen = s.saleId != null && !_blind;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      onTap: canOpen ? () => _openReceipt(s) : null,
+      child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
@@ -1074,7 +1088,20 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             ),
         ],
       ),
+      ),
     );
+  }
+
+  /// El recibo de una venta o devolución del turno
+  Future<void> _openReceipt(CashShiftSale s) async {
+    final sale = await SalesRepository.instance.getSaleById(s.saleId!);
+    if (sale == null || !mounted) return;
+    final lines = [
+      for (final l in await SalesRepository.instance.linesOf(sale))
+        if (l.isReturn == s.isReturn && !l.isVoided && (!s.isReturn || l.date == sale.date)) l,
+    ];
+    if (!mounted) return;
+    await DigitalTicketModal.show(context, salesList: lines.isEmpty ? [sale] : lines);
   }
 
   /// Movimientos anulados y sus anulaciones (0.16.4)
@@ -1204,9 +1231,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   children: [
                     Text(toBeginningOfSentenceCase(DateFormat("EEEE d MMM, h:mm a", 'es_CO').format(s.closedAt!)),
                         style: AppText.body(context, weight: FontWeight.w600)),
+                    // Quién abrió y quién cerró (0.18.22)
+                    Text(
+                      [
+                        if (PersonNames.display(s.openedBy).isNotEmpty) 'Abrió ${PersonNames.display(s.openedBy)}',
+                        if (PersonNames.display(s.closedBy).isNotEmpty) 'Cerró ${PersonNames.display(s.closedBy)}',
+                      ].join(' · '),
+                      style: AppText.small(context),
+                    ),
                     Text(
                       '${_blind ? '' : 'Esperado ${CurrencyFormatter.format(s.expectedAmount ?? 0)} · '}Contado ${CurrencyFormatter.format(s.countedAmount ?? 0)}'
-                      '${s.closedBy != null ? ' · ${PersonNames.display(s.closedBy)}' : ''}${s.notes != null ? '\n${s.notes}' : ''}',
+                      '${s.notes != null ? '\n${s.notes}' : ''}',
                       style: AppText.small(context),
                     ),
                   ],

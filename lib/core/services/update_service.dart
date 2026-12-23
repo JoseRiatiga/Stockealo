@@ -98,18 +98,9 @@ class UpdateService {
       final publishedAt = data['published_at'] as String?;
 
       // Buscar el archivo APK adjunto en la lista de assets
-      final assets = data['assets'] as List<dynamic>? ?? [];
-      String? apkUrl;
-      int? apkSize;
-
-      for (final asset in assets) {
-        final name = (asset['name'] as String? ?? '').toLowerCase();
-        if (name.endsWith('.apk')) {
-          apkUrl = asset['browser_download_url'] as String?;
-          apkSize = asset['size'] as int?;
-          break;
-        }
-      }
+      final apk = apkFor(data['assets'] as List<dynamic>? ?? [], Platform.version);
+      final apkUrl = apk?['browser_download_url'] as String?;
+      final apkSize = apk?['size'] as int?;
 
       final isGreater = isVersionGreater(tagName, currentVer);
 
@@ -131,6 +122,26 @@ class UpdateService {
         errorMessage: 'Sin conexión para verificar actualizaciones',
       );
     }
+  }
+
+  /// El APK que le sirve a este celular (0.18.22): el de su procesador si lo hay, y si no,
+  /// el general (`Stockealo.apk`). Nunca uno hecho para otro procesador, que no instala.
+  /// [platform] es `Platform.version`, que termina en «on "android_arm64"».
+  @visibleForTesting
+  static Map<String, dynamic>? apkFor(List<dynamic> assets, String platform) {
+    const byChip = {
+      'android_arm64': 'arm64-v8a',
+      'android_arm"': 'armeabi-v7a',
+      'android_x64': 'x86_64',
+    };
+    final apks = [
+      for (final a in assets)
+        if (a is Map<String, dynamic> && '${a['name']}'.toLowerCase().endsWith('.apk')) a,
+    ];
+    bool has(Map<String, dynamic> a, String abi) => '${a['name']}'.toLowerCase().contains(abi);
+    final mine = byChip.entries.where((e) => platform.contains(e.key)).map((e) => e.value).firstOrNull;
+    return (mine == null ? null : apks.where((a) => has(a, mine)).firstOrNull) ??
+        apks.where((a) => !byChip.values.any((abi) => has(a, abi))).firstOrNull;
   }
 
   /// Compara dos versiones semánticas (ej: "1.0.1" con "1.0.0")

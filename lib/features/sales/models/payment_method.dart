@@ -15,6 +15,14 @@ abstract final class PaymentMethod {
   /// (0.16.8, #19): esa parte se suma a la deuda del cliente
   static const mixed = 'MIXTO';
 
+  /// «Paga al recibir» (0.18.22): pedido que se cobra al entregarlo. Es venta del día en
+  /// que se vende, pero no entra a la caja hasta que se marca «Entregado» y se dice cómo
+  /// pagó. Solo en pedidos por entregar; no es fiado ni toca la deuda del cliente
+  static const onDelivery = 'PAGA AL RECIBIR';
+
+  /// Con lo que se puede cobrar un pedido, ya o al entregarlo
+  static const forOrders = [cash, nequi, transfer, card];
+
   /// En el orden en que se ofrecen al cobrar
   static const forSale = [cash, nequi, transfer, card, credit, mixed];
 
@@ -37,6 +45,7 @@ abstract final class PaymentMethod {
         transfer => 'Transferencia',
         card => 'Tarjeta',
         credit => 'Fiado',
+        onDelivery => 'Paga al recibir',
         mixed => 'Mixto',
         final other => other[0] + other.substring(1).toLowerCase(),
       };
@@ -48,6 +57,7 @@ abstract final class PaymentMethod {
         transfer => 'por transferencia',
         card => 'con tarjeta',
         credit => 'fiado',
+        onDelivery => 'por cobrar al entregar',
         mixed => 'en pago mixto',
         final other => other.toLowerCase(),
       };
@@ -57,6 +67,7 @@ abstract final class PaymentMethod {
         transfer => Icons.account_balance_outlined,
         card => Icons.credit_card_outlined,
         credit => Icons.assignment_outlined,
+        onDelivery => Icons.local_shipping_outlined,
         mixed => Icons.call_split_outlined,
         _ => Icons.payments_outlined,
       };

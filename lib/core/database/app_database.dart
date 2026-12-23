@@ -18,7 +18,7 @@ const String _ownerAuthIdKey = 'db_owner_auth_id';
 const String _ownerEmailKey = 'db_owner_email';
 
 class AppDatabase {
-  static const int _schemaVersion = 38;
+  static const int _schemaVersion = 39;
 
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -596,6 +596,17 @@ class AppDatabase {
     if (oldVersion < 36 && newVersion >= 36) await transferAlertsBranchesV36(db);
     if (oldVersion < 37 && newVersion >= 37) await servicesBranchesV37(db);
     if (oldVersion < 38 && newVersion >= 38) await cashCloseDaysV38(db);
+    if (oldVersion < 39 && newVersion >= 39) await deliveriesV39(db);
+  }
+
+  /// 0.18.22, domicilios: cómo se entrega el pedido de la tienda, el costo del domicilio
+  /// (del domiciliario, no suma en ventas) y cuándo se cobró un «Paga al recibir»
+  static Future<void> deliveriesV39(Database db) async {
+    await _addColumnIfMissing(db, 'quotations', 'delivery_method', 'TEXT');
+    await _addColumnIfMissing(db, 'quotations', 'delivery_address', 'TEXT');
+    await _addColumnIfMissing(db, 'quotations', 'delivery_fee', 'REAL');
+    await _addColumnIfMissing(db, 'sales', 'delivery_fee', 'REAL NOT NULL DEFAULT 0');
+    await _addColumnIfMissing(db, 'sales', 'paid_at', 'TEXT');
   }
 
   /// 0.18.16: cada cuántos días cierra la caja el negocio (1 = cada día, 7 = cada semana)
@@ -1234,6 +1245,7 @@ class AppDatabase {
     await transferAlertsBranchesV36(db);
     await servicesBranchesV37(db);
     await cashCloseDaysV38(db);
+    await deliveriesV39(db);
 
     // NOTA: NO se inserta ninguna empresa ni categoría por defecto.
     // El usuario crea todo desde cero.

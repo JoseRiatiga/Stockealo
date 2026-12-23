@@ -237,12 +237,16 @@ void main() {
         final c = VariantEditorController()..setSizes(['S', 'M']);
         c.addColorTo('S', VariantColor('Azul oscuro con rayas blancas', hex: '#1F2F5A'));
         c.addColorTo('M', VariantColor('Negro', hex: '#111111', imageUrl: 'https://x.co/negro.jpg'));
+        c.addColorTo('S', VariantColor('Negro', hex: '#111111', imageUrl: 'https://x.co/negro.jpg'));
         await tester.pumpWidget(MaterialApp(
           theme: AppTheme.build(Brightness.light),
           home: Scaffold(body: SingleChildScrollView(child: VariantEditor(controller: c, businessId: 'b1', productId: 'p1'))),
         ));
         await tester.pump();
         expect(find.text('Fotos por color'), findsOneWidget);
+        // En qué tallas está cada color (0.18.22)
+        expect(find.text('talla S'), findsOneWidget, reason: 'el azul');
+        expect(find.text('tallas S y M'), findsOneWidget, reason: 'el negro');
         expect(find.text('Subir foto'), findsOneWidget, reason: 'el azul no tiene foto');
         expect(find.text('Cambiar'), findsOneWidget, reason: 'el negro ya tiene');
         expect(find.byTooltip('Quitar la foto de Negro'), findsOneWidget);
@@ -298,7 +302,7 @@ void main() {
       // El "+ Color" de la talla M es el segundo
       await tester.tap(find.text('Color').at(1));
       await tester.pumpAndSettle();
-      expect(find.text('Agregar color a la talla m'), findsOneWidget);
+      expect(find.text('Agregar color a la Talla M'), findsOneWidget);
       expect(find.text('Ya usados'), findsOneWidget);
       await tester.tap(find.widgetWithText(ActionChip, 'Rojo'));
       await tester.pumpAndSettle();

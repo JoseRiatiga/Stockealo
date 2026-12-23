@@ -320,22 +320,6 @@ actions: [
           ),
           if (canEdit)
             IconButton(
-              icon: const Icon(Icons.edit_outlined),
-              tooltip: 'Editar',
-              onPressed: () async {
-                final updated = await AppPane.push<bool>(context,
-                  MaterialPageRoute(
-                    builder: (_) => ProductFormScreen(
-                      productToEdit: _product,
-                      businessId: _product.businessId,
-                    ),
-                  ),
-                );
-                if (updated == true) _refreshProduct();
-              },
-            ),
-          if (canEdit)
-            IconButton(
               icon: const Icon(Icons.delete_outline_outlined),
               tooltip: 'Eliminar',
               onPressed: _confirmDelete,
@@ -439,7 +423,32 @@ actions: [
     );
   }
 
-  Widget _buildPhotoCard() {
+  Future<void> _edit() async {
+    final updated = await AppPane.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => ProductFormScreen(productToEdit: _product, businessId: _product.businessId)),
+    );
+    if (updated == true) _refreshProduct();
+  }
+
+  /// La foto y, debajo, «Editar producto» en grande (0.18.22): antes era un lápiz arriba
+  Widget _buildPhotoCard() => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildPhoto(),
+          if (canEdit) ...[
+            const SizedBox(height: AppSpace.md),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              onPressed: _edit,
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Editar producto'),
+            ),
+          ],
+        ],
+      );
+
+  Widget _buildPhoto() {
     return _card(
       padding: const EdgeInsets.all(AppSpace.sm),
       child: ClipRRect(
@@ -502,19 +511,22 @@ actions: [
   Widget _buildQuickActionsCard() {
     final branches = BranchRepository.instance;
     final canTransfer = branches.openBranches.isNotEmpty && branches.activeUsable && TransfersScreen.canSend() && _product.stock > 0;
+    if (_withVariants && !canTransfer && _inTransit.isEmpty) return const SizedBox.shrink();
     return _card(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          OutlinedButton.icon(
-            onPressed: _showAdjustStockDialog,
-            icon: const Icon(Icons.tune_outlined, size: 17),
-            label: const Text('Ajustar stock físico'),
-          ),
+          // Con tallas o colores se ajusta en «Tallas y colores» (0.18.22)
+          if (!_withVariants)
+            OutlinedButton.icon(
+              onPressed: _showAdjustStockDialog,
+              icon: const Icon(Icons.tune_outlined, size: 17),
+              label: const Text('Ajustar stock físico'),
+            ),
           // Traslados entre sedes (0.18.5)
           if (canTransfer) ...[
-            const SizedBox(height: AppSpace.sm),
+            if (!_withVariants) const SizedBox(height: AppSpace.sm),
             OutlinedButton.icon(
               onPressed: _sendToBranch,
               icon: const Icon(Icons.swap_horiz_outlined, size: 17),

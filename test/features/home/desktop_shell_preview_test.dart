@@ -93,10 +93,11 @@ void main() {
       ));
       await tester.pumpAndSettle();
       // El menú sigue el día, agrupado
-      for (final label in ['Inicio', 'Vender', 'Ventas', 'Caja', 'Servicios', 'Stock', 'Clientes y proveedores', 'Tienda en línea', 'Reportes', 'Ajustes']) {
+      for (final label in ['Inicio', 'Vender', 'Ventas', 'Pedidos de la tienda', 'Caja', 'Servicios', 'Stock', 'Clientes y proveedores', 'Tienda en línea', 'Ajustes']) {
         expect(find.text(label), findsWidgets, reason: label);
       }
       expect(find.text('DÍA A DÍA'), findsOneWidget);
+      _expectWhole(tester, 'Pedidos de la tienda');
       expect(find.text('Nueva venta'), findsOneWidget);
       expect(find.text('Tienda Olinda'), findsOneWidget);
       // 0.16.3: el nombre y el buscador se leen enteros
@@ -108,6 +109,9 @@ void main() {
       _expectWhole(tester, 'Clientes y proveedores');
       expect(tester.takeException(), isNull);
       await _save(tester, key, 'computador_${brightness.name}');
+      // «Reportes» va de último: con «Pedidos de la tienda» (0.18.22) se llega bajando el menú
+      await tester.scrollUntilVisible(find.text('Reportes'), 80, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Reportes'), findsOneWidget);
     });
 
     testWidgets('celular: encabezado compacto y menú ☰ (${brightness.name})', (tester) async {

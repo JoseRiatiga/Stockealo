@@ -28,7 +28,6 @@ import '../widgets/digital_ticket_modal.dart';
 import '../../../../core/codes/code_reader.dart';
 import '../../../../core/services/sync_queue.dart';
 import '../widgets/deliveries.dart';
-import '../../../store/data/store_orders_repository.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../team/presentation/widgets/authorization_gate.dart';
@@ -77,10 +76,6 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
   /// Ventas hechas sin conexión que todavía no suben a la nube
   Set<String> _pendingIds = const {};
 
-  void _onUnseen() {
-    if (mounted) setState(() {});
-  }
-
   Future<void> _refreshPending() async {
     final ids = await SyncQueue.instance.pendingIds('upsert_sale');
     if (mounted && !setEquals(ids, _pendingIds)) setState(() => _pendingIds = ids);
@@ -120,8 +115,6 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
     DataEvents.instance.salesVersion.addListener(_onRemoteSales);
     // Cuando sube lo hecho sin conexión, se quita «Pendiente de subir»
     SyncQueue.instance.status.addListener(_refreshPending);
-    // Pedidos de la tienda sin ver: el número de Cotizaciones
-    StoreOrdersRepository.instance.unseen.addListener(_onUnseen);
     _loadSales();
     _syncSilently();
   }
@@ -171,7 +164,6 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
     NotificationService.instance.remoteSalesVersion.removeListener(_onRemoteSales);
     DataEvents.instance.salesVersion.removeListener(_onRemoteSales);
     SyncQueue.instance.status.removeListener(_refreshPending);
-    StoreOrdersRepository.instance.unseen.removeListener(_onUnseen);
     _scrollController.dispose();
     super.dispose();
   }
@@ -242,6 +234,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
           final how = switch (refund) {
             PaymentMethod.cash => 'Le devuelves $money en efectivo: sale de la caja.',
             PaymentMethod.credit => 'Su deuda baja $money.',
+            // Todavía no ha entrado plata (0.18.22)
+            PaymentMethod.onDelivery => 'Todavía no ha pagado: al entregar se cobran $money menos.',
             _ => 'Le devuelves $money ${PaymentMethod.phrase(refund)}.',
           };
           return Column(
@@ -516,9 +510,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
                         QuickAccessItem(
                           icon: Icons.request_quote_outlined,
                           label: 'Cotizaciones',
-                          caption: 'Pedidos y proformas',
+                          caption: 'Las que haces tú',
                           onTap: _openQuotations,
-                          badge: StoreOrdersRepository.instance.unseen.value,
                         ),
                         // Lo cobrado que falta entregar (0.13.4)
                         QuickAccessItem(

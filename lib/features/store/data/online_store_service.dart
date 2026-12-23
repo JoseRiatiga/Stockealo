@@ -292,6 +292,17 @@ class StoreLook {
   final double? lat;
   final double? lng;
 
+  /// «Hago domicilios» (0.18.22): apagado, la tienda es solo para recoger en el local
+  final bool delivery;
+
+  /// Costo fijo del domicilio; null = se acuerda por WhatsApp
+  final double? deliveryFee;
+
+  /// Nota para el cliente («Solo en el barrio»)
+  final String? deliveryNote;
+
+  static const maxDeliveryNote = 120;
+
   bool get hasLocation => lat != null && lng != null;
 
   /// Latitud y longitud con sentido (no 0,0 ni fuera del mundo)
@@ -310,6 +321,9 @@ class StoreLook {
     this.address = true,
     this.lat,
     this.lng,
+    this.delivery = false,
+    this.deliveryFee,
+    this.deliveryNote,
   });
 
   static const maxHashtags = 10;
@@ -345,6 +359,8 @@ class StoreLook {
     if (raw is! Map) return none;
     final accent = '${raw['accent'] ?? ''}';
     final payment = '${raw['payment'] ?? ''}'.trim();
+    final fee = _num(raw['delivery_fee']);
+    final deliveryNote = '${raw['delivery_note'] ?? ''}'.trim();
     return StoreLook(
       accent: RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(accent) ? accent.toUpperCase() : null,
       dark: raw['dark'] == true,
@@ -355,6 +371,9 @@ class StoreLook {
       schedule: StoreSchedule.fromJson(raw['schedule']),
       payment: payment.isEmpty ? null : payment,
       adult: raw['adult'] == true,
+      delivery: raw['delivery'] == true,
+      deliveryFee: fee == null || fee < 0 ? null : fee,
+      deliveryNote: deliveryNote.isEmpty ? null : deliveryNote,
       icons: raw['icons'] != false,
       address: raw['address'] != false,
       lat: validLocation(_num(raw['lat']), _num(raw['lng'])) ? _num(raw['lat']) : null,
@@ -382,11 +401,15 @@ class StoreLook {
         // mapa. Una app vieja no los manda y la nube conserva la ubicación que había.
         'lat': hasLocation ? lat : null,
         'lng': hasLocation ? lng : null,
+        'delivery': delivery,
+        'delivery_fee': deliveryFee,
+        'delivery_note': deliveryNote,
       };
 
   StoreLook copyWith({String? accent, bool clearAccent = false, bool? dark, List<String>? featured, StoreSchedule? schedule,
           bool clearSchedule = false, String? payment, bool clearPayment = false, bool? adult, List<String>? hashtags, bool? icons, bool? address,
-          double? lat, double? lng, bool clearLocation = false}) =>
+          double? lat, double? lng, bool clearLocation = false, bool? delivery,
+          ({double? fee, String? note})? deliveryTerms}) =>
       StoreLook(
         accent: clearAccent ? null : accent ?? this.accent,
         dark: dark ?? this.dark,
@@ -399,6 +422,9 @@ class StoreLook {
         address: address ?? this.address,
         lat: clearLocation ? null : lat ?? this.lat,
         lng: clearLocation ? null : lng ?? this.lng,
+        delivery: delivery ?? this.delivery,
+        deliveryFee: deliveryTerms == null ? deliveryFee : deliveryTerms.fee,
+        deliveryNote: deliveryTerms == null ? deliveryNote : deliveryTerms.note,
       );
 }
 
@@ -1083,15 +1109,24 @@ class OnlineStoreService {
     String? coupon,
     String Function(num)? money,
     String? branchId,
+
+    /// Cómo lo quiere (0.18.22): 'RECOGE' o 'ENVIO' con su dirección. El costo del
+    /// domicilio lo pone la nube.
+    String? deliveryMethod,
+    String? deliveryAddress,
   }) async {
     final client = _client;
     if (client == null) return (code: null, error: null, blocked: false);
     try {
-      final data = await client.rpc('create_store_order', params: {
+      final address = deliveryAddress?.trim() ?? '';
+      Map<String, dynamic> params({required bool delivery}) => {
         'p_slug': slug,
         'p_customer_name': customerName.trim(),
         'p_customer_phone': customerPhone?.trim(),
-        'p_note': note?.trim(),
+        // Sin los datos de entrega, la dirección va en la nota para que no se pierda
+        'p_note': delivery || address.isEmpty ? note?.trim() : ['Envío: $address', note?.trim() ?? ''].where((t) => t.isNotEmpty).join(' · '),
+        if (delivery && deliveryMethod != null) 'p_delivery_method': deliveryMethod,
+        if (delivery && address.isNotEmpty) 'p_delivery_address': address,
         'p_lines': [
           for (final l in lines)
             {
@@ -1108,10 +1143,20 @@ class OnlineStoreService {
         if (coupon != null && coupon.isNotEmpty) 'p_coupon': CouponText.normalize(coupon),
         // Solo con sedes (0.18.3): la nube vieja no conoce este dato
         if (branchId != null) 'p_branch_id': branchId,
-      });
+      };
+      Object? data;
+      try {
+        data = await client.rpc('create_store_order', params: params(delivery: true));
+      } on PostgrestException catch (e) {
+        // La nube todavía no conoce los datos de entrega: el pedido entra igual
+        if (e.code != 'PGRST202' || deliveryMethod == null) rethrow;
+        data = await client.rpc('create_store_order', params: params(delivery: false));
+      }
       return (code: (data as Map)['code'] as String?, error: null, blocked: false);
     } on PostgrestException catch (e) {
       if (e.message.contains('coupon_')) return (code: null, error: CouponText.error(e.message, money: money), blocked: false);
+      final delivery = deliveryError(e.message);
+      if (delivery != null) return (code: null, error: delivery, blocked: true);
       // Muchos pedidos seguidos o productos que ya no están (0.18.14)
       if (e.message.contains('too_many_attempts')) {
         return (code: null, error: 'Ya hiciste varios pedidos seguidos. Inténtalo más tarde o escríbele al negocio.', blocked: true);
@@ -1191,6 +1236,14 @@ class OnlineStoreService {
     await client.rpc('delete_my_store_coupon', params: {'p_business_id': businessId, 'p_id': id});
   }
 
+  /// Lo que falta para entregar el pedido, según la nube; null si es otra cosa (0.18.22)
+  static String? deliveryError(String message) {
+    if (message.contains('phone_required')) return 'Escribe tu celular completo para avisarte cuando esté listo.';
+    if (message.contains('address_required')) return 'Escribe la dirección para llevarte el pedido.';
+    if (message.contains('delivery_off')) return 'La tienda ya no está haciendo domicilios. Elige «Recoger» o escríbele al negocio.';
+    return null;
+  }
+
   static String orderMessage({
     required String businessName,
     required List<CartLine> lines,
@@ -1205,6 +1258,13 @@ class OnlineStoreService {
     /// Cupón aplicado y su descuento (0.16.0)
     String? couponCode,
     double discount = 0,
+
+    /// Entrega (0.18.22): null = la tienda no hace domicilios y no se menciona
+    bool? shipping,
+    String? address,
+
+    /// Costo del domicilio; null = se acuerda por WhatsApp
+    double? deliveryFee,
   }) {
     String money(num v) => CurrencyFormatter.formatIn(v, currency);
     final subtotal = lines.fold<double>(0, (s, l) => s + l.subtotal);
@@ -1218,7 +1278,15 @@ class OnlineStoreService {
       for (final l in lines) '• ${l.quantity} × ${l.name} — ${money(l.subtotal)}',
       '',
       if (couponCode != null && discount > 0) ...['Subtotal: ${money(subtotal)}', 'Cupón $couponCode: −${money(discount)}'],
-      'Total: ${money(total)}',
+      if (shipping == true) ...[
+        'Productos: ${money(total)}',
+        'Domicilio: ${deliveryFee == null ? 'lo acordamos por aquí' : (deliveryFee == 0 ? 'gratis' : money(deliveryFee))}',
+        'Total: ${money(total + (deliveryFee ?? 0))}${deliveryFee == null ? ' más el domicilio' : ''}',
+        'Envío a: ${address?.trim() ?? ''}',
+      ] else ...[
+        'Total: ${money(total)}',
+        if (shipping == false) 'Lo recojo en el local',
+      ],
       if (name.isNotEmpty) 'A nombre de: $name',
       if (cel.isNotEmpty) 'Celular: $cel',
       if (extra.isNotEmpty) 'Nota: $extra',

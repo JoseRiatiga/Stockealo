@@ -1,5 +1,5 @@
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../../../core/utils/whatsapp_share.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -34,7 +34,8 @@ abstract final class DailyClose {
       '*Cierre del día · ${business.name}*',
       toBeginningOfSentenceCase(DateFormat("EEEE d 'de' MMMM", 'es_CO').format(d)),
       '',
-      if (count == 0)
+      // Con solo una devolución no hubo ventas, pero la plata que salió se cuenta (0.18.22)
+      if (count == 0 && total == 0)
         'Hoy no hubo ventas.'
       else ...[
         'Ventas: $count por ${money(total)}',
@@ -53,6 +54,6 @@ abstract final class DailyClose {
   /// Abre WhatsApp con el cierre escrito; la persona elige a quién mandarlo
   static Future<bool> send(Business business) async {
     final message = await text(business);
-    return launchUrl(Uri.parse('https://wa.me/?text=${Uri.encodeComponent(message)}'), mode: LaunchMode.externalApplication);
+    return shareByWhatsApp(message);
   }
 }

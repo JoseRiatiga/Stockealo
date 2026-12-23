@@ -176,7 +176,7 @@ class PhoneAlertsService {
       await _plugin.show(
         id.hashCode & 0x7fffffff,
         'Nuevo pedido $code${name == null || name.isEmpty ? '' : ' de $name'}',
-        '$total · Ábrelo en Ventas › Cotizaciones',
+        '$total · Ábrelo en Pedidos de la tienda',
         const NotificationDetails(android: _ordersChannel),
       );
     } catch (e) {

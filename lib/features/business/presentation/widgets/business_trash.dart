@@ -26,7 +26,7 @@ class BusinessTrash {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (dialogCtx, setDialogState) {
-            final isMatch = typedController.text.trim() == biz.name.trim();
+            final isMatch = nameMatches(typedController.text, biz.name);
             return AppDialog(
 icon: Icons.warning_amber_outlined,
 tone: AppTone.danger,
@@ -48,7 +48,7 @@ content: Column(
                   ],
                   const SizedBox(height: 16),
                   Text(
-                    'Para confirmar, escribe exactamente el nombre del negocio:',
+                    'Para confirmar, escribe el nombre del negocio:',
                     style: TextStyle(
                       fontSize: AppText.sizeCaption,
                       fontWeight: FontWeight.bold,
@@ -472,6 +472,8 @@ actions: [
                         if (dialogCtx.mounted) {
                           Navigator.pop(dialogCtx);
                         }
+                        // Ya no hay nada que ver: la papelera se cierra sola (0.18.22)
+                        if (trashCtx.mounted) Navigator.pop(trashCtx);
 
                         AppToast.showWith(messenger, message: 'Papelera vaciada por completo.', type: ToastType.error);
                       }
@@ -492,6 +494,9 @@ actions: [
     );
   }
 
+  /// El nombre escrito para confirmar, sin importar mayúsculas (0.18.22)
+  static bool nameMatches(String typed, String name) => typed.trim().toLowerCase() == name.trim().toLowerCase();
+
   static Future<void> _permanentDelete(
     BuildContext context,
     Future<void> Function() onChanged,
@@ -510,7 +515,7 @@ actions: [
       context: trashCtx,
       builder: (dialogCtx) => StatefulBuilder(
         builder: (context, setDialogState) {
-          final isNameMatch = nameController.text.trim() == biz.name.trim();
+          final isNameMatch = nameMatches(nameController.text, biz.name);
           final canSubmit = isNameMatch && passwordController.text.length >= 6 && !isDeleting;
 
           return AppDialog(
@@ -540,7 +545,7 @@ content: SingleChildScrollView(
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    '1. Escribe el nombre exacto del negocio:',
+                    '1. Escribe el nombre del negocio:',
                     style: TextStyle(
                       fontSize: AppText.sizeCaption,
                       fontWeight: FontWeight.bold,

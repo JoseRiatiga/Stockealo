@@ -4,7 +4,7 @@ import '../../../core/permissions/permissions.dart';
 /// Los lugares de la app: UNA lista para el menú del computador, el menú del
 /// celular (☰), los títulos del encabezado, el buscador, los accesos rápidos,
 /// Stocky y los avisos. El menú sigue el día del negocio (re-diseño 0.13.0,
-/// docs/plan-rediseno.md): Inicio · Vender · Ventas · Caja · Servicios ·
+/// docs/plan-rediseno.md): Inicio · Vender · Ventas · Pedidos · Caja · Servicios ·
 /// Productos · Stock · Clientes y proveedores · Tienda · Reportes · Ajustes.
 ///
 /// Los números 0 a 5 son los de antes y significan lo mismo (Stocky, los avisos
@@ -53,6 +53,7 @@ class AppPlace {
   static const int stock = 8;
   static const int personas = 9;
   static const int tienda = 10;
+  static const int pedidos = 11;
 
   static const String groupDay = 'Día a día';
   static const String groupInventory = 'Inventario';
@@ -63,6 +64,14 @@ class AppPlace {
     AppPlace(id: inicio, label: 'Inicio', icon: Icons.space_dashboard_outlined, group: groupDay, subtitle: 'Resumen del día'),
     AppPlace(id: vender, label: 'Vender', icon: Icons.shopping_cart_outlined, group: groupDay, subtitle: 'Toca o escanea, cobra y sigue'),
     AppPlace(id: ventas, label: 'Ventas', icon: Icons.receipt_long_outlined, group: groupDay, subtitle: 'Lo vendido y las cotizaciones'),
+    AppPlace(
+      id: pedidos,
+      label: 'Pedidos de la tienda',
+      icon: Icons.shopping_bag_outlined,
+      group: groupDay,
+      subtitle: 'Lo que piden en tu tienda en línea',
+      perm: Perm.quotations,
+    ),
     AppPlace(id: caja, label: 'Caja', icon: Icons.point_of_sale_outlined, group: groupDay, subtitle: 'Abrir, movimientos y cierre'),
     AppPlace(
       id: servicios,

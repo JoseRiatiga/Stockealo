@@ -110,10 +110,10 @@ void main() {
     await tester.tap(find.byTooltip('Agregar').first);
     await tester.pumpAndSettle();
     expect(find.byTooltip('Quitar uno'), findsOneWidget);
-    expect(find.textContaining('Ver pedido · 1'), findsOneWidget);
+    expect(find.text('Ver mi pedido'), findsOneWidget);
     await tester.tap(find.byTooltip('Quitar uno'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Ver pedido'), findsNothing);
+    expect(find.text('Ver mi pedido'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -144,7 +144,7 @@ void main() {
     await _pump(tester, _store(StoreTemplate.market, look: const StoreLook(schedule: _never, payment: 'Nequi 300 123 4567')));
     await tester.tap(find.byTooltip('Agregar').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('Ver pedido'));
+    await tester.tap(find.text('Ver mi pedido'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
@@ -152,6 +152,7 @@ void main() {
     expect(find.text('Cómo pagar'), findsOneWidget);
     expect(find.text('Nequi 300 123 4567'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, 'Tu nombre'), 'Ana');
+    await tester.enterText(find.widgetWithText(TextField, 'Tu celular'), '3001234567');
     await tester.tap(find.textContaining('Hacer el pedido ·'));
     await tester.pumpAndSettle();
     expect(find.text('POR CONFIRMAR'), findsOneWidget);

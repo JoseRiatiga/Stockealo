@@ -52,6 +52,12 @@ const kAppFunctions = <AppFunction>[
       keywords: ['cliente', 'fiado', 'deuda', 'abono', 'debe']),
   AppFunction(id: 'quotes', title: 'Cotizaciones', where: 'Ventas › Cotizaciones', tab: 2, icon: Icons.request_quote_outlined,
       keywords: ['cotizacion', 'proforma', 'presupuesto']),
+  // Pedidos de la tienda en línea, en su propio lugar (0.18.22)
+  AppFunction(id: 'store_orders', title: 'Pedidos de la tienda', where: 'Pedidos de la tienda', tab: 11,
+      icon: Icons.shopping_bag_outlined, keywords: ['pedido', 'pedidos', 'tienda', 'domicilio', 'online', 'encargo'],
+      perm: Perm.quotations),
+  AppFunction(id: 'deliveries', title: 'Por entregar', where: 'Ventas › Por entregar', tab: 2, icon: Icons.local_shipping_outlined,
+      keywords: ['entregar', 'entrega', 'domicilio', 'domiciliario', 'envio', 'recoge', 'paga al recibir']),
   AppFunction(id: 'cash', title: 'Caja', where: 'Caja', tab: 7, icon: Icons.point_of_sale_outlined,
       keywords: ['caja', 'arqueo', 'efectivo', 'cierre', 'base', 'turno', 'abrir caja']),
   AppFunction(id: 'close_cash', title: 'Cerrar caja', where: 'Caja › Cerrar caja', tab: 7, icon: Icons.lock_clock_outlined,

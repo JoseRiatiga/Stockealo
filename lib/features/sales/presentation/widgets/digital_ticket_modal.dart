@@ -47,6 +47,8 @@ class DigitalTicketModal {
       practice: practice,
     );
     final first = items.first;
+    // Lo que paga el cliente: también el domicilio (0.18.22)
+    final charged = items.fold(doc.total, (sum, s) => sum + s.deliveryFee);
     if (practice) {
       return TicketViewer.show(
         context,
@@ -66,7 +68,7 @@ class DigitalTicketModal {
       doc: doc,
       headline: first.isVoided ? 'Venta anulada' : (justSold ? 'Venta registrada' : 'Comprobante de venta'),
       headlineTone: first.isVoided ? AppTone.danger : AppTone.success,
-      subline: first.isVoided ? null : '${CurrencyFormatter.format(doc.total)} ${PaymentMethod.phrase(first.paymentMethod)}',
+      subline: first.isVoided ? null : '${CurrencyFormatter.format(charged)} ${PaymentMethod.phrase(first.paymentMethod)}',
       closeLabel: justSold ? 'Nueva venta' : 'Cerrar',
     );
   }
@@ -89,13 +91,16 @@ class DigitalTicketModal {
     final day = DateFormat('dd MMM yyyy', 'es_CO').format(first.date).toUpperCase();
     // También el pago mixto con una parte fiada (0.16.8)
     final credit = items.any((s) => PaymentMethod.creditPart(s.paymentMethod, s.totalAmount, s.paymentSplit) > 0);
+    final toCollect = items.any((s) => s.paymentMethod == PaymentMethod.onDelivery);
+    final fee = items.fold(0.0, (sum, s) => sum + s.deliveryFee);
     final stamp = practice
         ? TicketStamp('PRÁCTICA', detail: day, tone: AppTone.accent)
         : first.isVoided
         ? TicketStamp('ANULADA', detail: DateFormat('dd MMM yyyy', 'es_CO').format(first.voidedAt!).toUpperCase(), tone: AppTone.danger)
         : credit
             ? TicketStamp('FIADO', detail: debtAfter == null ? day : 'Debe ${CurrencyFormatter.format(debtAfter)}', tone: AppTone.warning)
-            : TicketStamp('PAGADO', detail: day);
+            // «Paga al recibir» (0.18.22): todavía no ha entrado la plata
+            : TicketStamp(toCollect ? 'POR COBRAR' : 'PAGADO', detail: day, tone: toCollect ? AppTone.warning : AppTone.accent);
     // Cada línea con su precio, antes del ajuste a toda la venta; el ajuste va en su
     // propio renglón y las líneas suman el subtotal (prueba del 30 nov). Al ver de
     // nuevo un recibo el ajuste no llega aparte: se saca de la diferencia.
@@ -143,9 +148,15 @@ class DigitalTicketModal {
           : (credit ? 'Venta a crédito (fiado)' : null),
       closing: '¡Gracias por tu compra!',
       stamp: stamp,
+      before: DeliveryRows.where(
+        address: first.isShipping ? first.shippingAddress : null,
+        pickup: first.deliveryStatus == Sale.toDeliver && !first.isShipping,
+      ),
       branch: BranchRepository.instance.ticketBranch(first.branchId),
       after: [
         for (final e in split.entries) TicketRow('  ${PaymentMethod.label(e.key)}', CurrencyFormatter.format(e.value)),
+        // Es del domiciliario: va aparte y no suma en la venta (0.18.22)
+        if (fee > 0) ...DeliveryRows.fee(fee, total, label: 'Domicilio (para el domiciliario)', paid: !toCollect),
         if (received != null && received > 0) TicketRow('Recibido', CurrencyFormatter.format(received)),
         if (change != null && change > 0) TicketRow('Vuelto', CurrencyFormatter.format(change), bold: true),
         if (credit && debtAfter != null) TicketRow('Saldo pendiente', CurrencyFormatter.format(debtAfter), bold: true),

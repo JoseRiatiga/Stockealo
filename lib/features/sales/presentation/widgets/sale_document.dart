@@ -40,6 +40,27 @@ class TicketRow {
   const TicketRow(this.label, this.value, {this.bold = false});
 }
 
+/// Los renglones de entrega de un pedido (0.18.22), iguales en el recibo, en el pedido y en
+/// el comprobante de la tienda
+abstract final class DeliveryRows {
+  /// «ENVÍO A Calle 10» o «ENTREGA Para recoger»; nada si no se sabe
+  static List<TicketRow> where({String? address, bool pickup = false}) => [
+        if (address != null)
+          TicketRow(address.isEmpty ? 'ENTREGA' : 'ENVÍO A', address.isEmpty ? 'Domicilio' : address)
+        else if (pickup)
+          const TicketRow('ENTREGA', 'Para recoger'),
+      ];
+
+  /// El domicilio aparte de [products] y lo que paga el cliente. [fee] null = se acuerda
+  static List<TicketRow> fee(double? fee, double products, {String label = 'Domicilio', bool paid = false, String Function(num)? money}) {
+    final format = money ?? CurrencyFormatter.format;
+    return [
+      TicketRow(label, fee == null ? 'Se acuerda por WhatsApp' : (fee == 0 ? 'Gratis' : format(fee))),
+      if (fee != null && fee > 0) TicketRow(paid ? 'Total pagado' : 'Total a pagar', format(products + fee), bold: true),
+    ];
+  }
+}
+
 /// El sello girado del tiquete: PAGADO, FIADO, ANULADA, COTIZACIÓN, CAJA JUSTA…
 class TicketStamp {
   final String label;
@@ -68,6 +89,9 @@ class SaleDocument {
   final String? totalLabel;
   final String? paymentMethod;
   final String? customerName;
+
+  /// Cómo se llama a [customerName]: «Cliente», o «Empleado» en el pago de comisiones (0.18.22)
+  final String customerLabel;
   final String? sellerName;
   final String? notes;
 
@@ -96,6 +120,7 @@ class SaleDocument {
     this.totalLabel,
     this.paymentMethod,
     this.customerName,
+    this.customerLabel = 'Cliente',
     this.sellerName,
     this.notes,
     this.notice,
@@ -131,7 +156,7 @@ class SaleDocument {
     b.writeln('N.º $number · ${isQuotation ? day.format(this.date) : date.format(this.date)}');
     if (stamp != null) b.writeln('*${stamp!.label}*${stamp!.detail == null ? '' : ' · ${stamp!.detail}'}');
     if (validUntil != null) b.writeln('Válida hasta el ${day.format(validUntil!)}');
-    if (customerName?.isNotEmpty == true) b.writeln('Cliente: $customerName');
+    if (customerName?.isNotEmpty == true) b.writeln('$customerLabel: $customerName');
     b.writeln('--------------------------------');
     for (final r in before) {
       b.writeln('${r.label}: ${r.value}');
@@ -292,7 +317,7 @@ class TicketPaper extends StatelessWidget {
                   pair('FECHA', date),
                   if (time != null) pair('HORA', time),
                   if (doc.validUntil != null) pair('VÁLIDA HASTA', DateFormat('dd MMM yyyy', 'es_CO').format(doc.validUntil!).toUpperCase()),
-                  if (doc.customerName?.isNotEmpty == true) pair('CLIENTE', doc.customerName!),
+                  if (doc.customerName?.isNotEmpty == true) pair(doc.customerLabel.toUpperCase(), doc.customerName!),
                   if (doc.sellerName?.isNotEmpty == true) pair('ATENDIÓ', doc.sellerName!),
                   const _Dashes(),
                   for (final r in doc.before) pair(r.label, r.value, bold: r.bold),

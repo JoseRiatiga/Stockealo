@@ -1,4 +1,4 @@
-import 'dart:ui' show PlatformDispatcher;
+import 'dart:ui' show Locale, PlatformDispatcher;
 
 /// Países donde se usa Stockealo: prefijo telefónico, moneda y largo del número local.
 class Country {
@@ -116,9 +116,13 @@ Country? countryFromLocale(String? localeName) {
 /// País configurado en el teléfono del usuario, o Colombia.
 /// Solo se confía en la región si el teléfono está en español: muchos celulares en
 /// Colombia vienen en inglés de Estados Unidos y no se debe sugerir ese país.
-Country deviceCountry() {
-  final locale = PlatformDispatcher.instance.locale;
-  if (locale.languageCode != 'es') return kDefaultCountry;
+Country deviceCountry() => countryForLocale(PlatformDispatcher.instance.locale);
+
+/// La regla de [deviceCountry] para un idioma dado
+Country countryForLocale(Locale locale) {
+  // Un navegador en español con región de Estados Unidos («es-US») tampoco dice dónde
+  // está el negocio (0.18.22): casi todos son de Colombia
+  if (locale.languageCode != 'es' || locale.countryCode == 'US') return kDefaultCountry;
   return countryFromLocale(locale.toString()) ?? kDefaultCountry;
 }
 

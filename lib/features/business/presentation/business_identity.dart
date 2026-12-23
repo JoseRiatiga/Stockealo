@@ -413,8 +413,10 @@ class _BusinessIconPickerSheetState extends State<BusinessIconPickerSheet> {
   Widget _grid(List<BusinessKind> kinds) => SliverPadding(
         padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.xs, AppSpace.lg, 0),
         sliver: SliverGrid.builder(
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 64,
+          // Con el nombre debajo del ícono (0.18.22): crece si la letra es grande
+          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+            maxCrossAxisExtent: 92,
+            mainAxisExtent: 48 + MediaQuery.textScalerOf(context).scale(34),
             mainAxisSpacing: AppSpace.sm,
             crossAxisSpacing: AppSpace.sm,
           ),
@@ -457,7 +459,22 @@ class _IconTile extends StatelessWidget {
               borderRadius: radius,
               border: Border.all(color: selected ? color : c.line),
             ),
-            child: Icon(kind.icon, size: 24, color: selected ? Colors.white : c.inkMuted),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: AppSpace.sm),
+            child: Column(
+              children: [
+                Icon(kind.icon, size: 24, color: selected ? Colors.white : c.inkMuted),
+                const SizedBox(height: 4),
+                Expanded(
+                  child: Text(
+                    kind.label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: AppText.caption(context, color: selected ? Colors.white : c.ink).copyWith(height: 1.15),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

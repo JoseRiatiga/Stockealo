@@ -198,7 +198,8 @@ actions: [
       } catch (_) {}
 
       // Si era la empresa activa, cambiar a otra
-      if (_currentBusiness?.id == biz.id) {
+      _leftActive = _currentBusiness?.id == biz.id;
+      if (_leftActive) {
         final otherBusinesses = _businesses.where((b) => b.id != biz.id).toList();
         if (otherBusinesses.isNotEmpty) {
           _businessRepo.setActiveBusiness(otherBusinesses.first);
@@ -209,7 +210,7 @@ actions: [
 
       await _loadBusinesses();
       if (mounted) {
-        AppToast.show(context, message: 'Has salido del equipo de "${biz.name}"', type: ToastType.info);
+        AppToast.show(context, message: 'Has salido del equipo de "${biz.name}".${_nowIn(biz)}', type: ToastType.info);
       }
     }
   }
@@ -230,19 +231,31 @@ actions: [
     if (saved != null) await _loadBusinesses();
   }
 
+  /// «Ahora estás en X» si el negocio que se dejó era el que estaba abierto (0.18.22)
+  String _nowIn(Business left) {
+    final now = _businessRepo.currentActiveBusiness;
+    return _leftActive && now != null && now.id != left.id ? ' Ahora estás en ${now.name}.' : '';
+  }
+
+  /// El negocio que se acaba de dejar era el que estaba abierto
+  bool _leftActive = false;
+
   Future<void> _confirmDeleteBusiness(Business biz) async {
     final confirmed = await BusinessTrash.confirmMove(context, biz);
 
     if (confirmed == true) {
+      _leftActive = _currentBusiness?.id == biz.id;
       await _businessRepo.softDeleteBusiness(biz.id);
       if (!mounted) return;
-      AppToast.show(context, message: 'Negocio "${biz.name}" movido a la papelera (se conserva 7 días)', type: ToastType.info);
       await _loadBusinesses();
       if (_currentBusiness == null || _currentBusiness?.id == biz.id) {
         if (_businesses.isNotEmpty) {
           _businessRepo.setActiveBusiness(_businesses.first);
         }
       }
+      if (!mounted) return;
+      AppToast.show(context,
+          message: 'Negocio "${biz.name}" movido a la papelera (se conserva 7 días).${_nowIn(biz)}', type: ToastType.info);
     }
   }
 

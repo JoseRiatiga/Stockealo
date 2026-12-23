@@ -117,6 +117,16 @@ void main() {
     }
     final lot = find.widgetWithText(SwitchListTile, 'Controla vencimiento por lote');
     expect(lot, findsOneWidget);
+    // Un solo campo para el aviso (0.18.22): vacío de entrada, sin el 0 en rojo
+    final alert = find.byKey(const ValueKey('product-stock-alert'));
+    expect(alert, findsOneWidget);
+    expect(find.text('Vacío: sin aviso'), findsOneWidget);
+    expect(find.text('Avisar cuando quede poco'), findsNothing);
+    await tester.enterText(alert, '2');
+    await tester.pump();
+    expect(find.text('Te avisamos cuando quede esta cantidad'), findsOneWidget);
+    await tester.enterText(alert, '');
+    await tester.pump();
     // La primera categoría es Bebidas: apagado
     expect(tester.widget<SwitchListTile>(lot).value, isFalse);
     final before = tester.getTopLeft(lot).dy;

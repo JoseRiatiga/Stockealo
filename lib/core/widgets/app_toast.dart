@@ -15,9 +15,10 @@ class AppToast {
     String? title,
     ToastType type = ToastType.info,
     Duration duration = const Duration(seconds: 3),
+    double above = 0,
   }) {
     try {
-      showWith(ScaffoldMessenger.of(context), message: message, title: title, type: type, duration: duration);
+      showWith(ScaffoldMessenger.of(context), message: message, title: title, type: type, duration: duration, above: above);
     } catch (_) {}
   }
 
@@ -29,6 +30,9 @@ class AppToast {
     String? title,
     ToastType type = ToastType.info,
     Duration duration = const Duration(seconds: 3),
+
+    /// Alto de una barra de botones propia que el aviso no debe tapar (0.18.22)
+    double above = 0,
   }) {
     try {
       HapticFeedback.lightImpact();
@@ -51,7 +55,7 @@ class AppToast {
           elevation: 0,
           backgroundColor: c.toast,
           behavior: SnackBarBehavior.floating,
-          margin: AppToast.marginFor(MediaQuery.sizeOf(context).width),
+          margin: AppToast.marginFor(MediaQuery.sizeOf(context).width) + EdgeInsets.only(bottom: above),
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
           duration: duration,

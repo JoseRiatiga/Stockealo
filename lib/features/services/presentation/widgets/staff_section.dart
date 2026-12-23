@@ -340,6 +340,7 @@ class _StaffEditorState extends State<StaffEditor> {
                     child: TextField(
                       controller: _rent,
                       keyboardType: TextInputType.number,
+                      onChanged: (_) => setState(() {}),
                       decoration: const InputDecoration(labelText: 'Alquiler', prefixText: '\$ '),
                     ),
                   ),
@@ -352,6 +353,10 @@ class _StaffEditorState extends State<StaffEditor> {
                 ],
               ),
               const SizedBox(height: AppSpace.xs),
+              // Cada cuánto, en palabras (0.18.22): «$100.000 por semana»
+              if (double.tryParse(_rent.text.trim()) case final rent? when rent > 0)
+                Text('${CurrencyFormatter.format(rent)} por ${const {'DIA': 'día', 'SEMANA': 'semana', 'MES': 'mes'}[_period]}',
+                    style: AppText.body(context, weight: FontWeight.w600)),
               Text('Se queda con todo lo de sus servicios; al pagarle se descuenta el alquiler.',
                   style: AppText.caption(context)),
             ],

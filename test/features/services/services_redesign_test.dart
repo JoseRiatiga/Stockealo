@@ -93,8 +93,10 @@ void main() {
     return (carlos, andres, corte);
   }
 
+  /// Para mañana: las horas de hoy que ya pasaron no se ofrecen (0.18.22) y la prueba
+  /// corre a cualquier hora
   Appointment cita(String name, int hour, {String? staffId, ShopService? service}) {
-    final base = agenda.newAppointment(businessId, startsAt: DateTime(today.year, today.month, today.day, hour));
+    final base = agenda.newAppointment(businessId, startsAt: DateTime(today.year, today.month, today.day + 1, hour));
     return Appointment(
       id: base.id, businessId: businessId, customerName: name, staffId: staffId,
       serviceIds: [if (service != null) service.id], serviceNames: service?.name ?? '',
@@ -175,7 +177,11 @@ void main() {
     expect(find.text('BARBERÍA · Caja abierta'), findsOneWidget);
 
     await tester.tap(find.text('Agenda'));
+    await waitFor(tester, find.byTooltip('Día siguiente'));
+    await tester.tap(find.byTooltip('Día siguiente'));
     await waitFor(tester, find.textContaining('Pedro'));
+    expect(find.text('9:00 a.\u202Fm.'), findsWidgets, reason: 'dice si es mañana o tarde');
+    expect(find.text('1:00 p.\u202Fm.'), findsOneWidget);
     expect(find.text('Llegó sin cita'), findsOneWidget);
     expect(find.text('+ Nueva cita'), findsOneWidget);
     expect(find.text('Libre · tocar para agendar'), findsWidgets);
@@ -219,9 +225,11 @@ void main() {
     ));
     await waitFor(tester, find.text('Agenda'));
     await tester.tap(find.text('Agenda'));
-    await waitFor(tester, find.text('CARLOS'));
-    expect(find.text('CARLOS'), findsOneWidget);
-    expect(find.text('ANDRÉS'), findsOneWidget);
+    await waitFor(tester, find.byTooltip('Día siguiente'));
+    await tester.tap(find.byTooltip('Día siguiente'));
+    await waitFor(tester, find.text('Pedro · Corte'));
+    expect(find.text('Carlos Pérez'), findsWidgets, reason: 'nombre completo, sin mayúsculas de más');
+    expect(find.text('Andrés Gil'), findsWidgets);
     expect(find.text('Cualquiera'), findsOneWidget, reason: 'Luis no tiene barbero');
     expect(find.text('Pedro · Corte'), findsOneWidget);
     expect(find.text('Libre · agendar'), findsWidgets);
@@ -230,6 +238,13 @@ void main() {
     expect(tester.getSize(free).width, greaterThan(300));
     expect(find.text('+ Nueva cita'), findsOneWidget);
     expect(tester.takeException(), isNull);
+
+    // Ayer ya pasó: no ofrece agendar
+    await tester.tap(find.byTooltip('Día anterior'));
+    await tester.tap(find.byTooltip('Día anterior'));
+    await waitFor(tester, find.text('Ya pasó'));
+    expect(find.text('Ya pasó'), findsWidgets);
+    expect(find.text('Libre · agendar'), findsNothing);
     await drain(tester);
   });
 
@@ -245,6 +260,8 @@ void main() {
     ));
     await waitFor(tester, find.text('Agenda'));
     await tester.tap(find.text('Agenda'));
+    await waitFor(tester, find.byTooltip('Día siguiente'));
+    await tester.tap(find.byTooltip('Día siguiente'));
     await waitFor(tester, find.text('Pedro · Corte'));
     await tester.tap(find.text('Pedro · Corte'));
     await waitFor(tester, find.widgetWithText(TextButton, 'Llegó'));

@@ -125,8 +125,8 @@ void main() {
   testWidgets('celular, caja cerrada: pestañas sin «Más», abrir desde el formulario y «Abrir caja» en las otras', (tester) async {
     size(tester, 390);
     await tester.pumpWidget(app());
-    await waitFor(tester, find.text('BARBERÍA · Caja cerrada'));
-    expect(find.text('BARBERÍA · Caja cerrada'), findsOneWidget);
+    await waitFor(tester, find.text('Barbería · Caja cerrada'));
+    expect(find.text('Barbería · Caja cerrada'), findsOneWidget);
     for (final t in ['Turno', 'Movimientos', 'Cierres']) {
       expect(find.text(t), findsOneWidget);
     }
@@ -156,8 +156,8 @@ void main() {
     size(tester, 390);
     await tester.runAsync(() => cash.openSession(businessId: businessId, openingAmount: 50000, openedBy: 'Ana'));
     await tester.pumpWidget(app());
-    await waitFor(tester, find.text('BARBERÍA · Caja abierta · Ana'));
-    expect(find.text('BARBERÍA · Caja abierta · Ana'), findsOneWidget);
+    await waitFor(tester, find.text('Barbería · Caja abierta · Ana'));
+    expect(find.text('Barbería · Caja abierta · Ana'), findsOneWidget);
     expect(find.text('Entrada o salida'), findsOneWidget);
     expect(find.text('Cerrar caja'), findsOneWidget);
     expect(find.text('+ Entrada'), findsNothing, reason: 'en el celular no caben tres');

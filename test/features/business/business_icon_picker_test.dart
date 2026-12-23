@@ -52,6 +52,20 @@ void main() {
     expect(farmacia.related.map((k) => k.key), contains('drogueria'));
   });
 
+  testWidgets('cada ícono lleva su nombre debajo, también con letra grande (0.18.22)', (tester) async {
+    tester.view.physicalSize = const Size(360, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.build(Brightness.light),
+      builder: (context, child) =>
+          MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.6)), child: child!),
+      home: const Scaffold(body: BusinessIconPickerSheet(selected: 'tienda', color: Color(0xFF1E6B4E))),
+    ));
+    expect(find.text(businessKindFor('tienda').label), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('el panel muestra el título de relacionados', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.build(Brightness.light),

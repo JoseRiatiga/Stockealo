@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../../../../core/design/color_sliders.dart';
 import '../../../../core/design/color_swatch_dot.dart';
 import '../../../../core/utils/eyedropper.dart';
+import '../../../../core/utils/join_names.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../models/product_variant.dart';
 import 'photo_color_picker.dart';
@@ -105,6 +106,12 @@ class VariantEditorController extends ChangeNotifier {
 
   /// Tallas que se muestran: si no hay ninguna pero sí colores, una talla vacía
   List<String> get _sizeList => sizes.isEmpty ? [''] : sizes;
+
+  /// Las tallas donde está un color (0.18.22)
+  List<String> sizesOf(String colorKey) => [
+        for (final s in sizes)
+          if (colorsOf(s).any((c) => c.key == colorKey)) s,
+      ];
 
   List<VariantColor> colorsOf(String size) => _colorsBySize[_sizeKey(size)] ?? const [];
 
@@ -746,17 +753,25 @@ class _VariantEditorState extends State<VariantEditor> {
           const SizedBox(height: AppSpace.lg),
 
           // 2. Existencias: cada talla con sus colores
-          Row(
+          // En dos renglones si no cabe (celular angosto o letra grande)
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(child: Text('Existencias', style: section)),
-              if (ctrl.combos.isNotEmpty) ...[
+              Text('Existencias', style: section),
+              if (ctrl.combos.isNotEmpty)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                // Vacío y con su nombre (0.18.22): el 0 parecía decir que no había nada
+                Flexible(child: Text('Poner a todas:', style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted))),
+                const SizedBox(width: AppSpace.xs),
                 SizedBox(
-                  width: 70,
+                  width: 60,
                   child: TextField(
+                    key: const ValueKey('variant-fill-all'),
                     controller: _fillInput,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(hintText: '0', isDense: true),
+                    decoration: const InputDecoration(isDense: true),
                   ),
                 ),
                 // Con letra grande en un celular angosto se acorta en vez de salirse
@@ -766,10 +781,10 @@ class _VariantEditorState extends State<VariantEditor> {
                       final v = int.tryParse(_fillInput.text.trim());
                       if (v != null) ctrl.fillAll(v);
                     },
-                    child: const Text('Llenar todas', overflow: TextOverflow.ellipsis, maxLines: 1),
+                    child: const Text('Poner', overflow: TextOverflow.ellipsis, maxLines: 1),
                   ),
                 ),
-              ],
+              ]),
             ],
           ),
           const SizedBox(height: 2),
@@ -864,9 +879,22 @@ class _VariantEditorState extends State<VariantEditor> {
                 ),
                 const SizedBox(width: AppSpace.md),
                 Expanded(
-                  child: Text(color.name,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: AppText.sizeBody, fontWeight: FontWeight.w600, color: c.ink)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(color.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: AppText.sizeBody, fontWeight: FontWeight.w600, color: c.ink)),
+                      // Las tallas donde está ese color (0.18.22): «talla L», «tallas M y L»
+                      if (ctrl.sizesOf(color.key) case final sizes when sizes.isNotEmpty)
+                        Text(
+                          '${ctrl.attributeName.toLowerCase()}${sizes.length > 1 ? 's' : ''} ${joinNames(sizes)}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkMuted),
+                        ),
+                    ],
+                  ),
                 ),
                 if (_uploading.contains(color.key))
                   const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
@@ -1015,7 +1043,8 @@ class _VariantEditorState extends State<VariantEditor> {
                 label: Text(ctrl.secondName),
                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
               ),
-              if (size.isNotEmpty && colors.isNotEmpty)
+              // En toda talla y diciendo cuál (0.18.22): antes solo salía si tenía color
+              if (size.isNotEmpty)
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   tooltip: 'Quitar la ${ctrl.attributeName.toLowerCase()} $size',
@@ -1394,7 +1423,7 @@ class _ColorDialogState extends State<_ColorDialog> {
     final canSave = _name.text.trim().isNotEmpty;
     return AppDialog(
 title: widget.initial == null
-            ? (widget.sizeLabel == null ? 'Agregar color' : 'Agregar color a la ${widget.sizeLabel!.toLowerCase()}')
+            ? (widget.sizeLabel == null ? 'Agregar color' : 'Agregar color a la ${widget.sizeLabel!}')
             : 'Editar color',
 content: SizedBox(
         width: 380,

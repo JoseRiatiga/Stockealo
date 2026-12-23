@@ -27,6 +27,21 @@ class ModulesScreen extends StatefulWidget {
 
   const ModulesScreen({super.key, required this.business, required this.canEdit});
 
+  /// Enciende o apaga la caja y avisa; false si no se pudo. La usan este interruptor y
+  /// el botón «Encender la caja» del lugar Caja (0.18.22)
+  static Future<bool> setCash(BuildContext context, String businessId, bool on) async {
+    try {
+      await BusinessRepository.instance.updateBusiness(id: businessId, cashRegisterEnabled: on);
+      if (context.mounted) {
+        AppToast.showSuccess(context, on ? 'Caja encendida: la encuentras en el menú, en Caja.' : 'Caja apagada.');
+      }
+      return true;
+    } catch (e) {
+      if (context.mounted) AppToast.showError(context, 'No se pudo guardar: $e');
+      return false;
+    }
+  }
+
   static Future<void> open(BuildContext context, {required Business business, required bool canEdit}) =>
       AppPane.push(context, MaterialPageRoute(builder: (_) => ModulesScreen(business: business, canEdit: canEdit)));
 
@@ -52,19 +67,12 @@ class _ModulesScreenState extends State<ModulesScreen> {
       _cash = on;
       _saving = true;
     });
-    try {
-      await BusinessRepository.instance.updateBusiness(id: widget.business.id, cashRegisterEnabled: on);
-      if (mounted) {
-        AppToast.showSuccess(context, on ? 'Caja encendida: la encuentras en el menú, en Caja.' : 'Caja apagada.');
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _cash = !on);
-        AppToast.showError(context, 'No se pudo guardar: $e');
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    final ok = await ModulesScreen.setCash(context, widget.business.id, on);
+    if (!mounted) return;
+    setState(() {
+      if (!ok) _cash = !on;
+      _saving = false;
+    });
   }
 
   Future<void> _setCloseDays(int days) async {

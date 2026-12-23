@@ -38,17 +38,29 @@ class CommissionsRepository {
   static double _round(double v) => (v * 100).roundToDouble() / 100;
 
   /// Comisión de cada persona por un servicio cobrado
-  static List<({String staffId, double base, double amount})> split(double total, double pct, List<String> staffIds) {
+  ///
+  /// Quien alquila la silla ([renters]) se queda con todo lo suyo (0.14.0)
+  static List<({String staffId, double base, double amount})> split(double total, double pct, List<String> staffIds,
+      {Set<String> renters = const {}}) {
     if (staffIds.isEmpty) return const [];
     final base = total / staffIds.length;
     return [
-      for (final id in staffIds) (staffId: id, base: _round(base), amount: _round(base * pct / 100)),
+      for (final id in staffIds)
+        (staffId: id, base: _round(base), amount: _round(renters.contains(id) ? base : base * pct / 100)),
     ];
   }
 
-  /// Total de comisiones de un servicio cobrado (se descuenta como costo de la venta)
-  static double commissionOf(double total, double pct, List<String> staffIds) =>
-      split(total, pct, staffIds).fold(0.0, (s, c) => s + c.amount);
+  /// Total de comisiones de un servicio cobrado (se descuenta como costo de la venta).
+  /// Para quien alquila la silla es el 100 % (0.18.21): antes salía ganancia de un
+  /// corte que es todo suyo
+  static double commissionOf(double total, double pct, List<String> staffIds, {Set<String> renters = const {}}) =>
+      split(total, pct, staffIds, renters: renters).fold(0.0, (s, c) => s + c.amount);
+
+  /// Quienes alquilan la silla en el negocio (también los inactivos y de otras sedes)
+  static Future<Set<String>> rentersOf(String businessId) async => {
+        for (final s in await ServicesRepository.instance.getStaff(businessId, includeInactive: true, where: StaffWhere.all))
+          if (s.rentsChair) s.id,
+      };
 
   Future<void> _insert(Commission c) async {
     final db = await _dbProvider.database;
@@ -73,12 +85,9 @@ class CommissionsRepository {
     final at = now ?? appNow();
     final created = <Commission>[];
     // Quien alquila la silla se queda con todo lo de sus servicios (0.14.0)
-    final renters = {
-      for (final s in await ServicesRepository.instance.getStaff(order.businessId, includeInactive: true, where: StaffWhere.all))
-        if (s.rentsChair) s.id,
-    };
+    final renters = await rentersOf(order.businessId);
     for (final ch in charged) {
-      for (final part in split(ch.total, ch.line.commissionPct, ch.line.staffIds)) {
+      for (final part in split(ch.total, ch.line.commissionPct, ch.line.staffIds, renters: renters)) {
         final rents = renters.contains(part.staffId);
         created.add(Commission(
           id: const Uuid().v4(),
@@ -89,7 +98,7 @@ class CommissionsRepository {
           label: ch.line.name,
           base: part.base,
           pct: rents ? 100 : ch.line.commissionPct,
-          amount: rents ? part.base : part.amount,
+          amount: part.amount,
           date: at,
           branchId: order.branchId,
           updatedAt: at,
@@ -228,6 +237,25 @@ class CommissionsRepository {
         };
     final periods = {for (final c in earnings.items.where((c) => c.kind == Commission.kindService)) keyOf(c.date)}.length;
     return (periods: periods, amount: _round(periods * staff.chairRent!));
+  }
+
+  /// Lo que le toca a quien alquila la silla, con el alquiler ya descontado (0.18.21):
+  /// la lista, el total y el botón de Comisiones lo muestran antes de pagar. Si vendió
+  /// menos que el alquiler, [owes]: te debe la diferencia y no se le paga nada. El
+  /// alquiler se descuenta solo en la sede donde trabaja ahora (0.18.13)
+  static ({double earned, int periods, double rent, double balance, bool owes}) balanceFor(
+      StaffMember? staff, StaffEarnings earnings) {
+    final applies = staff != null && staff.rentsChair && staff.branchId == BranchRepository.active;
+    final rent = applies ? chairRentFor(staff, earnings) : (periods: 0, amount: 0.0);
+    final balance = _round(earnings.total - rent.amount);
+    return (earned: earnings.total, periods: rent.periods, rent: rent.amount, balance: balance, owes: balance < 0);
+  }
+
+  /// «Alquiler de la semana», «Alquiler del día», «Alquiler · 2 semanas»
+  static String rentLabel(StaffMember staff, int periods) {
+    final unit = staff.rentPeriodLabel;
+    if (periods <= 1) return 'Alquiler ${unit == 'semana' ? 'de la' : 'del'} $unit';
+    return 'Alquiler · $periods $unit${staff.rentPeriod == 'MES' ? 'es' : 's'}';
   }
 
   /// Descuenta el alquiler de la silla antes de pagar: queda como un ajuste negativo

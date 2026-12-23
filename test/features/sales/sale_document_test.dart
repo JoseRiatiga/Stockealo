@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
@@ -93,6 +94,35 @@ void main() {
     expect(find.text('PAGADO'), findsOneWidget);
     expect(find.text('¡Gracias por tu compra!'), findsOneWidget);
     expect(find.text('Hecho con Stockealo'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // 0.18.21 (68): con 2 unidades el precio se partía en dos renglones («$70.0 / 00»)
+  testWidgets('una línea de 2 unidades no parte el precio', (tester) async {
+    tester.view.physicalSize = const Size(360, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final doc = DigitalTicketModal.buildReceipt([_sale('t2', 'Camiseta básica (M · Negro)', 2, 35000)]);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.build(Brightness.light),
+      home: Scaffold(
+        body: SingleChildScrollView(child: TicketPaper(business: null, businessName: 'Prueba Ropa', doc: doc)),
+      ),
+    ));
+    // El nombre en su renglón y debajo «2 x $35.000» y «$70.000»
+    expect(find.text('Camiseta básica (M · Negro)'), findsOneWidget);
+    expect(find.text('2 x \$35.000'), findsOneWidget);
+    int lines(Finder f) {
+      final p = tester.renderObject<RenderParagraph>(f);
+      final boxes = p.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: p.text.toPlainText().length));
+      return boxes.map((b) => b.top.round()).toSet().length;
+    }
+
+    final prices = find.text('\$70.000');
+    expect(prices, findsWidgets);
+    for (var i = 0; i < prices.evaluate().length; i++) {
+      expect(lines(prices.at(i)), 1, reason: 'un precio nunca se parte');
+    }
     expect(tester.takeException(), isNull);
   });
 }

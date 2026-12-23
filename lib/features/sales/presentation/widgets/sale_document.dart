@@ -170,6 +170,9 @@ class SaleDocument {
 /// en el color que corresponde, el código de barras con el número y el borde
 /// cortado. Angosto y largo, pensado para WhatsApp.
 class TicketPaper extends StatelessWidget {
+  /// ¿El valor es plata o un número («$70.000», «-$5.000»)? Sin letras y con cifras
+  static bool _isAmount(String value) => RegExp(r'\d').hasMatch(value) && !RegExp(r'\p{L}', unicode: true).hasMatch(value);
+
   final Business? business;
   final String businessName;
   final SaleDocument doc;
@@ -198,21 +201,31 @@ class TicketPaper extends StatelessWidget {
     // La hora en 12 h y en su renglón, como en el resto de la app (0.16.6, hallazgo 11)
     final time = doc.isQuotation ? null : clockText(doc.date).toUpperCase();
 
-    Widget pair(String a, String b, {bool bold = false, Color color = ink}) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(a, style: mono.copyWith(color: color, fontWeight: bold ? FontWeight.w700 : null)),
-              const SizedBox(width: AppSpace.sm),
-              // El valor se parte en dos líneas si es largo (0.18.12: «Transferencia ·
-              // Bancolombia · Ref. 4821»); la etiqueta nunca se aprieta
-              Expanded(
-                child: Text(b, textAlign: TextAlign.right, style: mono.copyWith(color: color, fontWeight: bold ? FontWeight.w700 : null)),
-              ),
-            ],
-          ),
-        );
+    Widget pair(String a, String b, {bool bold = false, Color color = ink}) {
+      final style = mono.copyWith(color: color, fontWeight: bold ? FontWeight.w700 : null);
+      // Un precio nunca se parte (0.18.21, hallazgo 68): si el valor es plata, la
+      // que se acomoda en dos renglones es la etiqueta
+      final amount = _isAmount(b);
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: amount
+              ? [
+                  Expanded(child: Text(a, style: style)),
+                  const SizedBox(width: AppSpace.sm),
+                  Text(b, softWrap: false, textAlign: TextAlign.right, style: style),
+                ]
+              : [
+                  Text(a, style: style),
+                  const SizedBox(width: AppSpace.sm),
+                  // El valor se parte en dos líneas si es largo (0.18.12: «Transferencia ·
+                  // Bancolombia · Ref. 4821»); la etiqueta nunca se aprieta
+                  Expanded(child: Text(b, textAlign: TextAlign.right, style: style)),
+                ],
+        ),
+      );
+    }
 
     final stamp = doc.stamp;
     final stampColor = stamp == null ? accent : _stampColor(stamp.tone, accent);
@@ -284,12 +297,13 @@ class TicketPaper extends StatelessWidget {
                   const _Dashes(),
                   for (final r in doc.before) pair(r.label, r.value, bold: r.bold),
                   for (final l in doc.lines) ...[
-                    pair(
-                      l.quantity > 1 && !l.changedPrice
-                          ? '${l.name}  ${l.quantity} x ${NumberFormat.decimalPattern('es_CO').format(l.unitPrice)}'
-                          : l.name,
-                      money(l.total),
-                    ),
+                    // Varias unidades (0.18.21, hallazgo 68): el nombre en su renglón y
+                    // debajo «2 x $35.000» a la izquierda y «$70.000» a la derecha
+                    if (l.quantity > 1 && !l.changedPrice) ...[
+                      Padding(padding: const EdgeInsets.only(top: 2), child: Text(l.name, style: mono)),
+                      pair('${l.quantity} x ${money(l.unitPrice)}', money(l.total)),
+                    ] else
+                      pair(l.name, money(l.total)),
                     // Precio cambiado en la venta (0.18.11): el de lista tachado y el cobrado
                     if (l.changedPrice)
                       Padding(

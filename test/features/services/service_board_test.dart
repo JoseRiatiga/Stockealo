@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stockealo/core/theme/app_theme.dart';
+import 'package:stockealo/features/services/presentation/widgets/commissions_view.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stockealo/core/database/app_database.dart';
@@ -15,6 +18,7 @@ import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
 import 'package:stockealo/features/services/data/appointments_repository.dart';
 import 'package:stockealo/features/services/data/commissions_repository.dart';
+import 'package:stockealo/features/services/models/commission_models.dart';
 import 'package:stockealo/features/services/models/appointment.dart';
 import 'package:stockealo/features/services/models/order_extra.dart';
 import 'package:stockealo/features/services/models/work_schedule.dart';
@@ -437,6 +441,65 @@ void main() {
     expect(CommissionsRepository.chairRentFor(staff, pending).periods, 1);
     final net = await comm.withChairRent(businessId, pending, staff);
     expect(net.total, 10000 - 50000, reason: 'esa semana trabajó poco: queda debiendo el resto del alquiler');
+  });
+
+  // 0.18.21 (43, 50): quien alquila la silla ve su saldo con el alquiler, y la venta
+  // no inventa ganancia: el corte es todo suyo
+  test('alquiler de silla: saldo con el alquiler de la semana y costo del 100 % (0.18.21)', () async {
+    final (juan, _, lavado, _) = await setUpTeam();
+    await repo.saveStaff(juan.copyWith().copyWithRent(100000, 'SEMANA'));
+    var o = await repo.createOrder(businessId: businessId, vehicleKind: 'MOTO', lines: [lineOf(lavado, 'MOTO')], now: now);
+    final board = await repo.loadBoard(businessId, now: now);
+    o = await repo.startLine(o, 0, [juan.id], board: board, now: now);
+    o = await repo.finishLine(o, 0, now: now);
+    final sales = await SalesRepository.instance.recordServiceSale(order: o, paymentMethod: 'EFECTIVO', now: now);
+    expect(sales.single.netProfit, 0, reason: 'el servicio es todo de quien alquila');
+    expect(sales.single.unitCost, sales.single.totalAmount);
+    await repo.markPaid(o, saleIds: [for (final s in sales) s.id], paymentMethod: 'EFECTIVO', total: 10000, now: now);
+    final pending = (await CommissionsRepository.instance.pending(businessId)).firstWhere((e) => e.staffId == juan.id);
+    final staff = (await repo.getStaff(businessId)).firstWhere((s) => s.id == juan.id);
+    // Vendió menos que el alquiler: te debe
+    final low = CommissionsRepository.balanceFor(staff, pending);
+    expect(low.earned, 10000);
+    expect(low.rent, 100000);
+    expect(low.balance, -90000);
+    expect(low.owes, isTrue);
+    expect(CommissionsRepository.rentLabel(staff, low.periods), 'Alquiler de la semana');
+    // Vendió más que el alquiler: le toca el saldo
+    final big = StaffEarnings(juan.id, [
+      ...pending.items,
+      Commission(id: 'x', businessId: businessId, staffId: juan.id, label: 'Corte', base: 120000, pct: 100, amount: 120000,
+          date: now, updatedAt: now),
+    ]);
+    final high = CommissionsRepository.balanceFor(staff, big);
+    expect(high.balance, 30000);
+    expect(high.owes, isFalse);
+    // Quien no alquila: sin alquiler
+    final plain = CommissionsRepository.balanceFor(staff.copyWithRent(0, 'SEMANA'), pending);
+    expect(plain.rent, 0);
+    expect(plain.balance, 10000);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  });
+
+  testWidgets('Comisiones: quien alquila y vendió menos sale «Te debe» y sin «Pagar» (0.18.21)', (tester) async {
+    await tester.runAsync(() async {
+      final (juan, _, lavado, _) = await setUpTeam();
+      await repo.saveStaff(juan.copyWith().copyWithRent(100000, 'SEMANA'));
+      var o = await repo.createOrder(businessId: businessId, vehicleKind: 'MOTO', lines: [lineOf(lavado, 'MOTO')], now: now);
+      final board = await repo.loadBoard(businessId, now: now);
+      o = await repo.startLine(o, 0, [juan.id], board: board, now: now);
+      o = await repo.finishLine(o, 0, now: now);
+      final sales = await SalesRepository.instance.recordServiceSale(order: o, paymentMethod: 'EFECTIVO', now: now);
+      await repo.markPaid(o, saleIds: [for (final s in sales) s.id], paymentMethod: 'EFECTIVO', total: 10000, now: now);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    });
+    await tester.pumpWidget(MaterialApp(theme: AppTheme.lightTheme, home: Scaffold(body: CommissionsView(business: business))));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+    await tester.pump();
+    expect(find.textContaining('le toca'), findsOneWidget);
+    expect(find.textContaining('Alquiler de la semana −'), findsOneWidget);
+    expect(find.textContaining('Te debe \$90.000'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Pagar'), findsNothing);
   });
 
   test('historial en vivo por placa, nombre o teléfono', () async {

@@ -75,12 +75,18 @@ SaleDocument cashTicket(CashSession s, CashSummary sum, [List<String> servicesLi
     before: [
       TicketRow('Abrió', '${PersonNames.display(s.openedBy)} · ${clockText(s.openedAt)}'),
       // Todo lo vendido junto (0.18.19): antes solo se veía cada medio por separado
+      // La devolución se ve (0.18.21): antes el total bajaba sin decir por qué
+      if (sum.returns >= 0.5) ...[
+        TicketRow('Ventas', money(sum.soldGross)),
+        TicketRow('Devoluciones', '-${money(sum.returns)}'),
+      ],
       TicketRow('Total vendido', money(sum.soldTotal), bold: true),
       TicketRow('Base', money(sum.openingAmount)),
       for (final e in sum.byMethod.entries) TicketRow(CashRegisterRepository.methodLabel(e.key), money(e.value)),
       // Transferencias por banco (0.18.12)
       for (final e in sum.bankBreakdown) TicketRow('  ${e.key}', money(e.value)),
       if (sum.tipsIn > 0) TicketRow('Propinas en efectivo', money(sum.tipsIn)),
+      for (final e in sum.tipsByMethod.entries) TicketRow(CashRegisterRepository.tipsLabel(e.key), money(e.value)),
       if (sum.tipsOut > 0) TicketRow('Propinas entregadas', '-${money(sum.tipsOut)}'),
       if (sum.entries > 0) TicketRow('Entradas', money(sum.entries)),
       if (sum.exits > 0) TicketRow('Salidas', '-${money(sum.exits)}'),
@@ -795,6 +801,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             Text(CurrencyFormatter.format(s.soldTotal), style: AppText.amount(context, size: AppText.sizeTitle)),
           ],
         ),
+        // La devolución se ve (0.18.21): «Ventas $70.000 · Devoluciones −$35.000»
+        if (s.returns >= 0.5) ...[
+          const SizedBox(height: AppSpace.sm),
+          _row('Ventas', s.soldGross),
+          _row('Devoluciones', -s.returns),
+        ],
       ],
     );
   }
@@ -804,7 +816,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final c = context.colors;
     final rows = <(String, double)>[
       ('Base inicial', s.openingAmount),
-      ('Ventas en efectivo (${s.cashSalesCount})', s.cashSales),
+      ('Ventas en efectivo (${s.cashSalesCount})', s.cashSales + s.cashReturns),
+      if (s.cashReturns != 0) ('Devoluciones en efectivo', -s.cashReturns),
       if (s.cashPayments != 0) ('Abonos de fiados en efectivo', s.cashPayments),
       if (s.tipsIn != 0) ('Propinas en efectivo', s.tipsIn),
       if (s.tipsOut != 0) ('Propinas entregadas', -s.tipsOut),
@@ -844,15 +857,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     const cashCodes = {PaymentMethod.cash, 'ABONO_EFECTIVO', PaymentMethod.credit};
     final others = [for (final e in s.byMethod.entries) if (!cashCodes.contains(e.key) && e.value.abs() >= 0.5) e];
     final credit = s.byMethod[PaymentMethod.credit] ?? 0;
-    if (others.isEmpty && credit.abs() < 0.5) return null;
+    if (others.isEmpty && credit.abs() < 0.5 && s.tipsByMethod.isEmpty) return null;
     return _card(
       children: [
         Text('Cobrado por otros medios', style: AppText.title(context)),
         const SizedBox(height: AppSpace.sm),
-        if (others.isEmpty)
+        if (others.isEmpty && s.tipsByMethod.isEmpty)
           Text('Nada todavía.', style: AppText.small(context, color: c.inkMuted))
         else
           for (final e in others) _row(CashRegisterRepository.methodLabel(e.key), e.value),
+        // Propinas por Nequi o transferencia (0.18.21): para que el medio cuadre; no son venta
+        for (final e in s.tipsByMethod.entries) _row(CashRegisterRepository.tipsLabel(e.key), e.value),
         // Transferencias por banco (0.18.12)
         if (s.bankBreakdown.isNotEmpty) ...[
           const SizedBox(height: AppSpace.sm),

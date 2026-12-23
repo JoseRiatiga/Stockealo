@@ -13,6 +13,7 @@ import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/cash/models/cash_session.dart';
 import 'package:stockealo/features/cash/presentation/screens/cash_register_screen.dart';
+import 'package:stockealo/features/reports/data/profit_report_repository.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
 import 'package:stockealo/features/suppliers/data/supplier_repository.dart';
 import 'package:stockealo/features/suppliers/models/purchase.dart';
@@ -359,5 +360,75 @@ void main() {
       expect(sum.byMethod[e.key], e.value, reason: e.key);
     }
     expect(sum.byMethod['ABONO_EFECTIVO'], 2500);
+  });
+
+  // 0.18.21 (20, 22, 23, 28, 35, 74): el caso del recorrido da los mismos números en
+  // Caja › Turno, el recibo del cierre, «Ventas de hoy» y Reportes
+  test('venta, devolución, fiado, abono y propina por Nequi cuadran en los 4 lugares', () async {
+    final session = await repo.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: opened);
+    final db = await appDb.database;
+    Future<void> line(String id, String invoice, double total, String method, {String? returnOf, required int minutes}) async {
+      final when = opened.add(Duration(minutes: minutes));
+      await db.insert('sales', {
+        'id': id, 'business_id': businessId, 'product_name': 'Camiseta básica (M · Negro)', 'variant_name': 'M · Negro',
+        'quantity': total < 0 ? -1 : 1, 'date': when.toIso8601String(), 'total': total,
+        'total_cost': total < 0 ? -15000 : 15000, 'net_profit': total < 0 ? -20000 : 20000, 'payment_method': method,
+        'invoice_number': invoice, 'return_of': returnOf, 'created_at': when.toIso8601String(), 'is_synced': 0,
+      });
+    }
+
+    await line('v1', 'F-1', 35000, 'EFECTIVO', minutes: 10);
+    await line('d1', 'F-1', -35000, 'EFECTIVO', returnOf: 'v1', minutes: 20);
+    await line('f1', 'F-2', 35000, 'FIADO', minutes: 30);
+    await line('v2', 'F-3', 35000, 'NEQUI', minutes: 35);
+    await db.insert('customers', {
+      'id': 'c1', 'business_id': businessId, 'name': 'Ana Prueba', 'debt_balance': 15000, 'created_at': opened.toIso8601String(),
+    });
+    await db.insert('customer_payments', {
+      'id': 'a1', 'business_id': businessId, 'customer_id': 'c1', 'amount': 20000, 'payment_method': 'NEQUI',
+      'date': opened.add(const Duration(minutes: 40)).toIso8601String(),
+    });
+    final served = opened.add(const Duration(minutes: 45)).toIso8601String();
+    await db.insert('work_orders', {
+      'id': 'o1', 'business_id': businessId, 'number': '1', 'status': 'ENTREGADA', 'lines': '[]', 'tip': 2000,
+      'payment_method': 'NEQUI', 'created_at': served, 'updated_at': served,
+    });
+    final until = opened.add(const Duration(hours: 2));
+
+    // Movimientos: el nombre ya trae la talla, no se repite (20)
+    final list = await repo.shiftSales(session, until: until);
+    expect(list.where((s) => !s.isPayment).map((s) => s.title).toSet(), {'Camiseta básica (M · Negro)'});
+
+    // Caja › Turno y recibo del cierre (22, 28): vendido, devuelto y total
+    final sum = await repo.summarize(session, until: until);
+    expect(sum.soldGross, 70000);
+    expect(sum.returns, 35000);
+    expect(sum.soldTotal, 35000, reason: 'la propina, el fiado y el abono no suman');
+    expect(sum.cashReturns, 35000);
+    expect(sum.cashSales, 0);
+    expect(sum.tipsByMethod, {'NEQUI': 2000}, reason: 'propina por Nequi (35)');
+    expect(sum.expected, 0, reason: 'el efectivo esperado no cambia');
+    final text = CashRegisterRepository.receipt(businessName: 'Prueba Ropa', session: session, summary: sum);
+    expect(text, contains('Ventas: \$70.000'));
+    expect(text, contains('Devoluciones: -\$35.000'));
+    expect(text, contains('Total vendido: \$35.000'));
+    expect(text, contains('Propinas (Nequi): \$2.000'));
+    final ticket = cashTicket(session, sum);
+    expect(ticket.before.map((r) => '${r.label}=${r.value}'), containsAll(['Devoluciones=-\$35.000', 'Propinas (Nequi)=\$2.000']));
+
+    // «Ventas de hoy» (22, 23, 35): mismos números, abonos y propinas aparte
+    final day = DateTime(opened.year, opened.month, opened.day);
+    final today = await SalesRepository.instance.getSalesSummary(businessId, from: day, to: day.add(const Duration(days: 1)));
+    expect(today['sold'], 105000);
+    expect(today['returned'], 35000);
+    expect(today['totalAmount'], 70000, reason: 'incluye el fiado, como antes');
+    expect(today['tipsByMethod'], {'NEQUI': 2000});
+    expect(today['paymentsByMethod'], {'NEQUI': 20000});
+
+    // Reportes (74): la devolución se ve
+    final report = await ProfitReportRepository.instance.buildRange(businessId, day, day.add(const Duration(days: 1)),
+        prevFrom: day.subtract(const Duration(days: 1)), prevTo: day);
+    expect(report.returns, 35000);
+    expect(report.revenue, 70000);
   });
 }

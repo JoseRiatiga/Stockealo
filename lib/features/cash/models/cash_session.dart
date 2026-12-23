@@ -255,6 +255,17 @@ class CashSummary {
   /// Propinas ya entregadas (salidas con motivo «Propina entregada»)
   final double tipsOut;
 
+  /// Propinas que entraron por otros medios (Nequi, transferencia…), por medio
+  /// (0.18.21): se muestran para que cada medio cuadre, pero no son venta
+  final Map<String, double> tipsByMethod;
+
+  /// Lo devuelto en el turno (en positivo), sin lo fiado (0.18.21). Ya está restado
+  /// de [soldTotal]; se muestra para que el total se entienda
+  final double returns;
+
+  /// La parte de [returns] que salió en efectivo (ya restada de [cashSales])
+  final double cashReturns;
+
   /// Entradas y salidas a mano (sin contar las propinas entregadas)
   final double entries;
   final double exits;
@@ -285,6 +296,9 @@ class CashSummary {
     required this.cashPayments,
     this.tipsIn = 0,
     this.tipsOut = 0,
+    this.tipsByMethod = const {},
+    this.returns = 0,
+    this.cashReturns = 0,
     this.entries = 0,
     this.exits = 0,
     this.cashPurchases = 0,
@@ -301,6 +315,9 @@ class CashSummary {
       .where((e) => e.key != PaymentMethod.credit && !e.key.startsWith('ABONO_'))
       .fold(0.0, (sum, e) => sum + e.value);
 
+  /// Lo vendido antes de las devoluciones: «Ventas $70.000 · Devoluciones −$35.000»
+  double get soldGross => soldTotal + returns;
+
   double get expected =>
       openingAmount + cashSales + cashPayments + tipsIn - tipsOut + entries - exits - cashPurchases;
 
@@ -311,6 +328,9 @@ class CashSummary {
         'cash_payments': cashPayments,
         'tips_in': tipsIn,
         'tips_out': tipsOut,
+        if (tipsByMethod.isNotEmpty) 'tips_by_method': tipsByMethod,
+        'returns': returns,
+        'cash_returns': cashReturns,
         'entries': entries,
         'exits': exits,
         'cash_purchases': cashPurchases,

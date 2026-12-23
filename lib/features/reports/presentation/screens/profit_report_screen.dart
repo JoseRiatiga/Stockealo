@@ -159,7 +159,13 @@ class _ProfitReportScreenState extends State<ProfitReportScreen> {
           label: 'Cómo se calcula',
           child: Column(
             children: [
-              _line('Ventas', _money(r.revenue), hint: '${r.salesCount} ${r.salesCount == 1 ? 'venta' : 'ventas'}'),
+              // La devolución se ve (0.18.21): las ventas ya vienen sin ella
+              if (r.returns >= 0.5) ...[
+                _line('Vendido', _money(r.revenue + r.returns), hint: '${r.salesCount} ${r.salesCount == 1 ? 'venta' : 'ventas'}'),
+                _line('Devoluciones', '− ${_money(r.returns)}'),
+                _line('Ventas', _money(r.revenue)),
+              ] else
+                _line('Ventas', _money(r.revenue), hint: '${r.salesCount} ${r.salesCount == 1 ? 'venta' : 'ventas'}'),
               _line('Costo de lo vendido', '− ${_money(r.cost)}'),
               _divider(),
               _line('Ganancia bruta', _money(r.grossProfit), strong: true),

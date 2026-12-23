@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../../../core/utils/clock_text.dart';
 import 'package:flutter/material.dart';
 
@@ -81,6 +83,15 @@ class _CommissionsViewState extends State<CommissionsView> {
 
   String _name(String id) => _staff[id]?.name ?? 'Persona eliminada';
 
+  /// «2 servicios · comisiones $X · propinas $Y»; para quien alquila la silla, «Le toca
+  /// $X» (0.18.21: no son comisiones, se queda con todo)
+  String _summary(StaffEarnings e) {
+    final renter = _staff[e.staffId]?.rentsChair ?? false;
+    return '${e.services} ${e.services == 1 ? 'servicio' : 'servicios'} · '
+        '${renter ? 'le toca ${CurrencyFormatter.format(e.total)}' : 'comisiones ${CurrencyFormatter.format(e.commissions)}'
+            '${e.tips != 0 ? ' · propinas ${CurrencyFormatter.format(e.tips)}' : ''}'}';
+  }
+
   Future<void> _pay(StaffEarnings e) async {
     // Servicios por sede (0.18.13): con «Todas las sedes» se mira; se paga en cada sede
     if (BranchRepository.instance.viewAll.value) {
@@ -89,20 +100,21 @@ class _CommissionsViewState extends State<CommissionsView> {
     }
     final name = _name(e.staffId);
     // Alquiler de silla (0.14.0): se descuenta de lo que le toca, una sola vez, en la
-    // sede donde trabaja ahora (0.18.13)
+    // sede donde trabaja ahora (0.18.13). Si vendió menos, no se le paga (0.18.21)
     final renter = _staff[e.staffId];
-    final rent = renter == null || renter.branchId != BranchRepository.active
-        ? (periods: 0, amount: 0.0)
-        : CommissionsRepository.chairRentFor(renter, e);
+    final bal = CommissionsRepository.balanceFor(renter, e);
+    if (bal.owes) {
+      AppToast.showWarning(context, '$name te debe ${CurrencyFormatter.format(-bal.balance)} del alquiler. No hay nada que pagarle.');
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AppDialog(
-title: '¿Pagar ${CurrencyFormatter.format(e.total)} a $name?',
+title: '¿Pagar ${CurrencyFormatter.format(bal.balance)} a $name?',
 content: Text(
-          '${e.services} ${e.services == 1 ? 'servicio' : 'servicios'} · comisiones ${CurrencyFormatter.format(e.commissions)}'
-          '${e.tips != 0 ? ' · propinas ${CurrencyFormatter.format(e.tips)}' : ''}.\n'
-          '${rent.amount > 0 ? 'Alquiler de silla (${rent.periods} ${renter!.rentPeriodLabel}): −${CurrencyFormatter.format(rent.amount)}. '
-              'Le pagas ${CurrencyFormatter.format(e.total - rent.amount)}.\n' : ''}\n'
+          '${_summary(e)}.\n'
+          '${bal.rent > 0 ? '${CommissionsRepository.rentLabel(renter!, bal.periods)}: −${CurrencyFormatter.format(bal.rent)}. '
+              'Le pagas ${CurrencyFormatter.format(bal.balance)}.\n' : ''}\n'
           'Queda como pagado y ya no aparece pendiente.',
         ),
 actions: [
@@ -113,7 +125,7 @@ actions: [
     );
     if (ok != true) return;
     try {
-      if (rent.amount > 0) e = await _repo.withChairRent(widget.business.id, e, renter!);
+      if (bal.rent > 0) e = await _repo.withChairRent(widget.business.id, e, renter!);
       await _repo.pay(widget.business.id, e, staffName: name);
       if (!mounted) return;
       final staff = _staff[e.staffId];
@@ -135,8 +147,7 @@ actions: [
           total: e.total,
           totalLabel: 'Total pagado',
           customerName: name,
-          closing: '${e.services} ${e.services == 1 ? 'servicio' : 'servicios'} · comisiones ${CurrencyFormatter.format(e.commissions)}'
-              '${e.tips != 0 ? ' · propinas ${CurrencyFormatter.format(e.tips)}' : ''}',
+          closing: _summary(e),
           stamp: TicketStamp('PAGADO', detail: dayText(now), tone: AppTone.success),
         ),
         headline: 'Pago registrado',
@@ -206,7 +217,9 @@ actions: [
   Widget build(BuildContext context) {
     final c = context.colors;
     if (_loading) return const Center(child: CircularProgressIndicator());
-    final total = _pending.fold(0.0, (s, e) => s + e.total);
+    // Con el alquiler de la silla ya descontado (0.18.21); quien debe no resta
+    final balances = {for (final e in _pending) e.staffId: CommissionsRepository.balanceFor(_staff[e.staffId], e)};
+    final total = _pending.fold(0.0, (s, e) => s + math.max(0.0, balances[e.staffId]!.balance));
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -239,6 +252,7 @@ actions: [
                   style: TextStyle(fontSize: AppText.sizeBodyLarge, fontWeight: FontWeight.w700, color: c.ink)),
               const SizedBox(height: AppSpace.sm),
               for (final e in _pending) ...[
+                if (balances[e.staffId]! case final bal)
                 AppCard(
                   onTap: () => _detail(e),
                   padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.sm, AppSpace.md),
@@ -249,17 +263,24 @@ actions: [
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(_name(e.staffId), style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
-                            Text(
-                              '${e.services} ${e.services == 1 ? 'servicio' : 'servicios'} · comisiones ${CurrencyFormatter.format(e.commissions)}'
-                              '${e.tips != 0 ? ' · propinas ${CurrencyFormatter.format(e.tips)}' : ''}',
-                              style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
-                            ),
+                            Text(_summary(e), style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
+                            // Alquiler de la silla (0.18.21): se ve antes de pagar
+                            if (bal.rent > 0)
+                              Text(
+                                '${CommissionsRepository.rentLabel(_staff[e.staffId]!, bal.periods)} −${CurrencyFormatter.format(bal.rent)}',
+                                style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
+                              ),
                           ],
                         ),
                       ),
-                      Text(CurrencyFormatter.format(e.total), style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
-                      const SizedBox(width: AppSpace.sm),
-                      FilledButton(onPressed: e.total <= 0 ? null : () => _pay(e), child: const Text('Pagar')),
+                      if (bal.owes)
+                        Text('Te debe ${CurrencyFormatter.format(-bal.balance)}',
+                            style: TextStyle(fontWeight: FontWeight.w700, color: c.warning))
+                      else ...[
+                        Text(CurrencyFormatter.format(bal.balance), style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
+                        const SizedBox(width: AppSpace.sm),
+                        FilledButton(onPressed: bal.balance <= 0 ? null : () => _pay(e), child: const Text('Pagar')),
+                      ],
                     ],
                   ),
                 ),

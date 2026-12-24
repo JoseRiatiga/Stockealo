@@ -1,4 +1,5 @@
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/widgets/app_toast.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/utils/currency_formatter.dart';
@@ -78,7 +79,11 @@ actions: [
     );
 
     if (confirm == true) {
-      await _salesRepo.deleteQuotation(q.id);
+      try {
+        await _salesRepo.deleteQuotation(q.id);
+      } on StateError catch (e) {
+        if (mounted) AppToast.showWarning(context, e.message);
+      }
       _loadQuotations();
     }
   }

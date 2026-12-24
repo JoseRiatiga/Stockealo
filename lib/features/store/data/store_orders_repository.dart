@@ -213,6 +213,38 @@ class StoreOrdersRepository {
     return status == cloudPending ? null : status;
   }
 
+  /// Lo elimina en la nube si nadie lo ha vendido (0.18.24). Devuelve false si otro
+  /// equipo ya lo vendió: aquí también queda vendido. Sin conexión queda en la cola,
+  /// que tampoco tapa una venta.
+  Future<bool> reject(String id, String businessId) async {
+    String? status;
+    try {
+      status = await (debugReject ?? _rejectInCloud)(id).timeout(const Duration(seconds: 6));
+    } catch (e) {
+      debugPrint('No se pudo eliminar el pedido en la nube: $e');
+    }
+    // Si lo apartó este equipo y la venta falló, no lo vendió otro
+    final mine = _claimedHere.contains(id);
+    if (status == cloudSold && !mine) {
+      await applyCloudStatuses(businessId, {id: cloudSold});
+      return false;
+    }
+    if (status == null || status == cloudSold) await SupabaseService.instance.updateStoreOrderInCloud(id, cloudRejected);
+    return true;
+  }
+
+  /// Cómo quedó el pedido: [cloudRejected] si se eliminó; null si no se sabe
+  static Future<String?> _rejectInCloud(String id) async {
+    final client = SupabaseService.instance.client;
+    if (client == null || client.auth.currentSession == null) return null;
+    final done =
+        await client.from('store_orders').update({'status': cloudRejected}).eq('id', id).eq('status', cloudPending).select('id');
+    if (done.isNotEmpty) return cloudRejected;
+    final row = await client.from('store_orders').select('status').eq('id', id).maybeSingle();
+    final status = row?['status'] as String?;
+    return status == cloudPending ? null : status;
+  }
+
   /// Lo devuelve si al final no se vendió
   Future<void> release(Quotation q) async {
     if (debugRelease != null) return debugRelease!(q.id);
@@ -222,6 +254,8 @@ class StoreOrdersRepository {
   /// Solo para pruebas: responde en lugar de la nube el estado que tenía el pedido
   @visibleForTesting
   static Future<String?> Function(String id)? debugClaim;
+  @visibleForTesting
+  static Future<String?> Function(String id)? debugReject;
   @visibleForTesting
   static void Function(String id)? debugRelease;
 

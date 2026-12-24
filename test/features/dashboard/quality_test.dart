@@ -120,6 +120,28 @@ void main() {
     expect(find.text('Al día'), findsNothing);
   });
 
+  testWidgets('la nube dice qué no subió y por qué (0.18.24)', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.lightTheme,
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: SyncIssueList(
+            status: const SyncStatus(failed: 7),
+            load: () async => [
+              for (var i = 0; i < 7; i++)
+                SyncIssue(operation: 'upsert_sale', payload: {'total': 1000 * (i + 1)}, error: 'message: branch_inactive'),
+            ],
+          ),
+        ),
+      ),
+    ));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+    expect(find.text('Venta de \$1.000'), findsOneWidget);
+    expect(find.text('La sede está cerrada o no tiene cupo en tu plan.'), findsNWidgets(SyncIssueList.maxShown));
+    expect(find.text('Y 2 más'), findsOneWidget);
+  });
+
   test('productos quietos: con stock, sin ventas en 30 días y no los nuevos', () async {
     await product('quieto', stock: 4, cost: 5000);
     await product('vende');

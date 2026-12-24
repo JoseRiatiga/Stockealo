@@ -32,6 +32,25 @@ void main() {
       });
     }
 
+    test('lo que está en la cola sube por la cola, y cada venta con su sede (0.18.24)', () {
+      for (final table in ['products', 'customers', 'sales']) {
+        expect(body, contains("notQueued('$table', await rowsOf('$table', "));
+      }
+      expect(body, contains("'branch_id': s['branch_id']"));
+    });
+
+    test('bajar no pisa lo que la nube todavía no aceptó (0.18.24)', () {
+      final down = source.substring(source.indexOf('Future<SyncResult> _syncFromCloud('), source.indexOf('// Escrituras a la nube'));
+      expect(down.indexOf('heldRecords()'), greaterThan(down.indexOf('flushPendingSync()')));
+      for (final table in [
+        'businesses', 'categories', 'business_roles', 'sales_goals', 'business_members', 'products', 'product_variants',
+        'customers', 'sales', 'suppliers', 'purchases', 'supplier_orders', 'stock', 'debts',
+      ]) {
+        expect(down, contains("held.contains('$table:"), reason: table);
+      }
+      expect("held.contains('\$table:".allMatches(down), hasLength(2), reason: 'lotes y las tablas de servicios y caja');
+    });
+
     test('los negocios que ya están en la nube no se vuelven a subir', () {
       expect(body, contains("_existingIds(client!, 'businesses', ids)"));
       // Ya en la nube: solo con la copia local pendiente. Faltantes: solo los propios

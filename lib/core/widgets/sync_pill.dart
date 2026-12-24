@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 
 import '../design/app_dialog.dart';
 import '../design/status_pill.dart';
+import '../database/app_database.dart';
 import '../services/supabase_service.dart';
+import '../services/sync_issue_text.dart';
 import '../services/sync_queue.dart';
 import '../theme/app_tokens.dart';
 import 'app_toast.dart';
@@ -36,6 +38,9 @@ class SyncPill extends StatefulWidget {
     return (label: 'Al día', tone: AppTone.success, icon: Icons.cloud_done_outlined);
   }
 
+  /// «La nube»: cómo va, qué no subió y por qué, y «Sincronizar ahora»
+  static Future<void> showDetails(BuildContext context) => _SyncPillState._details(context);
+
   @override
   State<SyncPill> createState() => _SyncPillState();
 }
@@ -64,7 +69,7 @@ class _SyncPillState extends State<SyncPill> {
     } catch (_) {}
   }
 
-  Future<void> _details(BuildContext context) async {
+  static Future<void> _details(BuildContext context) async {
     await AppSheet.show<void>(
       context: context,
       title: 'La nube',
@@ -80,14 +85,15 @@ class _SyncPillState extends State<SyncPill> {
               const SizedBox(height: AppSpace.md),
               Text(
                 s.failed > 0 && !s.offline
-                    ? 'La nube no aceptó ${s.failed == 1 ? 'un cambio' : '${s.failed} cambios'}. No se borran: siguen guardados en este celular.'
+                    ? '${s.failed == 1 ? 'Un cambio no subió. No se borra: sigue guardado' : '${s.failed} cambios no subieron. No se borran: siguen guardados'} en este equipo y se ${s.failed == 1 ? 'vuelve a intentar solo' : 'vuelven a intentar solos'}.'
                     : s.offline
-                        ? 'Tus ventas y cambios se guardan en este celular y suben solos cuando vuelva el internet.'
+                        ? 'Tus ventas y cambios se guardan en este equipo y suben solos cuando vuelva el internet.'
                         : s.pending > 0
                             ? 'Subiendo tus últimos cambios a la nube.'
-                            : 'Todo lo de este celular ya está en la nube.',
+                            : 'Todo lo de este equipo ya está en la nube.',
                 style: AppText.body(ctx),
               ),
+              if (s.failed > 0) SyncIssueList(status: s),
               if (last != null) ...[
                 const SizedBox(height: AppSpace.xs),
                 Text('Última subida: ${DateFormat("d 'de' MMM, h:mm a", 'es_CO').format(last)}',
@@ -143,6 +149,76 @@ class _SyncPillState extends State<SyncPill> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Los cambios que no subieron, cada uno con su motivo (0.18.24)
+class SyncIssueList extends StatefulWidget {
+  /// Al cambiar, se vuelve a leer la cola
+  final SyncStatus status;
+
+  /// Para las pruebas
+  final Future<List<SyncIssue>> Function()? load;
+
+  const SyncIssueList({super.key, required this.status, this.load});
+
+  /// Los demás se resumen en «Y N más»
+  static const maxShown = 5;
+
+  @override
+  State<SyncIssueList> createState() => _SyncIssueListState();
+}
+
+class _SyncIssueListState extends State<SyncIssueList> {
+  List<SyncIssue> _issues = const [];
+  Map<String, String> _branches = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant SyncIssueList old) {
+    super.didUpdateWidget(old);
+    if (old.status != widget.status) _load();
+  }
+
+  Future<void> _load() async {
+    final issues = await (widget.load ?? SyncQueue.instance.issues)();
+    var branches = const <String, String>{};
+    try {
+      final db = await AppDatabase.instance.database;
+      branches = {for (final b in await db.query('branches', columns: ['id', 'name'])) b['id'] as String: b['name'] as String};
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _issues = issues;
+        _branches = branches;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final more = _issues.length - SyncIssueList.maxShown;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final i in _issues.take(SyncIssueList.maxShown)) ...[
+          const SizedBox(height: AppSpace.md),
+          Text(SyncIssueText.title(i), style: AppText.body(context, weight: FontWeight.w600)),
+          Text(SyncIssueText.reason(i, branchName: _branches[i.payload['branch_id']]),
+              style: AppText.small(context, color: context.colors.inkMuted)),
+        ],
+        if (more > 0) ...[
+          const SizedBox(height: AppSpace.md),
+          Text('Y $more más', style: AppText.small(context, color: context.colors.inkMuted)),
+        ],
+        const SizedBox(height: AppSpace.md),
+      ],
     );
   }
 }

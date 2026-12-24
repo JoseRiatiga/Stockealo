@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../design/status_pill.dart';
-import '../services/supabase_service.dart';
 import '../services/sync_queue.dart';
 import '../theme/app_tokens.dart';
+import 'sync_pill.dart';
 
 /// Aviso flotante de la subida a la nube (0.13.4):
 /// - sin conexión: «Sin conexión · tus ventas se guardan y se suben solas al volver»;
-/// - con cambios que la nube rechazó: «N cambios no se pudieron subir · Reintentar».
+/// - con cambios que la nube rechazó: «N cambios no se pudieron subir · Ver por qué».
 /// Cuando todo está al día no se ve.
 class SyncBanner extends StatelessWidget {
   const SyncBanner({super.key});
@@ -31,12 +31,7 @@ class SyncBanner extends StatelessWidget {
           ),
           child: InkWell(
             borderRadius: BorderRadius.circular(AppRadius.pill),
-            onTap: failed
-                ? () async {
-                    await SyncQueue.instance.retryFailed();
-                    await SupabaseService.instance.flushPendingSync();
-                  }
-                : null,
+            onTap: failed ? () => SyncPill.showDetails(context) : null,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm),
               child: Row(
@@ -47,7 +42,7 @@ class SyncBanner extends StatelessWidget {
                   Flexible(
                     child: Text(
                       failed
-                          ? '${s.failed} ${s.failed == 1 ? 'cambio no se pudo' : 'cambios no se pudieron'} subir · Reintentar'
+                          ? '${s.failed} ${s.failed == 1 ? 'cambio no se pudo' : 'cambios no se pudieron'} subir · Ver por qué'
                           : 'Sin conexión · ${s.pending > 0 ? '${s.pending} por subir. ' : ''}Tus ventas se guardan y se suben solas al volver',
                       style: AppText.small(context, weight: FontWeight.w600, color: c.ink),
                     ),

@@ -115615,7 +115615,7 @@ yC(a,b,c){return this.axJ(a,b,c)},
 axJ(a,b,c){var s=0,r=A.t(t.H),q=1,p=[],o=this,n,m,l,k,j
 var $async$yC=A.u(function(d,e){if(d===1){p.push(e)
 s=q}for(;;)switch(s){case 0:q=3
-l=c==="CORREGIDO"?"0.18.22":null
+l=c==="CORREGIDO"?"0.18.23":null
 s=6
 return A.m(o.Cw(b.a,c,l),$async$yC)
 case 6:if(a.e!=null)A.cl(a,!1).ev(null)
@@ -115719,7 +115719,7 @@ A.aC7.prototype={
 $1(a){var s,r,q,p,o,n,m,l,k=null,j=this.b,i=A.Zr(j.b,A.e1(a,14,B.an,k,1.45,k),k),h=A.O("Estado: "+j.gTK(),k,k,k,k,A.cP(a,A.c_(a).r,B.r),k,k,k),g=t.p,f=A.b([],g)
 for(s=B.ro.ghc(),s=s.ga6(s),r=this.a,q=j.x,p=!j.z;s.t();){o=s.gN()
 n=o.a
-m=A.O(n==="CORREGIDO"?"Corregido en 0.18.22":o.b,k,k,k,k,k,k,k,k)
+m=A.O(n==="CORREGIDO"?"Corregido en 0.18.23":o.b,k,k,k,k,k,k,k,k)
 n=q===n&&p
 f.push(A.Cz(m,new A.aC5(r,a,j,o),n))}f=A.fD(B.bc,f,B.c8,4,4)
 s=A.b([],g)
@@ -119039,7 +119039,7 @@ f=i.length>500?B.c.a5(i,0,500):i
 if(h==null)e=null
 else e=h.length>4000?B.c.a5(h,0,4000):h
 d=t.z
-m=A.a4(["p_app",k,"p_version","0.18.22+82","p_platform",j,"p_kind",a1,"p_fingerprint",g,"p_message",f,"p_stack",e],t.N,d)
+m=A.a4(["p_app",k,"p_version","0.18.23+83","p_platform",j,"p_kind",a1,"p_fingerprint",g,"p_message",f,"p_stack",e],t.N,d)
 l=null
 p=4
 s=l!=null?7:9

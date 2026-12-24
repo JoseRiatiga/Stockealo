@@ -337,6 +337,118 @@ void main() {
     expect(fixed.single['quantity'], 1);
   });
 
+  // 0.18.23: varias personas atienden los mismos pedidos desde equipos distintos
+  group('Pedidos entre equipos', () {
+    final repo = StoreOrdersRepository.instance;
+    tearDown(() {
+      StoreOrdersRepository.debugClaim = null;
+      StoreOrdersRepository.debugRelease = null;
+    });
+
+    test('lo que otro equipo vendió queda vendido aquí, y lo que eliminó se quita', () async {
+      final db = await appDb.database;
+      Map<String, Object> order(String id) => {
+            'id': id, 'code': id, 'customer_name': id, 'total': 35000, 'created_at': appNow().toUtc().toIso8601String(),
+            'lines': [
+              {'product_id': 'p1', 'name': 'Camiseta', 'quantity': 1, 'unit_price': 35000, 'subtotal': 35000},
+            ],
+          };
+      await repo.saveOrders(businessId, [order('otro-vendio'), order('otro-borro'), order('sigue'), order('vendido-aqui')]);
+      await db.update('quotations', {'status': 'FACTURADA'}, where: "id = 'vendido-aqui'");
+
+      await repo.applyCloudStatuses(businessId, {
+        'otro-vendio': 'CONFIRMADO',
+        'otro-borro': 'RECHAZADO',
+        'sigue': 'PENDIENTE',
+        // Lo que ya es venta en este equipo no se borra, diga lo que diga la nube
+        'vendido-aqui': 'RECHAZADO',
+        // Una cotización propia no es un pedido de la tienda
+        'q1': 'CONFIRMADO',
+      });
+
+      final status = {for (final r in await db.query('quotations')) r['id']: r['status']};
+      expect(status, {
+        'o1': 'PENDIENTE',
+        'q1': 'PENDIENTE',
+        'otro-vendio': 'FACTURADA',
+        'sigue': 'PENDIENTE',
+        'vendido-aqui': 'FACTURADA',
+      });
+      expect(await db.query('quotation_items', where: "quotation_id = 'otro-borro'"), isEmpty);
+      expect(await repo.pendingCount(businessId), 2);
+    });
+
+    Future<void> trySell(WidgetTester tester) async {
+      await tester.runAsync(() => cash.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Rosa'));
+      await show(tester, StoreOrdersScreen(business: business, role: 'OWNER'));
+      await waitFor(tester, find.text('Ana Gómez'));
+      await tester.tap(find.text('Vender'));
+      await waitFor(tester, find.text('¿Cómo se entrega?'));
+    }
+
+    testWidgets('si otro ya lo vendió no se vende dos veces, y aquí queda «Vendido»', (tester) async {
+      StoreOrdersRepository.debugClaim = (_) async => 'CONFIRMADO';
+      await trySell(tester);
+      await tester.tap(find.text('Vender \$70.000'));
+      await waitFor(tester, find.text('Otra persona del equipo ya vendió este pedido.'));
+      await waitFor(tester, find.text('Vendido'));
+      expect(find.text('Vender'), findsNothing);
+      expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, isEmpty);
+      await drain(tester);
+    });
+
+    testWidgets('si otro lo eliminó tampoco se vende', (tester) async {
+      StoreOrdersRepository.debugClaim = (_) async => 'RECHAZADO';
+      await trySell(tester);
+      await tester.tap(find.text('Vender \$70.000'));
+      await waitFor(tester, find.text('Otra persona del equipo ya eliminó este pedido.'));
+      expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, isEmpty);
+      await drain(tester);
+      final left = (await tester.runAsync(() => sales.getQuotations(businessId: businessId)))!;
+      expect(left.map((q) => q.id), ['q1']);
+    });
+
+    testWidgets('apartado por este equipo, o sin conexión, se vende normal', (tester) async {
+      for (final cloud in <Future<String?> Function(String)>[(_) async => 'PENDIENTE', (_) async => throw Exception('sin internet')]) {
+        await tester.runAsync(() async {
+          final db = await appDb.database;
+          await db.delete('sales');
+          await db.update('quotations', {'status': 'PENDIENTE'}, where: "id = 'o1'");
+          await db.delete('cash_sessions');
+        });
+        StoreOrdersRepository.debugClaim = cloud;
+        await trySell(tester);
+        await tester.tap(find.text('Vender \$70.000'));
+        await waitFor(tester, find.text('POR COBRAR'));
+        expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, hasLength(1));
+        await drain(tester);
+      }
+    });
+
+    testWidgets('si la venta falla después de apartarlo, el pedido se suelta', (tester) async {
+      final released = <String>[];
+      StoreOrdersRepository.debugRelease = released.add;
+      StoreOrdersRepository.debugClaim = (_) async {
+        // La caja se cierra justo en ese momento
+        await (await appDb.database).delete('cash_sessions');
+        // y la app baja los pedidos: la nube ya lo da por vendido, pero lo apartó este equipo
+        await repo.applyCloudStatuses(businessId, {'o1': 'CONFIRMADO'});
+        return 'PENDIENTE';
+      };
+      await trySell(tester);
+      await tester.tap(find.text('Vender \$70.000'));
+      for (var i = 0; i < 40 && released.isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(released, ['o1']);
+      final q = (await tester.runAsync(() => sales.getQuotations(businessId: businessId)))!.firstWhere((q) => q.id == 'o1');
+      expect(q.status, 'PENDIENTE');
+      expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, isEmpty);
+      await drain(tester);
+    });
+  });
+
   test('la talla no se repite en el pedido', () {
     QuotationItem item(String name, String? variant) => QuotationItem(
         id: 'i', quotationId: 'q', productId: 'p1', productName: name, quantity: 1, unitPrice: 35000, subtotal: 35000, variantName: variant);

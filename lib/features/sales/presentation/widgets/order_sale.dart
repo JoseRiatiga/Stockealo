@@ -13,6 +13,7 @@ import '../../../business/presentation/active_business_scope.dart';
 import '../../../cash/presentation/widgets/open_cash.dart';
 import '../../../products/data/product_repository.dart';
 import '../../../products/models/product_variant.dart';
+import '../../../store/data/store_orders_repository.dart';
 import '../../data/sales_repository.dart';
 import '../../models/cart_item.dart';
 import '../../models/payment_method.dart';
@@ -39,6 +40,8 @@ abstract final class OrderSale {
       return false;
     }
     final biz = ActiveBusinessScope.read(context);
+    // Este equipo lo apartó en la nube y todavía no es una venta (0.18.23)
+    var claimed = false;
     try {
       // Si falta stock se dice antes de preguntar nada
       await _items(q);
@@ -56,9 +59,21 @@ abstract final class OrderSale {
         builder: (_) => OrderSaleForm(order: q),
       );
       if (choice == null) return false;
+      final items = await _items(q);
+      if (q.fromStore) {
+        final claim = await StoreOrdersRepository.instance.claim(q);
+        if (claim == OrderClaim.sold || claim == OrderClaim.rejected) {
+          if (context.mounted) {
+            AppToast.showWarning(context,
+                'Otra persona del equipo ya ${claim == OrderClaim.sold ? 'vendió' : 'eliminó'} este pedido.');
+          }
+          return false;
+        }
+        claimed = claim == OrderClaim.mine;
+      }
       final sales = await SalesRepository.instance.recordMultiProductSale(
         businessId: q.businessId,
-        items: await _items(q),
+        items: items,
         paymentMethod: choice.paymentMethod,
         customerName: q.customerName,
         discountAmount: q.discountAmount,
@@ -67,12 +82,14 @@ abstract final class OrderSale {
         deliveryNote: choice.deliveryNote,
         deliveryFee: choice.deliveryFee,
       );
+      claimed = false;
       await SalesRepository.instance.markQuotationAsBilled(q.id);
       if (context.mounted) {
         DigitalTicketModal.show(context, salesList: sales, discountAmount: q.discountAmount, justSold: true);
       }
       return true;
     } catch (e) {
+      if (claimed) await StoreOrdersRepository.instance.release(q);
       if (context.mounted) AppToast.showError(context, '$e'.replaceFirst('Exception: ', '').replaceFirst('Bad state: ', ''));
       return false;
     }

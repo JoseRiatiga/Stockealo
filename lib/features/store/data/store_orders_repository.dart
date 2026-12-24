@@ -1,6 +1,7 @@
 import '../../business/data/branch_repository.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/app_database.dart';
@@ -10,6 +11,21 @@ import '../../../core/utils/business_clock.dart';
 
 /// Un pedido que acaba de llegar
 typedef NewStoreOrder = ({String id, String code, String? name, double total});
+
+/// Lo que responde la nube al apartar un pedido para venderlo (0.18.23)
+enum OrderClaim {
+  /// Lo apartó este equipo: se puede vender
+  mine,
+
+  /// Otro equipo ya lo vendió
+  sold,
+
+  /// Otro equipo ya lo eliminó
+  rejected,
+
+  /// Sin conexión: no se sabe, y no se frena la venta
+  unknown,
+}
 
 /// Quién avisa de los pedidos (la campana y el celular). Lo conecta la navegación
 /// de la app; así este repositorio no depende de las pantallas ni de los avisos.
@@ -26,6 +42,11 @@ class StoreOrdersRepository {
   static final StoreOrdersRepository instance = StoreOrdersRepository._();
 
   static const validDays = 7;
+
+  /// Estados del pedido en la nube
+  static const cloudPending = 'PENDIENTE';
+  static const cloudSold = 'CONFIRMADO';
+  static const cloudRejected = 'RECHAZADO';
 
   /// Pedidos sin ver: el número de «Pedidos de la tienda» en el menú. Se pone en 0 al abrirlo.
   final ValueNotifier<int> unseen = ValueNotifier(0);
@@ -107,13 +128,102 @@ class StoreOrdersRepository {
     final client = SupabaseService.instance.client;
     if (client == null || client.auth.currentSession == null) return const [];
     try {
-      final rows = await client.from('store_orders').select().eq('business_id', businessId).eq('status', 'PENDIENTE');
-      return await saveOrders(businessId, rows);
+      final rows = await client.from('store_orders').select().eq('business_id', businessId).eq('status', cloudPending);
+      final added = await saveOrders(businessId, rows);
+      await _catchUp(client, businessId, {for (final r in rows) r['id'] as String});
+      return added;
     } catch (e) {
       debugPrint('Pedidos de la tienda: $e');
       return const [];
     }
   }
+
+  /// Los que apartó este equipo: que la nube los dé por vendidos no quiere decir que los
+  /// vendió otro, y si la venta falla tienen que seguir sin vender
+  final Set<String> _claimedHere = {};
+
+  /// Pone al día los pedidos de este equipo con lo que hicieron los demás (0.18.23)
+  @visibleForTesting
+  Future<void> applyCloudStatuses(String businessId, Map<String, String> statuses) async {
+    final db = await AppDatabase.instance.database;
+    // Solo los que aquí siguen sin vender: lo que ya es venta en este equipo no se toca
+    const mine = 'id = ? AND business_id = ? AND source = ? AND status = ?';
+    await db.transaction((txn) async {
+      for (final e in statuses.entries) {
+        final args = [e.key, businessId, Quotation.sourceStore, 'PENDIENTE'];
+        if (e.value == cloudSold) {
+          if (_claimedHere.contains(e.key)) continue;
+          await txn.update('quotations', {'status': 'FACTURADA'}, where: mine, whereArgs: args);
+        } else if (e.value == cloudRejected) {
+          if (await txn.delete('quotations', where: mine, whereArgs: args) > 0) {
+            await txn.delete('quotation_items', where: 'quotation_id = ?', whereArgs: [e.key]);
+          }
+        }
+      }
+    });
+  }
+
+  /// Los pedidos que aquí siguen sin vender pero la nube ya no tiene como pendientes:
+  /// los vendió o los eliminó otro equipo
+  Future<void> _catchUp(SupabaseClient client, String businessId, Set<String> stillPending) async {
+    final db = await AppDatabase.instance.database;
+    final local = await db.query('quotations',
+        columns: ['id'],
+        where: "business_id = ? AND source = ? AND status = 'PENDIENTE'",
+        whereArgs: [businessId, Quotation.sourceStore],
+        orderBy: 'created_at DESC');
+    // De a 100: los que queden se ponen al día en la próxima descarga
+    final ids = [for (final r in local) r['id'] as String].where((id) => !stillPending.contains(id)).take(100).toList();
+    if (ids.isEmpty) return;
+    final rows = await client.from('store_orders').select('id, status').eq('business_id', businessId).inFilter('id', ids);
+    await applyCloudStatuses(businessId, {for (final r in rows) r['id'] as String: r['status'] as String});
+  }
+
+  /// Aparta el pedido en la nube antes de venderlo: si dos equipos lo intentan a la vez,
+  /// solo uno puede. Si otro ya lo vendió o lo eliminó, aquí también queda así.
+  Future<OrderClaim> claim(Quotation q) async {
+    final String? status;
+    _claimedHere.add(q.id);
+    try {
+      status = await (debugClaim ?? _claimInCloud)(q.id).timeout(const Duration(seconds: 6));
+    } catch (e) {
+      debugPrint('No se pudo apartar el pedido: $e');
+      return OrderClaim.unknown;
+    }
+    if (status == null) return OrderClaim.unknown;
+    if (status != cloudSold && status != cloudRejected) return OrderClaim.mine;
+    _claimedHere.remove(q.id);
+    await applyCloudStatuses(q.businessId, {q.id: status});
+    return status == cloudSold ? OrderClaim.sold : OrderClaim.rejected;
+  }
+
+  /// El estado que tenía el pedido: [cloudPending] si lo apartó este equipo
+  static Future<String?> _claimInCloud(String id) async {
+    final client = SupabaseService.instance.client;
+    if (client == null || client.auth.currentSession == null) return null;
+    final claimed = await client
+        .from('store_orders')
+        .update({'status': cloudSold})
+        .eq('id', id)
+        .eq('status', cloudPending)
+        .select('id');
+    if (claimed.isNotEmpty) return cloudPending;
+    final row = await client.from('store_orders').select('status').eq('id', id).maybeSingle();
+    final status = row?['status'] as String?;
+    return status == cloudPending ? null : status;
+  }
+
+  /// Lo devuelve si al final no se vendió
+  Future<void> release(Quotation q) async {
+    if (debugRelease != null) return debugRelease!(q.id);
+    await SupabaseService.instance.updateStoreOrderInCloud(q.id, cloudPending);
+  }
+
+  /// Solo para pruebas: responde en lugar de la nube el estado que tenía el pedido
+  @visibleForTesting
+  static Future<String?> Function(String id)? debugClaim;
+  @visibleForTesting
+  static void Function(String id)? debugRelease;
 
   /// Guarda en el equipo los pedidos bajados de la nube y devuelve solo los nuevos
   @visibleForTesting

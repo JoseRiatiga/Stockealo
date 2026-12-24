@@ -95,13 +95,12 @@ class _StoreOrdersScreenState extends State<StoreOrdersScreen> {
   Future<void> _sell(Quotation q) async {
     if (_busy) return;
     setState(() => _busy = true);
-    final sold = await OrderSale.sell(context, q);
+    await OrderSale.sell(context, q);
     if (!mounted) return;
     setState(() => _busy = false);
-    if (sold) {
-      await StoreOrdersRepository.instance.refreshUnseen(widget.business.id);
-      await _load();
-    }
+    // También si no se vendió: pudo venderlo o eliminarlo otra persona (0.18.23)
+    await StoreOrdersRepository.instance.refreshUnseen(widget.business.id);
+    await _load();
   }
 
   Future<void> _delete(Quotation q) async {

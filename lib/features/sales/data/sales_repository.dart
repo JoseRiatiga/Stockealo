@@ -881,22 +881,27 @@ class SalesRepository {
     ];
   }
 
-  /// Ventas por entregar, agrupadas por número de venta (las más viejas primero)
+  /// Cuánto se ha devuelto de cada línea, para leerlo junto con las ventas `s` (0.18.23)
+  static const _returnedJoin = 'LEFT JOIN (SELECT return_of AS returned_line, SUM(-quantity) AS returned_quantity FROM sales '
+      'WHERE return_of IS NOT NULL AND voided_at IS NULL GROUP BY return_of) r ON r.returned_line = s.id';
+
+  /// Ventas por entregar, agrupadas por número de venta (las más viejas primero). Sin las
+  /// que se devolvieron completas; si queda algo por llevar, la venta va con todas sus líneas
   Future<List<List<Sale>>> pendingDeliveries(String businessId) async {
     final db = await _dbProvider.database;
-    final rows = await db.query('sales',
+    final rows = await db.rawQuery(
+        'SELECT s.*, r.returned_quantity FROM sales s $_returnedJoin '
         // Lo que falta cobrar al recibir no sale de la lista, aunque una versión vieja de
         // la app lo haya marcado entregado sin preguntar cómo pagó (0.18.22)
-        where: 'business_id = ? AND (delivery_status = ? OR (payment_method = ? AND return_of IS NULL)) '
-            'AND voided_at IS NULL${BranchRepository.scope()}',
-        whereArgs: [businessId, Sale.toDeliver, PaymentMethod.onDelivery, ...BranchRepository.scopeArgs()],
-        orderBy: 'date ASC');
+        'WHERE s.business_id = ? AND (s.delivery_status = ? OR (s.payment_method = ? AND s.return_of IS NULL)) '
+        "AND s.voided_at IS NULL${BranchRepository.scope('s.branch_id')} ORDER BY s.date ASC",
+        [businessId, Sale.toDeliver, PaymentMethod.onDelivery, ...BranchRepository.scopeArgs()]);
     final groups = <String, List<Sale>>{};
     for (final r in rows) {
       final s = saleFromRow(r);
       groups.putIfAbsent(s.invoiceNumber ?? s.id, () => []).add(s);
     }
-    return groups.values.toList();
+    return groups.values.where((g) => !g.every((s) => s.fullyReturned)).toList();
   }
 
   /// Lo que hay que cobrar al entregar un «Paga al recibir» (0.18.22): los productos, sin
@@ -1010,10 +1015,12 @@ class SalesRepository {
   }) async {
     final db = await _dbProvider.database;
     String sql = '''
-      SELECT s.*, COALESCE(s.product_photo_path, p.photo_path) AS resolved_photo, p.name AS current_name, w.plate AS order_plate
+      SELECT s.*, COALESCE(s.product_photo_path, p.photo_path) AS resolved_photo, p.name AS current_name, w.plate AS order_plate,
+             r.returned_quantity
       FROM sales s
       LEFT JOIN products p ON s.product_id = p.id
       LEFT JOIN work_orders w ON w.id = s.work_order_id
+      $_returnedJoin
       WHERE s.business_id = ?${BranchRepository.scope('s.branch_id')}
     ''';
     // Sede elegida (0.18.0)
@@ -1037,8 +1044,8 @@ class SalesRepository {
     final db = await _dbProvider.database;
     // Con el nombre de hoy de cada producto, para la lista (0.16.8, D1)
     final rows = await db.rawQuery(
-        'SELECT s.*, p.name AS current_name, w.plate AS order_plate FROM sales s LEFT JOIN products p ON p.id = s.product_id '
-        'LEFT JOIN work_orders w ON w.id = s.work_order_id '
+        'SELECT s.*, p.name AS current_name, w.plate AS order_plate, r.returned_quantity FROM sales s LEFT JOIN products p ON p.id = s.product_id '
+        'LEFT JOIN work_orders w ON w.id = s.work_order_id $_returnedJoin '
         'WHERE s.business_id = ? AND s.invoice_number = ? ORDER BY s.rowid',
         [sale.businessId, sale.invoiceNumber]);
     return rows.isEmpty ? [sale] : [for (final r in rows) saleFromRow(r)];
@@ -1100,6 +1107,7 @@ class SalesRepository {
       transferRef: map['transfer_ref'] as String?,
       currentName: map['current_name'] as String?,
       plate: map['order_plate'] as String?,
+      returned: (map['returned_quantity'] as num?)?.toInt() ?? 0,
     );
   }
 

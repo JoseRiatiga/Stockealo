@@ -78,7 +78,7 @@ class Sale {
   static const toDeliver = 'PENDIENTE';
   static const delivered = 'ENTREGADO';
 
-  bool get pendingDelivery => deliveryStatus == toDeliver && !isVoided;
+  bool get pendingDelivery => deliveryStatus == toDeliver && !isVoided && !fullyReturned;
 
   /// Cómo se escribe la entrega en [deliveryNote] (0.18.22): «Envío: dirección · Cel.
   /// 300…» o «Lo recoge después · Cel. 300…». Es texto para que cualquier versión de la
@@ -108,6 +108,15 @@ class Sale {
 
   /// Placa del vehículo si se cobró en Servicios (0.18.22): también solo al leer, de su orden
   final String? plate;
+
+  /// Cuántas unidades de esta línea ya se devolvieron (0.18.23); solo al leer, no se guarda
+  final int returned;
+
+  /// Lo que todavía se queda el cliente
+  int get quantityLeft => quantity - returned;
+
+  /// Se devolvió todo: ya no hay nada que entregar
+  bool get fullyReturned => returned > 0 && quantityLeft <= 0;
 
   /// Para listas y reportes: el nombre de hoy. El recibo usa [productName], el del día
   String get listName => (currentName ?? '').trim().isNotEmpty ? currentName!.trim() : productName;
@@ -154,6 +163,7 @@ class Sale {
     this.transferRef,
     this.currentName,
     this.plate,
+    this.returned = 0,
   });
 
   Map<String, dynamic> toMap() {

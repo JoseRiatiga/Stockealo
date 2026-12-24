@@ -235,7 +235,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
             PaymentMethod.cash => 'Le devuelves $money en efectivo: sale de la caja.',
             PaymentMethod.credit => 'Su deuda baja $money.',
             // Todavía no ha entrado plata (0.18.22)
-            PaymentMethod.onDelivery => 'Todavía no ha pagado: al entregar se cobran $money menos.',
+            PaymentMethod.onDelivery => 'Todavía no ha pagado: se le cobran $money menos.',
             _ => 'Le devuelves $money ${PaymentMethod.phrase(refund)}.',
           };
           return Column(

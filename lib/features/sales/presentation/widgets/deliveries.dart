@@ -62,6 +62,9 @@ class DeliveriesSheet extends StatefulWidget {
         builder: (_) => DeliveriesSheet(businessId: businessId),
       );
 
+  /// Lo que falta llevar: sin lo que ya se devolvió (0.18.23)
+  static List<Sale> toCarry(List<Sale> lines) => [for (final l in lines) if (!l.fullyReturned) l];
+
   /// Los datos para el domiciliario: quién, a dónde, qué lleva y cuánto cobrar
   static String courierText(List<Sale> lines, {required double toCollect}) {
     final s = lines.first;
@@ -72,7 +75,7 @@ class DeliveriesSheet extends StatefulWidget {
       if (s.customerName?.isNotEmpty == true) 'Cliente: ${s.customerName}',
       if (s.deliveryPhone != null) 'Celular: ${s.deliveryPhone}',
       if (s.shippingAddress.isNotEmpty) 'Dirección: ${s.shippingAddress}',
-      'Lleva: ${lines.map((l) => '${l.quantity} × ${l.productName}').join(', ')}',
+      'Lleva: ${toCarry(lines).map((l) => '${l.quantityLeft} × ${l.productName}').join(', ')}',
       if (toCollect <= 0)
         s.paymentMethod == PaymentMethod.credit ? 'Va fiado, no hay que cobrar' : 'Ya está pagado, no hay que cobrar'
       else
@@ -193,7 +196,7 @@ class _DeliveriesSheetState extends State<DeliveriesSheet> {
     final s = g.lines.first;
     final address = s.shippingAddress;
     final text = DeliveriesSheet.courierText(g.lines, toCollect: g.toCollect);
-    final sold = g.lines.fold<double>(0, (t, l) => t + l.totalAmount);
+    final sold = g.lines.fold<double>(0, (t, l) => t + (l.returned == 0 ? l.totalAmount : l.unitPrice * l.quantityLeft));
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -223,7 +226,7 @@ class _DeliveriesSheetState extends State<DeliveriesSheet> {
             ],
           ),
           const SizedBox(height: AppSpace.sm),
-          for (final l in g.lines) Text('${l.quantity} × ${l.productName}', style: AppText.body(context)),
+          for (final l in DeliveriesSheet.toCarry(g.lines)) Text('${l.quantityLeft} × ${l.productName}', style: AppText.body(context)),
           const SizedBox(height: AppSpace.xs),
           Text(
             [

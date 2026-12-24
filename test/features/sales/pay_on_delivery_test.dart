@@ -12,6 +12,7 @@ import 'package:stockealo/features/sales/models/cart_item.dart';
 import 'package:stockealo/features/sales/models/payment_method.dart';
 import 'package:stockealo/features/sales/models/sale.dart';
 import 'package:stockealo/features/sales/models/transfer_info.dart';
+import 'package:stockealo/features/sales/presentation/widgets/deliveries.dart';
 
 /// 0.18.22: «Paga al recibir» y el costo del domicilio
 void main() {
@@ -170,6 +171,74 @@ void main() {
           businessId: businessId, items: [CartItem(product: product, quantity: 1)], paymentMethod: PaymentMethod.onDelivery),
       throwsException,
     );
+  });
+
+  // 0.18.23: lo devuelto completo ya no se entrega
+  for (final method in [PaymentMethod.onDelivery, PaymentMethod.nequi]) {
+    test('devolver todo antes de entregar lo saca de «Por entregar» ($method)', () async {
+      final session = await cash.openSession(businessId: businessId, openingAmount: 1000, openedBy: 'Ana');
+      final sold = (await order(method: method)).single;
+      await sales.returnSale(sold, quantity: 1, restock: true);
+      expect(await sales.pendingDeliveries(businessId), hasLength(1), reason: 'todavía queda uno por llevar');
+      await sales.returnSale(sold, quantity: 1, restock: true);
+
+      expect(await sales.pendingDeliveries(businessId), isEmpty);
+      final line = (await sales.getSales(businessId: businessId)).firstWhere((s) => s.id == sold.id);
+      expect(line.pendingDelivery, isFalse, reason: 'tampoco sale la etiqueta en Ventas');
+      expect((await sales.linesOf(sold)).firstWhere((s) => s.id == sold.id).pendingDelivery, isFalse);
+      expect((await cash.summarize(session)).expected, 1000);
+    });
+  }
+
+  test('una devolución parcial: el domiciliario lleva y cobra solo lo que queda', () async {
+    await cash.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana');
+    final sold = (await order(quantity: 3)).single;
+    await sales.returnSale(sold, quantity: 2, restock: true);
+
+    final pending = (await sales.pendingDeliveries(businessId)).single;
+    final text = DeliveriesSheet.courierText(pending, toCollect: await sales.amountToCollect(pending));
+    expect(text, contains('Lleva: 1 × Camiseta'));
+    expect(text, contains('Cobrar: \$40.000 (\$5.000 son del domicilio)'));
+  });
+
+  test('si se devuelve un producto y queda otro, se entrega el otro y el domicilio se sigue cobrando', () async {
+    final session = await cash.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Ana');
+    final other = Product(
+      id: 'p2',
+      businessId: businessId,
+      code: 'P2',
+      name: 'Gorra',
+      category: 'Ropa',
+      purchasePrice: 10000,
+      salePrice: 20000,
+      stock: 10,
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    await (await appDb.database).insert('products', other.toMap());
+    final lines = await sales.recordMultiProductSale(
+      businessId: businessId,
+      items: [CartItem(product: product, quantity: 1), CartItem(product: other, quantity: 1)],
+      paymentMethod: PaymentMethod.onDelivery,
+      customerName: 'Ana',
+      deliveryStatus: Sale.toDeliver,
+      deliveryNote: 'Envío: Calle 10 # 5-20',
+      deliveryFee: 5000,
+    );
+    // La primera línea es la que guarda el costo del domicilio
+    final withFee = lines.firstWhere((l) => l.deliveryFee > 0);
+    await sales.returnSale(withFee, quantity: 1, restock: true);
+
+    final left = lines.firstWhere((l) => l.id != withFee.id);
+    final pending = (await sales.pendingDeliveries(businessId)).single;
+    expect(await sales.amountToCollect(pending), left.totalAmount + 5000);
+    final text = DeliveriesSheet.courierText(pending, toCollect: left.totalAmount + 5000);
+    expect(text, contains('Lleva: 1 × ${left.productName}\n'));
+    expect(text, isNot(contains(withFee.productName)));
+
+    await sales.markDelivered(pending, paymentMethod: PaymentMethod.cash);
+    expect(await sales.pendingDeliveries(businessId), isEmpty);
+    expect((await cash.summarize(session)).expected, left.totalAmount);
   });
 
   test('una devolución antes de cobrar no saca plata, y al cobrar entra lo que queda', () async {

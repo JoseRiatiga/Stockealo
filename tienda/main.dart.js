@@ -110757,7 +110757,7 @@ f=i.length>500?B.c.a8(i,0,500):i
 if(h==null)e=null
 else e=h.length>4000?B.c.a8(h,0,4000):h
 d=t.z
-m=A.ad(["p_app",k,"p_version","0.18.23+83","p_platform",j,"p_kind",a1,"p_fingerprint",g,"p_message",f,"p_stack",e],t.N,d)
+m=A.ad(["p_app",k,"p_version","0.18.24+84","p_platform",j,"p_kind",a1,"p_fingerprint",g,"p_message",f,"p_stack",e],t.N,d)
 l=null
 p=4
 s=l!=null?7:9

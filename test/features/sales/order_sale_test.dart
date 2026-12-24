@@ -485,4 +485,30 @@ void main() {
       expect((await db.query('quotation_items')).map((r) => r['quotation_id']), ['vendido']);
     });
   });
+
+  test('eliminar un pedido que otro equipo ya vendió no lo borra: queda vendido (0.18.24)', () async {
+    addTearDown(() => StoreOrdersRepository.debugReject = null);
+    Map<String, Object> order(String id) => {
+          'id': id, 'code': id, 'customer_name': 'Vera', 'total': 35000, 'created_at': appNow().toUtc().toIso8601String(),
+          'lines': [
+            {'product_id': 'p1', 'name': 'Camiseta', 'quantity': 1, 'unit_price': 35000, 'subtotal': 35000},
+          ],
+        };
+    final db = await appDb.database;
+    await db.delete('quotations');
+    await db.delete('quotation_items');
+    await StoreOrdersRepository.instance.saveOrders(businessId, [order('a'), order('b'), order('c')]);
+
+    StoreOrdersRepository.debugReject = (_) async => 'CONFIRMADO';
+    await expectLater(sales.deleteQuotation('a'), throwsStateError);
+    expect((await db.query('quotations', where: "id = 'a'")).single['status'], 'FACTURADA');
+    expect(await db.query('quotation_items', where: "quotation_id = 'a'"), hasLength(1));
+
+    StoreOrdersRepository.debugReject = (_) async => 'RECHAZADO';
+    await sales.deleteQuotation('b');
+    // Sin internet se elimina aquí y la nube se entera después
+    StoreOrdersRepository.debugReject = (_) async => throw Exception('sin internet');
+    await sales.deleteQuotation('c');
+    expect((await db.query('quotations')).map((r) => r['id']), ['a']);
+  });
 }

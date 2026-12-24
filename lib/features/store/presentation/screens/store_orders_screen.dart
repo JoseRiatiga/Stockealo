@@ -111,7 +111,11 @@ class _StoreOrdersScreenState extends State<StoreOrdersScreen> {
       confirmText: 'Eliminar',
     );
     if (!ok) return;
-    await SalesRepository.instance.deleteQuotation(q.id);
+    try {
+      await SalesRepository.instance.deleteQuotation(q.id);
+    } on StateError catch (e) {
+      if (mounted) AppToast.showWarning(context, e.message);
+    }
     await StoreOrdersRepository.instance.refreshUnseen(widget.business.id);
     await _load();
   }

@@ -254,6 +254,14 @@ class SupabaseService {
         );
       }
 
+      // Lo que está en la cola sube por la cola, completo y en orden (0.18.24): si la nube
+      // no aceptó una venta, aquí hacía fallar toda la subida
+      final queued = await SyncQueue.instance.queuedRecords();
+      List<Map<String, dynamic>> notQueued(String table, List<Map<String, dynamic>> rows) => [
+            for (final r in rows)
+              if (!queued.contains('$table:${r['id']}')) r,
+          ];
+
       // 0. Sincronizar el perfil de la cuenta en sesión (nunca credenciales ni perfiles ajenos)
       try {
         final sessionEmail = client!.auth.currentUser?.email?.toLowerCase();
@@ -370,7 +378,7 @@ class SupabaseService {
       }
 
       // Luego sincronizar únicamente los productos activos (is_active = 1)
-      final localProducts = await rowsOf('products', managedIds, where: 'is_active = 1');
+      final localProducts = notQueued('products', await rowsOf('products', managedIds, where: 'is_active = 1'));
       if (localProducts.isNotEmpty) {
         final List<Map<String, dynamic>> formattedProducts = [];
         for (final p in localProducts) {
@@ -444,7 +452,7 @@ class SupabaseService {
       }
 
       // 3. Sincronizar Customers
-      final localCustomers = await rowsOf('customers', memberIds);
+      final localCustomers = notQueued('customers', await rowsOf('customers', memberIds));
       if (localCustomers.isNotEmpty) {
         final formattedCustomers = localCustomers.map((c) => {
           'id': c['id'],
@@ -465,7 +473,7 @@ class SupabaseService {
       }
 
       // 4. Sincronizar Sales
-      final localSales = await rowsOf('sales', memberIds);
+      final localSales = notQueued('sales', await rowsOf('sales', memberIds));
       if (localSales.isNotEmpty) {
         final formattedSales = localSales.map((s) {
           final qty = (s['quantity'] as num?)?.toInt() ?? 1;
@@ -487,6 +495,8 @@ class SupabaseService {
             'customer_id': s['customer_id'],
             'customer_name': s['customer_name'],
             'sale_date': s['date'] ?? s['created_at'] ?? DateTime.now().toIso8601String(),
+            // Sin la sede, la venta de una sede extra quedaba en la Principal (0.18.24)
+            if ((s['branch_id'] as String?)?.isNotEmpty == true) 'branch_id': s['branch_id'],
             ..._saleVariantFields(s),
           };
         }).toList();
@@ -594,6 +604,9 @@ class SupabaseService {
         );
       }
 
+      // Lo de este equipo que la nube no aceptó todavía (0.18.24): bajar no lo pisa
+      final held = await SyncQueue.instance.heldRecords();
+
       final db = await AppDatabase.instance.database;
       try {
         await db.execute('PRAGMA foreign_keys = OFF');
@@ -638,6 +651,7 @@ class SupabaseService {
             );
           }
 
+          if (existing.isNotEmpty && held.contains('businesses:${b['id']}')) continue;
           await db.insert(
             'businesses',
             {
@@ -691,6 +705,7 @@ class SupabaseService {
           for (final r in await db.query('categories', columns: ['id', 'stock_alert'])) r['id'] as String: r['stock_alert'],
         };
         for (final c in cloudCategories) {
+          if (held.contains('categories:${c['id']}')) continue;
           await db.insert(
             'categories',
             {
@@ -717,6 +732,7 @@ class SupabaseService {
           final List<dynamic> cloudRoles = await client!.from('business_roles').select();
           for (final r in cloudRoles) {
             final row = Map<String, dynamic>.from(r as Map);
+            if (held.contains('business_roles:${row['id']}')) continue;
             await db.insert(
               'business_roles',
               {
@@ -746,6 +762,7 @@ class SupabaseService {
             final List<dynamic> rows = await client!.from(table).select();
             for (final r in rows) {
               final row = Map<String, dynamic>.from(r as Map);
+              if (held.contains('$table:${row['id']}')) continue;
               await db.insert(table, {for (final k in cols) k: row[k] is bool ? (row[k] == true ? 1 : 0) : row[k]},
                   conflictAlgorithm: ConflictAlgorithm.replace);
             }
@@ -758,6 +775,7 @@ class SupabaseService {
           final List<dynamic> cloudGoals = await client!.from('sales_goals').select();
           for (final g in cloudGoals) {
             final row = Map<String, dynamic>.from(g as Map);
+            if (held.contains('sales_goals:${row['id']}')) continue;
             await db.insert(
               'sales_goals',
               {
@@ -773,6 +791,7 @@ class SupabaseService {
         }
         final List<dynamic> cloudMembers = await client!.from('business_members').select();
         for (final m in cloudMembers) {
+          if (held.contains('business_members:${m['id']}')) continue;
           final rawUserId = m['user_id'] as String?;
           final memberEmail = (m['user_email'] ?? m['email'] ?? '').toString().trim().toLowerCase();
           String? resolvedUserId = (rawUserId != null && rawUserId.trim().isNotEmpty) ? rawUserId.trim() : null;
@@ -857,10 +876,11 @@ class SupabaseService {
         final List<dynamic> cloudProducts = await client!.from('products').select();
         // Lo que la nube no guardaba antes (variantes, descripción) no se pierde al reescribir
         final localExtras = <String, Map<String, Object?>>{
-          for (final r in await db.query('products', columns: ['id', 'has_variants', 'description', 'supplier_id', 'compare_price', 'brand', 'tracks_expiry', 'price_tiers', 'stock_alert']))
+          for (final r in await db.query('products', columns: ['id', 'stock', 'has_variants', 'description', 'supplier_id', 'compare_price', 'brand', 'tracks_expiry', 'price_tiers', 'stock_alert']))
             r['id'] as String: r,
         };
         for (final p in cloudProducts) {
+          if (held.contains('products:${p['id']}')) continue;
           final local = localExtras[p['id']];
           final localHasVariants = (local?['has_variants'] as int? ?? 0) == 1;
           await db.insert(
@@ -881,7 +901,9 @@ class SupabaseService {
               'category': p['category'] ?? 'General',
               'purchase_price': (p['cost_price'] as num?)?.toDouble() ?? 0.0,
               'sale_price': (p['sale_price'] as num?)?.toDouble() ?? 0.0,
-              'stock': (p['current_stock'] as num?)?.toInt() ?? 0,
+              'stock': held.contains('stock:${p['id']}') && local != null
+                  ? local['stock']
+                  : (p['current_stock'] as num?)?.toInt() ?? 0,
               'min_stock': (p['min_stock_alert'] as num?)?.toInt() ?? 0,
               // «Avisar cuando quede poco» (0.18.12); sin la columna, lo del celular
               'stock_alert': p.containsKey('stock_alert') ? (p['stock_alert'] == false ? 0 : 1) : (local?['stock_alert'] ?? 1),
@@ -905,7 +927,9 @@ class SupabaseService {
         final idsByProduct = <String, Set<String>>{};
         for (final v in cloudVariants) {
           final row = Map<String, dynamic>.from(v as Map);
+          if (held.contains('products:${row['product_id']}')) continue;
           idsByProduct.putIfAbsent(row['product_id'] as String, () => {}).add(row['id'] as String);
+          if (held.contains('product_variants:${row['id']}')) continue;
           await db.insert(
             'product_variants',
             {
@@ -948,7 +972,11 @@ class SupabaseService {
       // 3. Descargar Clientes
       try {
         final List<dynamic> cloudCustomers = await client!.from('customers').select();
+        final localDebts = {
+          for (final r in await db.query('customers', columns: ['id', 'debt_balance'])) r['id'] as String: r['debt_balance'],
+        };
         for (final c in cloudCustomers) {
+          if (held.contains('customers:${c['id']}')) continue;
           await db.insert(
             'customers',
             {
@@ -957,7 +985,9 @@ class SupabaseService {
               'name': c['name'],
               'phone': c['phone'],
               'address': c['address'],
-              'debt_balance': (c['debt_balance'] as num?)?.toDouble() ?? 0.0,
+              'debt_balance': (held.contains('debts:${c['id']}') ? localDebts[c['id']] : null) ??
+                  (c['debt_balance'] as num?)?.toDouble() ??
+                  0.0,
               'created_at': c['created_at'] ?? DateTime.now().toIso8601String(),
               'is_synced': 1,
             },
@@ -974,8 +1004,13 @@ class SupabaseService {
       try {
         final List<dynamic> cloudDebts = await client!.from('customer_branch_debts').select();
         await db.transaction((txn) async {
-          await txn.delete('customer_branch_debts');
+          bool keep(Object? customerId) => held.contains('debts:$customerId') || held.contains('customers:$customerId');
+          for (final r in await txn.query('customer_branch_debts', distinct: true, columns: ['customer_id'])) {
+            if (keep(r['customer_id'])) continue;
+            await txn.delete('customer_branch_debts', where: 'customer_id = ?', whereArgs: [r['customer_id']]);
+          }
           for (final d in cloudDebts) {
+            if (keep(d['customer_id'])) continue;
             await txn.insert('customer_branch_debts', {
               'customer_id': d['customer_id'],
               'branch_id': d['branch_id'],
@@ -1004,6 +1039,7 @@ class SupabaseService {
             r['id'] as String: r,
         };
         for (final s in cloudSales) {
+          if (held.contains('sales:${s['id']}')) continue;
           final local = localSales[s['id']];
           final qty = (s['quantity'] as num?)?.toInt() ?? 1;
           final unitCost = (s['unit_cost'] as num?)?.toDouble() ?? 0.0;
@@ -1138,12 +1174,14 @@ class SupabaseService {
       try {
         final List<dynamic> cloudSuppliers = await client!.from('suppliers').select();
         for (final row in cloudSuppliers) {
-          await db.insert('suppliers', supplierLocalRow(Map<String, dynamic>.from(row as Map)),
+          if (held.contains('suppliers:${(row as Map)['id']}')) continue;
+          await db.insert('suppliers', supplierLocalRow(Map<String, dynamic>.from(row)),
               conflictAlgorithm: ConflictAlgorithm.replace);
         }
         final List<dynamic> cloudPurchases = await client!.from('purchases').select();
         for (final row in cloudPurchases) {
-          await db.insert('purchases', purchaseLocalRow(Map<String, dynamic>.from(row as Map)),
+          if (held.contains('purchases:${(row as Map)['id']}')) continue;
+          await db.insert('purchases', purchaseLocalRow(Map<String, dynamic>.from(row)),
               conflictAlgorithm: ConflictAlgorithm.replace);
         }
       } catch (e) {
@@ -1152,7 +1190,8 @@ class SupabaseService {
       try {
         final List<dynamic> cloudOrders = await client!.from('supplier_orders').select();
         for (final row in cloudOrders) {
-          await db.insert('supplier_orders', orderLocalRow(Map<String, dynamic>.from(row as Map)),
+          if (held.contains('supplier_orders:${(row as Map)['id']}')) continue;
+          await db.insert('supplier_orders', orderLocalRow(Map<String, dynamic>.from(row)),
               conflictAlgorithm: ConflictAlgorithm.replace);
         }
       } catch (e) {
@@ -1176,6 +1215,7 @@ class SupabaseService {
           final List<dynamic> rows = await client!.from(table).select();
           for (final row in rows) {
             final map = Map<String, dynamic>.from(row as Map);
+            if (held.contains('$table:${map['id']}')) continue;
             await insertKnownColumns(
               db,
               table,
@@ -1220,7 +1260,8 @@ class SupabaseService {
   //
   // Cada método público guarda el cambio en la cola local (SyncQueue) y luego
   // intenta enviarla. Si no hay conexión el cambio queda pendiente y se reintenta
-  // en la próxima escritura, al iniciar sesión o al volver a la app.
+  // en la próxima escritura, al iniciar sesión o al volver a la app. Lo que la nube
+  // rechaza se aparta y no frena a los demás (0.18.24).
   // ---------------------------------------------------------------------------
 
   /// Una sola vez por cuenta (0.16.6, decisión N1): sube el comprobante, el vendedor y
@@ -1350,8 +1391,9 @@ class SupabaseService {
       // Sin sesión, RLS rechazaría todo: se espera al próximo inicio de sesión
       if (client?.auth.currentSession == null) return await SyncQueue.instance.pendingCount();
       await ensureFreshSession();
-      final left = await SyncQueue.instance.flush(_send);
-      _scheduleRetry(left > 0);
+      final left = await SyncQueue.instance.flush(_send, exists: _existsInCloud);
+      // Lo apartado también se reintenta solo, cada vez más espaciado (0.18.24)
+      _scheduleRetry(left > 0 || SyncQueue.instance.status.value.failed > 0);
       return left;
     } catch (e) {
       debugPrint('Error enviando cambios pendientes: $e');
@@ -1360,6 +1402,9 @@ class SupabaseService {
       return -1;
     }
   }
+
+  Future<bool> _existsInCloud(String table, String id) async =>
+      (await client!.from(table).select('id').eq('id', id).limit(1)).isNotEmpty;
 
   /// Mientras quede algo sin subir, se reintenta solo cada 30 s: así lo hecho sin
   /// conexión sube cuando vuelve, sin tocar nada (0.13.4)
@@ -1443,7 +1488,9 @@ class SupabaseService {
             boolRow(Map<String, dynamic>.from(p)..removeWhere((k, v) => k == 'branch_id' && (v as String?)?.isEmpty != false), const []),
             onConflict: 'id');
       case 'update_store_order':
-        await db.from('store_orders').update({'status': p['status']}).eq('id', p['id'] as String);
+        final order = db.from('store_orders').update({'status': p['status']}).eq('id', p['id'] as String);
+        // Eliminar uno que otro equipo ya vendió no tapa esa venta (0.18.24)
+        await (p['status'] == 'RECHAZADO' ? order.eq('status', 'PENDIENTE') : order);
       case 'upsert_appointment':
         await db.from('appointments').upsert(mainBranchless(boolRow(p, const [])), onConflict: 'id');
       case 'delete_appointment':

@@ -356,6 +356,8 @@ void main() {
       const allowed = {
         'lib/core/database/app_database.dart',
         'lib/core/services/supabase_service.dart',
+        // Solo nombra las tablas para ordenar la cola de subida; no lee sus datos
+        'lib/core/services/sync_queue.dart',
         'lib/core/services/notification_service.dart',
         'lib/core/permissions/permissions.dart',
         'lib/features/business/data/branch_repository.dart',

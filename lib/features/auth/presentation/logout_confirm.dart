@@ -10,7 +10,7 @@ abstract final class LogoutConfirm {
   static Future<bool> ask(BuildContext context, {Future<int> Function()? pending}) async {
     var waiting = 0;
     try {
-      waiting = await (pending ?? SyncQueue.instance.pendingCount)();
+      waiting = await (pending ?? SyncQueue.instance.unsentCount)();
     } catch (_) {}
     if (!context.mounted) return false;
     return AppDialog.confirm(

@@ -6,6 +6,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/services/data_events.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../../core/services/sync_queue.dart';
 import '../../../core/utils/business_clock.dart';
 import '../models/ticket_info.dart';
 import '../../products/models/product.dart';
@@ -231,6 +232,8 @@ class BranchRepository extends ChangeNotifier {
           debugPrint('Precios por sede sin bajar: $e');
         }
       }
+      // Lo que la nube no aceptó todavía de este equipo no se pisa (0.18.24)
+      final held = await SyncQueue.instance.heldRecords();
       final db = await AppDatabase.instance.database;
       await db.transaction((txn) async {
         await txn.delete('branches', where: 'business_id = ?', whereArgs: [businessId]);
@@ -238,9 +241,21 @@ class BranchRepository extends ChangeNotifier {
           await txn.insert('branches', b.toLocal(), conflictAlgorithm: ConflictAlgorithm.replace);
         }
         // El stock de las sedes extra lo manda la nube (se mueve por diferencia)
+        final mine = [
+          if (held.any((k) => k.startsWith('branch_stock:')))
+            for (final r in await txn.query('branch_stock', where: 'business_id = ?', whereArgs: [businessId]))
+              if (held.contains(SyncQueue.branchStockKey(r['branch_id'], r['product_id'], r['variant_key']))) r,
+        ];
         await txn.delete('branch_stock', where: 'business_id = ?', whereArgs: [businessId]);
+        for (final r in mine) {
+          await txn.insert('branch_stock', r);
+        }
         for (final r in stock) {
           final m = Map<String, dynamic>.from(r as Map);
+          if (mine.any((l) =>
+              l['branch_id'] == m['branch_id'] && l['product_id'] == m['product_id'] && l['variant_key'] == (m['variant_key'] ?? ''))) {
+            continue;
+          }
           await txn.insert('branch_stock', {
             'branch_id': m['branch_id'],
             'business_id': businessId,
@@ -251,7 +266,7 @@ class BranchRepository extends ChangeNotifier {
             'updated_at': m['updated_at'],
           }, conflictAlgorithm: ConflictAlgorithm.replace);
         }
-        if (prices != null || list.isEmpty) await BranchPrices.replaceAll(txn, businessId, prices ?? const []);
+        if ((prices != null || list.isEmpty) && !held.any((k) => k.startsWith('branch_prices:'))) await BranchPrices.replaceAll(txn, businessId, prices ?? const []);
         await txn.update('businesses', {'main_branch_name': data['main_name']}, where: 'id = ?', whereArgs: [businessId]);
       });
       _branches = list;

@@ -17,6 +17,7 @@ import '../models/cart_item.dart';
 import '../models/quotation.dart';
 import '../../sales/models/payment_method.dart';
 import '../../sales/models/transfer_info.dart';
+import '../../store/data/store_orders_repository.dart';
 import '../../customers/data/branch_debts.dart';
 import '../../../core/utils/business_clock.dart';
 
@@ -981,14 +982,19 @@ class SalesRepository {
         whereArgs: [quotationId, Quotation.sourceStore],
         limit: 1);
     if (sold.isNotEmpty) throw StateError('Este pedido ya se vendió y no se puede eliminar.');
-    await _tellStoreOrder(db, quotationId, 'RECHAZADO');
+    final order = await db.query('quotations',
+        columns: ['business_id'], where: 'id = ? AND source = ?', whereArgs: [quotationId, Quotation.sourceStore], limit: 1);
+    if (order.isNotEmpty &&
+        !await StoreOrdersRepository.instance.reject(quotationId, order.first['business_id'] as String)) {
+      throw StateError('Otra persona del equipo ya vendió este pedido.');
+    }
     await db.transaction((txn) async {
       await txn.delete('quotation_items', where: 'quotation_id = ?', whereArgs: [quotationId]);
       await txn.delete('quotations', where: 'id = ?', whereArgs: [quotationId]);
     });
   }
 
-  /// Si era un pedido de la tienda, la nube sabe que se confirmó o se rechazó
+  /// Si era un pedido de la tienda, la nube sabe que se confirmó
   Future<void> _tellStoreOrder(Database db, String quotationId, String status) async {
     final row = await db.query('quotations', columns: ['source'], where: 'id = ?', whereArgs: [quotationId], limit: 1);
     if (row.isNotEmpty && row.first['source'] == Quotation.sourceStore) {

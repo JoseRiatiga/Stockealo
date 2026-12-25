@@ -340,6 +340,8 @@ class _ProfitReportScreenState extends State<ProfitReportScreen> {
     );
   }
 
+  /// Lo que entró va en verde y lo fiado en naranja, nunca en el color del negocio: con la
+  /// app en rojo, las ventas parecían pérdidas (0.18.26)
   Widget _methodBar(String method, double amount, double total) {
     final c = context.colors;
     final share = total > 0 ? (amount / total).clamp(0.0, 1.0) : 0.0;
@@ -362,7 +364,7 @@ class _ProfitReportScreenState extends State<ProfitReportScreen> {
               value: share,
               minHeight: 6,
               backgroundColor: c.surfaceMuted,
-              valueColor: AlwaysStoppedAnimation(method.toUpperCase() == 'FIADO' ? c.warning : c.accent),
+              valueColor: AlwaysStoppedAnimation(method.toUpperCase() == 'FIADO' ? c.warningFill : c.success),
             ),
           ),
         ],

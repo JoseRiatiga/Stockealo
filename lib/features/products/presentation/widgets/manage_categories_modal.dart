@@ -5,6 +5,7 @@ import '../category_icons.dart';
 import '../../data/product_repository.dart';
 import '../../models/category.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/widgets/app_toast.dart';
 
 class ManageCategoriesModal extends StatefulWidget {
@@ -152,11 +153,7 @@ actions: [
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancelar'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: ctx.colors.danger, foregroundColor: Colors.white),
-            child: const Text('Eliminar'),
-          ),
+          DangerButton(label: 'Eliminar', onPressed: () => Navigator.pop(ctx, true)),
         ],
 ),
     );

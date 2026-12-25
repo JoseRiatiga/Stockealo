@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stockealo/core/design/danger_button.dart';
 import 'package:stockealo/core/design/status_pill.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/features/auth/presentation/logout_confirm.dart';
@@ -90,7 +91,7 @@ void main() {
     expect(answer, isFalse);
     await tester.tap(find.text('salir'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Cerrar sesión'));
+    await tester.tap(find.widgetWithText(DangerButton, 'Cerrar sesión'));
     await tester.pumpAndSettle();
     expect(answer, isTrue);
   });

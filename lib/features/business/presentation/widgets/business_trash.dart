@@ -5,6 +5,7 @@ import '../../data/business_repository.dart';
 import '../../models/business.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../pro/data/pro_service.dart';
 
@@ -100,15 +101,9 @@ actions: [
                   onPressed: () => Navigator.pop(ctx, false),
                   child: const Text('Cancelar'),
                 ),
-                ElevatedButton(
+                DangerButton(
+                  label: 'Eliminar y mover a papelera',
                   onPressed: isMatch ? () => Navigator.pop(ctx, true) : null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: dialogCtx.colors.danger,
-                    foregroundColor: Colors.white,
-                    disabledBackgroundColor: dialogCtx.colors.lineStrong,
-                    disabledForegroundColor: dialogCtx.colors.inkFaint,
-                  ),
-                  child: const Text('Eliminar y mover a papelera'),
                 ),
               ],
 );
@@ -177,17 +172,11 @@ actions: [
                         ],
                       ),
                       if (deleted.isNotEmpty)
-                        TextButton.icon(
+                        DangerButton(
+                          label: 'Vaciar',
+                          icon: Icons.delete_sweep_outlined,
+                          compact: true,
                           onPressed: () => _emptyTrash(context, userId, onChanged, trashCtx, setTrashState, deleted),
-                          icon: Icon(Icons.delete_sweep_outlined, size: 16, color: context.colors.danger),
-                          label: Text(
-                            'Vaciar',
-                            style: TextStyle(
-                              color: context.colors.danger,
-                              fontWeight: FontWeight.bold,
-                              fontSize: AppText.sizeCaption,
-                            ),
-                          ),
                         ),
                     ],
                   ),
@@ -433,12 +422,10 @@ actions: [
                 onPressed: isDeleting ? null : () => Navigator.pop(dialogCtx),
                 child: const Text('Cancelar'),
               ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: context.colors.danger,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                ),
+              DangerButton(
+                label: 'Vaciar Todo',
+                icon: Icons.delete_sweep_outlined,
+                busy: isDeleting,
                 onPressed: canSubmit
                     ? () async {
                         final messenger = ScaffoldMessenger.of(trashCtx);
@@ -478,14 +465,6 @@ actions: [
                         AppToast.showWith(messenger, message: 'Papelera vaciada por completo.', type: ToastType.error);
                       }
                     : null,
-                icon: isDeleting
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.delete_sweep_outlined, size: 18),
-                label: const Text('Vaciar Todo'),
               ),
             ],
 );
@@ -633,12 +612,10 @@ actions: [
                 onPressed: isDeleting ? null : () => Navigator.pop(dialogCtx),
                 child: const Text('Cancelar'),
               ),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: context.colors.danger,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                ),
+              DangerButton(
+                label: 'Destruir Definitivamente',
+                icon: Icons.delete_forever_outlined,
+                busy: isDeleting,
                 onPressed: canSubmit
                     ? () async {
                         final messenger = ScaffoldMessenger.of(trashCtx);
@@ -676,14 +653,6 @@ actions: [
                         AppToast.showWith(messenger, message: 'Negocio "${biz.name}" eliminado definitivamente.', type: ToastType.error);
                       }
                     : null,
-                icon: isDeleting
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.delete_forever_outlined, size: 18),
-                label: const Text('Destruir Definitivamente'),
               ),
             ],
 );

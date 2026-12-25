@@ -223,6 +223,11 @@ void main() {
       await tester.pump();
     }
     expect(find.textContaining('Sin definir'), findsWidgets);
+    // 0.18.26: la lista solo trae el botón principal; lo demás va en el panel
+    expect(find.text('Confirmar'), findsOneWidget);
+    expect(find.text('Cambiar servicios'), findsNothing);
+    await tester.tap(find.text('Laura'));
+    await tester.pumpAndSettle();
     expect(find.text('Cambiar servicios'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -246,7 +251,9 @@ void main() {
       theme: AppTheme.build(Brightness.light),
       home: Scaffold(body: AgendaView(business: business, initialDay: DateTime(now.year, now.month, now.day))),
     ));
-    await waitFor(tester, find.text('Cambiar servicios'));
+    await waitFor(tester, find.text('Laura'));
+    await tester.tap(find.text('Laura'));
+    await tester.pumpAndSettle();
   }
 
   testWidgets('«Cambiar servicios» en la cita: se elige uno y la cita lo muestra', (tester) async {
@@ -259,8 +266,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('unos 60 min'), findsOneWidget);
     await tester.tap(find.text('Guardar servicios'));
-    await waitFor(tester, find.textContaining('Manicure · Cualquiera'));
-    expect(find.textContaining('Manicure · Cualquiera'), findsOneWidget);
+    await waitFor(tester, find.text('Manicure'));
+    expect(find.text('Manicure'), findsOneWidget);
+    expect(find.text('Cambiar servicios'), findsNothing, reason: 'el panel se cerró');
     final saved = (await tester.runAsync(() => agenda.forDay(businessId, now)))!.single;
     expect(saved.serviceNames, 'Manicure');
     expect(saved.durationMin, 60);

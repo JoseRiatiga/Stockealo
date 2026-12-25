@@ -136,7 +136,7 @@ class _HomeSalesChartState extends State<HomeSalesChart> {
                                     height: (max <= 0 ? 0.02 : (bars[i].total / max).clamp(0.02, 1.0)) * box.maxHeight,
                                     decoration: BoxDecoration(
                                       color: bars[i].current
-                                          ? c.accent
+                                          ? c.success
                                           : (i == best ? c.inkFaint : (i == _hover ? c.lineStrong : c.line)),
                                       borderRadius: const BorderRadius.vertical(top: Radius.circular(6), bottom: Radius.circular(2)),
                                     ),

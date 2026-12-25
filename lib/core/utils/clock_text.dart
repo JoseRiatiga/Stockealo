@@ -19,6 +19,15 @@ String whenText(DateTime d, {DateTime? now}) {
   return '${dayText(d, now: n)} · ${clockText(d)}';
 }
 
+/// El título de un día en una lista (0.18.26): «Hoy», «Ayer» o «22 dic»
+String dayTitle(DateTime d, {DateTime? now}) {
+  final n = now ?? DateTime.now();
+  bool sameDay(DateTime other) => d.year == other.year && d.month == other.month && d.day == other.day;
+  if (sameDay(n)) return 'Hoy';
+  if (sameDay(DateTime(n.year, n.month, n.day - 1))) return 'Ayer';
+  return dayText(d, now: n);
+}
+
 /// El día como en toda la app (0.18.14): «1 dic», y con el año si no es este año
 /// («1 dic 2025»). Comisiones decía «1/12/2026».
 String dayText(DateTime d, {DateTime? now}) {

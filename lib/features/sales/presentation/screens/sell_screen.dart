@@ -226,7 +226,8 @@ class _SellScreenState extends State<SellScreen> {
     super.initState();
     // La cuenta es de un negocio: al cambiar de negocio no se arrastra
     final other = [..._cart.lines, for (final h in _cart.held) ...h.lines].any((l) => l.product.businessId != widget.business.id);
-    if (other) _cart.reset();
+    // Precios al por mayor solo con Pro (0.17.0)
+    _cart.prepare(clear: other, wholesale: ProService.instance.status.value.active);
     // Las ventas en espera de este negocio, guardadas en el celular (0.15.0)
     if (_cart.businessId != widget.business.id) _cart.restore(widget.business.id);
     _customer.text = _cart.customer;
@@ -237,9 +238,7 @@ class _SellScreenState extends State<SellScreen> {
     DataEvents.instance.customersVersion.addListener(_reloadStock);
     DataEvents.instance.cashVersion.addListener(_checkCash);
     _cart.addListener(_onCart);
-    // Precios al por mayor solo con Pro (0.17.0)
     ProService.instance.status.addListener(_onPro);
-    _onPro();
     // Otra sede o «Todas las sedes» (0.18.1): sin el aviso de la venta de la sede anterior
     BranchRepository.instance.addListener(_onBranch);
   }
@@ -459,6 +458,7 @@ class _SellScreenState extends State<SellScreen> {
         message: 'Con ese descuento pierdes ${CurrencyFormatter.format(_cart.loss)} frente a lo que te costó. ¿La autorizas?',
         confirmText: 'Sí, autorizar',
         destructive: true,
+        confirmIcon: Icons.trending_down_outlined,
       );
       if (!ok || !mounted) return;
     }

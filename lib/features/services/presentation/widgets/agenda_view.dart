@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/widgets/app_toast.dart';
@@ -351,7 +352,12 @@ class _AgendaViewState extends State<AgendaView> {
       for (var h = from; h < to; h++)
         Builder(builder: (context) {
           final here = [for (final a in shown) if (a.startsAt.hour == h) a];
-          return Container(
+          // Con citas, cada tarjeta trae su hora y usa todo el ancho (0.18.26)
+          final cards = [for (final a in here) _row(a)];
+          // Si todas se cancelaron o no vinieron, la hora quedó libre: se puede agendar
+          final lost = here.every((a) => a.status == Appointment.cancelled || a.status == Appointment.noShow);
+          if (here.isNotEmpty && (!lost || _isPast(h))) return Column(children: cards);
+          final free = Container(
             decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
             padding: const EdgeInsets.only(top: AppSpace.xs),
             child: Row(
@@ -365,10 +371,9 @@ class _AgendaViewState extends State<AgendaView> {
                   ),
                 ),
                 Expanded(
-                  child: here.isEmpty && _isPast(h)
+                  child: _isPast(h)
                       ? _pastHour()
-                      : here.isEmpty
-                      ? Padding(
+                      : Padding(
                           padding: const EdgeInsets.only(bottom: AppSpace.xs),
                           child: OutlinedButton(
                             onPressed: () => _new(hour: h),
@@ -379,12 +384,12 @@ class _AgendaViewState extends State<AgendaView> {
                             ),
                             child: const Text('Libre · tocar para agendar'),
                           ),
-                        )
-                      : Column(children: [for (final a in here) _card(a)]),
+                        ),
                 ),
               ],
             ),
           );
+          return cards.isEmpty ? free : Column(children: [...cards, free]);
         }),
     ];
   }
@@ -467,12 +472,7 @@ class _AgendaViewState extends State<AgendaView> {
       borderRadius: BorderRadius.circular(AppRadius.control),
       child: InkWell(
         borderRadius: BorderRadius.circular(AppRadius.control),
-        onTap: () => AppSidePanel.show<void>(
-          context: context,
-          title: a.customerName,
-          // Se cierra al actuar: la cita del panel queda vieja y otro «Llegó» crearía otra orden
-          builder: (panel) => _card(a, close: () => Navigator.pop(panel)),
-        ).then((_) => _load()),
+        onTap: () => _open(a),
         child: Padding(
           padding: const EdgeInsets.all(AppSpace.sm),
           child: Column(
@@ -489,95 +489,230 @@ class _AgendaViewState extends State<AgendaView> {
     );
   }
 
-  /// [close]: en el panel del computador, se cierra antes de cada acción que cambia la cita
-  Widget _card(Appointment a, {VoidCallback? close}) {
+  /// El panel de la cita: a la derecha en el computador, hoja en el celular
+  void _open(Appointment a) => AppSidePanel.show<void>(
+        context: context,
+        title: a.customerName,
+        subtitle: a.source == Appointment.sourceOnline ? 'Reservó en línea' : null,
+        builder: (panel) => _panel(panel, a),
+      ).then((_) => _load());
+
+  Future<void> _confirm(Appointment a) => _run(() => _repo.setStatus(a, Appointment.confirmed), done: 'Cita confirmada.');
+
+  static AppTone _tone(Appointment a) => switch (a.status) {
+        Appointment.pending => AppTone.warning,
+        Appointment.confirmed => AppTone.info,
+        Appointment.arrived => AppTone.success,
+        _ => AppTone.neutral,
+      };
+
+  String _staffLabel(Appointment a) {
+    final name = a.staffId == null ? null : _staff[a.staffId]?.name;
+    return name == null ? 'Cualquiera la atiende' : 'Con $name';
+  }
+
+  /// Celular: la cita en corto, con su botón principal a la mano. Al tocarla se abre el
+  /// mismo panel del computador (0.18.26)
+  Widget _row(Appointment a) {
     final c = context.colors;
-    final tone = switch (a.status) {
-      Appointment.pending => AppTone.warning,
-      Appointment.confirmed => AppTone.info,
-      Appointment.arrived => AppTone.success,
-      _ => AppTone.neutral,
-    };
-    final staff = a.staffId == null ? null : _staff[a.staffId]?.name;
-    void then(Future<void> Function() run) {
-      close?.call();
-      run();
-    }
-
-    Widget action(String label, Future<void> Function() run, {String? done}) =>
-        TextButton(onPressed: _busy ? null : () => then(() => _run(run, done: done)), child: Text(label));
-
+    final online = a.source == Appointment.sourceOnline;
+    final pending = a.status == Appointment.pending;
+    final Widget action = a.isOpen
+        ? FilledButton(
+            onPressed: _busy ? null : () => pending ? _confirm(a) : _arrive(a),
+            child: Text(pending ? 'Confirmar' : 'Llegó'),
+          )
+        : StatusPill(a.statusLabel, tone: _tone(a), compact: true);
+    final Widget hour = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(clockText(a.startsAt), style: AppText.body(context, weight: FontWeight.w700)),
+        Text('${a.durationMin} min', style: AppText.caption(context)),
+      ],
+    );
+    final Widget who = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(a.customerName, style: AppText.bodyLarge(context, weight: FontWeight.w700)),
+        Text(a.servicesLabel, style: AppText.small(context)),
+        Text('${_staffLabel(a)}${online ? ' · en línea' : ''}', style: AppText.small(context)),
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpace.sm),
       child: Material(
         color: c.surface,
+        clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.card),
-          side: BorderSide(color: a.status == Appointment.pending ? c.warning : c.line),
+          side: BorderSide(color: pending ? c.warning : c.line),
         ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(AppSpace.md, AppSpace.md, AppSpace.sm, AppSpace.xs),
-          child: Opacity(
-            opacity: a.isOpen ? 1 : 0.6,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 72,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+        child: InkWell(
+          onTap: () => _open(a),
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpace.md),
+            child: Opacity(
+              opacity: a.isOpen ? 1 : 0.6,
+              child: LayoutBuilder(builder: (context, box) {
+                // Con letra grande o pantalla angosta, el botón baja para no apretar el nombre
+                final scale = MediaQuery.textScalerOf(context).scale(1);
+                final hourWidth = 78.0 * math.max(1, scale);
+                if (box.maxWidth < 310 * scale) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(_hour.format(a.startsAt), style: AppText.body(context, weight: FontWeight.w800)),
-                      Text('${a.durationMin} min', style: AppText.caption(context)),
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        SizedBox(width: hourWidth, child: hour),
+                        const SizedBox(width: AppSpace.sm),
+                        Expanded(child: who),
+                      ]),
+                      const SizedBox(height: AppSpace.sm),
+                      if (a.isOpen) action else Align(alignment: Alignment.centerLeft, child: action),
                     ],
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // En el celular las etiquetas bajan de línea si no caben (0.18.15)
-                      Wrap(
-                        spacing: AppSpace.xs,
-                        runSpacing: 2,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(a.customerName, style: AppText.bodyLarge(context, weight: FontWeight.w700)),
-                          StatusPill(a.statusLabel, tone: tone, compact: true),
-                          if (a.source == Appointment.sourceOnline)
-                            const StatusPill('En línea', tone: AppTone.accent, compact: true),
-                        ],
-                      ),
-                      Text(
-                        [
-                          a.servicesLabel,
-                          staff == null ? 'Cualquiera la atiende' : 'Con $staff',
-                          if ((a.customerPhone ?? '').isNotEmpty) a.customerPhone!,
-                        ].join(' · '),
-                        style: AppText.small(context),
-                      ),
-                      if ((a.notes ?? '').isNotEmpty) Text(a.notes!, style: AppText.caption(context)),
-                      Wrap(
-                        children: [
-                          if (a.status == Appointment.pending)
-                            action('Confirmar', () => _repo.setStatus(a, Appointment.confirmed), done: 'Cita confirmada.'),
-                          if (a.isOpen) TextButton(onPressed: _busy ? null : () => then(() => _arrive(a)), child: const Text('Llegó')),
-                          if (a.isOpen)
-                            TextButton(onPressed: _busy ? null : () => then(() => _changeServices(a)), child: const Text('Cambiar servicios')),
-                          if (a.isOpen && (a.customerPhone ?? '').isNotEmpty)
-                            TextButton(onPressed: () => _remind(a), child: const Text('Recordar por WhatsApp')),
-                          if (a.isOpen) action('No vino', () => _repo.setStatus(a, Appointment.noShow)),
-                          if (a.isOpen) action('Cancelar', () => _repo.setStatus(a, Appointment.cancelled)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                  );
+                }
+                return Row(children: [
+                  SizedBox(width: hourWidth, child: hour),
+                  const SizedBox(width: AppSpace.sm),
+                  Expanded(child: who),
+                  const SizedBox(width: AppSpace.sm),
+                  action,
+                ]);
+              }),
             ),
           ),
         ),
       ),
+    );
+  }
+
+  /// La cita completa: la hora manda y hay UN botón principal. «No vino» y «Cancelar
+  /// cita» van aparte y preguntan antes, porque no se pueden deshacer (0.18.26).
+  Widget _panel(BuildContext panel, Appointment a) {
+    final c = panel.colors;
+    final phone = a.customerPhone ?? '';
+    final notes = a.notes ?? '';
+    final pending = a.status == Appointment.pending;
+
+    // El panel se cierra al actuar: su cita queda vieja y otro «Llegó» crearía otra orden
+    VoidCallback? act(Future<void> Function() run) => _busy
+        ? null
+        : () {
+            Navigator.pop(panel);
+            run();
+          };
+
+    Future<void> ask(String status) async {
+      final noShow = status == Appointment.noShow;
+      final ok = await AppDialog.confirm(
+        context: panel,
+        title: noShow ? '¿${a.customerName} no vino?' : '¿Cancelar la cita de ${a.customerName}?',
+        message: noShow
+            ? 'La cita queda como «No vino». No se puede deshacer.'
+            : 'La hora queda libre. No se puede deshacer.',
+        confirmText: noShow ? 'Sí, no vino' : 'Cancelar cita',
+        cancelText: 'Volver',
+        destructive: !noShow,
+        confirmIcon: Icons.block_outlined,
+      );
+      if (!ok || !panel.mounted) return;
+      Navigator.pop(panel);
+      await _run(() => _repo.setStatus(a, status));
+    }
+
+    final tight = OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm, vertical: AppSpace.md));
+
+    Widget line(IconData icon, String text) => Padding(
+          padding: const EdgeInsets.only(bottom: AppSpace.sm + 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 18, color: c.inkMuted),
+              const SizedBox(width: AppSpace.sm + 2),
+              Expanded(child: Text(text, style: AppText.bodyLarge(panel))),
+            ],
+          ),
+        );
+
+    Widget pair(Widget first, Widget? second) => second == null
+        ? first
+        : LayoutBuilder(builder: (context, box) {
+            // Lado a lado si caben; con letra grande, uno debajo del otro
+            if (box.maxWidth < 340 * MediaQuery.textScalerOf(context).scale(1)) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [first, const SizedBox(height: AppSpace.sm), second],
+              );
+            }
+            return Row(children: [Expanded(child: first), const SizedBox(width: AppSpace.sm), Expanded(child: second)]);
+          });
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppSpace.md,
+          runSpacing: AppSpace.xs,
+          children: [
+            Text(clockText(a.startsAt), style: AppText.amount(panel, size: AppText.sizeDisplay, weight: FontWeight.w700)),
+            StatusPill(a.statusLabel, tone: _tone(a)),
+          ],
+        ),
+        Text('Hasta las ${clockText(a.endsAt)} · ${a.durationMin} min', style: AppText.small(panel)),
+        Divider(height: AppSpace.xxl, color: c.line),
+        line(_template.usesVehicleKinds && _template.kindsAreVehicles ? Icons.local_car_wash_outlined : Icons.content_cut_outlined, a.servicesLabel),
+        line(Icons.person_outline_outlined, _staffLabel(a)),
+        if (phone.isNotEmpty) line(Icons.phone_outlined, phone),
+        if (notes.isNotEmpty) line(Icons.notes_outlined, notes),
+        if (a.isOpen) ...[
+          const SizedBox(height: AppSpace.sm),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+            onPressed: act(() => pending ? _confirm(a) : _arrive(a)),
+            icon: const Icon(Icons.check_outlined, size: 18),
+            label: Text(pending ? 'Confirmar la cita' : 'Llegó'),
+          ),
+          const SizedBox(height: AppSpace.sm),
+          // Puede llegar sin que nadie la haya confirmado
+          if (pending) ...[
+            OutlinedButton(onPressed: act(() => _arrive(a)), child: const Text('Llegó')),
+            const SizedBox(height: AppSpace.sm),
+          ],
+          pair(
+            OutlinedButton.icon(
+              style: tight,
+              onPressed: act(() => _changeServices(a)),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text('Cambiar servicios'),
+            ),
+            phone.isEmpty
+                ? null
+                : OutlinedButton.icon(
+                    style: tight,
+                    onPressed: () => _remind(a),
+                    icon: const Icon(Icons.chat_outlined, size: 18),
+                    label: const Text('Recordar'),
+                  ),
+          ),
+          Divider(height: AppSpace.xxl, color: c.line),
+          pair(
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: c.inkMuted),
+              onPressed: _busy ? null : () => ask(Appointment.noShow),
+              icon: const Icon(Icons.person_off_outlined, size: 18),
+              label: const Text('No vino'),
+            ),
+            DangerButton(
+              label: 'Cancelar cita',
+              icon: Icons.block_outlined,
+              onPressed: _busy ? null : () => ask(Appointment.cancelled),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

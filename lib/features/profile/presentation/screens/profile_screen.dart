@@ -35,6 +35,7 @@ import '../../../../core/theme/theme_controller.dart';
 import '../../../../core/services/update_service.dart';
 import '../../../../core/widgets/update_dialog.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/widgets/image_source_picker_modal.dart';
 import '../../../backup/data/auto_backup_service.dart';
@@ -789,13 +790,9 @@ actions: [
                 ),
               ),
               const SizedBox(width: 10),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: canProceed ? context.colors.danger : context.colors.inkFaint,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                ),
+              DangerButton(
+                label: 'Eliminar todo',
+                icon: Icons.delete_forever_outlined,
                 onPressed: canProceed
                     ? () async {
                         Navigator.pop(ctx);
@@ -817,7 +814,6 @@ actions: [
                         }
                       }
                     : null,
-                child: const Text('Eliminar Todo', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
               ),
             ],
           );

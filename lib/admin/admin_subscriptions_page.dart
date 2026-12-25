@@ -55,6 +55,7 @@ class _AdminSubscriptionsPageState extends State<AdminSubscriptionsPage> {
           'pero puedes volver a darle Pro.',
       confirmText: 'Terminar',
       destructive: true,
+      confirmIcon: Icons.block_outlined,
     );
     if (ok != true) return;
     try {

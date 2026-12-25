@@ -18,6 +18,7 @@ import '../../../sales/presentation/screens/sell_screen.dart';
 import '../../../home/navigation/app_places.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/design/content_width.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
@@ -262,11 +263,7 @@ actions: [
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancelar'),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: ctx.colors.danger),
-            child: const Text('Eliminar'),
-          ),
+          DangerButton(label: 'Eliminar', onPressed: () => Navigator.pop(ctx, true)),
         ],
 ),
     );

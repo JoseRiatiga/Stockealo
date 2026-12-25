@@ -69,6 +69,23 @@ class AppDatabase {
     }
   }
 
+  /// Ajustes de ESTE equipo (el color y el modo oscuro): van al archivo compartido, que es
+  /// el que se lee al abrir la app. En el archivo de una segunda cuenta se perdían al
+  /// volver a abrir (0.18.26).
+  Future<void> saveDeviceSettings(Map<String, String> values) async {
+    await database;
+    final shared = _openFile == _legacyDbFile ? _database! : await _initDB(_legacyDbFile);
+    try {
+      final batch = shared.batch();
+      values.forEach((key, value) {
+        batch.insert('app_settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+      });
+      await batch.commit(noResult: true);
+    } finally {
+      if (!identical(shared, _database)) await shared.close();
+    }
+  }
+
   static String _accountFile(String authUserId) => 'stockealo_$authUserId.db';
 
   /// Archivo SQLite de la cuenta en uso (las copias automáticas se guardan por archivo)

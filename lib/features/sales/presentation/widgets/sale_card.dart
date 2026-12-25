@@ -1,9 +1,11 @@
 import '../../../../core/utils/join_names.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/utils/business_clock.dart';
 import '../../../../core/utils/clock_text.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -21,7 +23,188 @@ String? _branchOf(String? branchId) {
   return b.viewAll.value && b.hasBranches ? b.nameOf(branchId) : null;
 }
 
-/// Venta en una fila compacta (foto, producto, hora y forma de pago, total). Al
+/// De qué venta viene una devolución (0.18.26): «de la venta de las 2:10 p. m.» si fue el
+/// mismo día; si no, con el día.
+@visibleForTesting
+String returnOriginText(Sale back, Sale origin, {DateTime? now}) {
+  final at = origin.date;
+  final hour = clockText(at);
+  final article = at.hour % 12 == 1 ? 'la' : 'las';
+  final sameDay = at.year == back.date.year && at.month == back.date.month && at.day == back.date.day;
+  if (sameDay) return 'de la venta de $article $hour';
+  final day = dayTitle(at, now: now ?? appNow());
+  return day == 'Hoy' || day == 'Ayer' ? 'de la venta de ${day.toLowerCase()}, $hour' : 'de la venta del $day, $hour';
+}
+
+/// La fila de una venta en la lista (0.18.26): la hora primero, porque el día va en el
+/// título del grupo. En el computador, en columnas; en el celular, en dos renglones.
+class _SaleRow extends StatelessWidget {
+  final String title;
+  final DateTime date;
+
+  /// Forma de pago, cliente, sede y de qué venta viene
+  final List<String> details;
+  final double amount;
+  final String? photo;
+  final bool credit;
+  final bool voided;
+  final bool isReturn;
+  final bool pendingDelivery;
+  final bool pendingUpload;
+  final VoidCallback onTap;
+
+  const _SaleRow({
+    required this.title,
+    required this.date,
+    required this.details,
+    required this.amount,
+    required this.photo,
+    required this.credit,
+    required this.voided,
+    this.isReturn = false,
+    required this.pendingDelivery,
+    required this.pendingUpload,
+    required this.onTap,
+  });
+
+  /// Desde este ancho caben las columnas (con letra más grande, hace falta más)
+  static const _wideFrom = 760.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final total = CurrencyFormatter.format(amount);
+    final meta = details.join(' · ');
+    List<Widget> pills({required bool wide}) => [
+          if (voided) const StatusPill('Anulada', tone: AppTone.danger, compact: true),
+          if (isReturn && !voided) const StatusPill('Devolución', tone: AppTone.info, compact: true),
+          // En el celular el fiado ya se nota por el color del renglón
+          if (wide && credit && !isReturn && !voided) const StatusPill('Fiado', tone: AppTone.warning, compact: true),
+          if (pendingDelivery) const StatusPill('Por entregar', tone: AppTone.warning, compact: true),
+          if (pendingUpload) const StatusPill('Pendiente de subir', tone: AppTone.warning, compact: true),
+        ];
+    Widget image(double size) =>
+        ProductImageView(imagePath: photo, width: size, height: size, borderRadius: BorderRadius.circular(AppRadius.tile));
+    Widget name(int lines) => Text(title, maxLines: lines, overflow: TextOverflow.ellipsis, style: AppText.bodyLarge(context, weight: FontWeight.w600));
+    final money = Text(total, style: AppText.amount(context).copyWith(decoration: voided ? TextDecoration.lineThrough : null));
+
+    Widget wide() => Row(
+          children: [
+            SizedBox(
+              width: 84 * scale,
+              child: Text(clockText(date), style: AppText.body(context, weight: FontWeight.w600, color: c.inkMuted)),
+            ),
+            const SizedBox(width: AppSpace.sm),
+            image(40),
+            const SizedBox(width: AppSpace.lg),
+            Expanded(flex: 6, child: name(2)),
+            const SizedBox(width: AppSpace.lg),
+            Expanded(flex: 5, child: Text(meta, maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.body(context, color: c.inkMuted))),
+            const SizedBox(width: AppSpace.md),
+            SizedBox(width: 132 * scale, child: Wrap(spacing: AppSpace.xs, runSpacing: 2, children: pills(wide: true))),
+            const SizedBox(width: AppSpace.sm),
+            // Una cifra muy larga se achica en vez de correr las columnas
+            SizedBox(
+              width: 112 * scale,
+              child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight, child: money),
+            ),
+            const SizedBox(width: AppSpace.sm),
+            Icon(Icons.chevron_right_outlined, size: 18, color: c.inkFaint),
+          ],
+        );
+
+    Widget narrow() => Row(
+          children: [
+            image(44),
+            const SizedBox(width: AppSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  name(1),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${clockText(date)} · $meta',
+                    // La devolución dice de qué venta viene: no cabe en un renglón
+                    maxLines: isReturn ? 4 : 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.small(context, color: credit && !voided ? c.warning : c.inkMuted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpace.sm),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                money,
+                for (final p in pills(wide: false)) ...[const SizedBox(height: 2), p],
+              ],
+            ),
+          ],
+        );
+
+    return Semantics(
+      button: true,
+      label: '$title, $total, ${whenText(date, now: appNow())} · $meta${voided ? ', anulada' : ''}',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Opacity(
+          opacity: voided ? 0.6 : 1,
+          child: LayoutBuilder(
+            builder: (context, box) => box.maxWidth >= _wideFrom * scale
+                ? Padding(padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: 10), child: wide())
+                : Padding(padding: const EdgeInsets.all(AppSpace.md), child: narrow()),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Las ventas de un día: su título («Hoy», «Ayer», «22 dic») y una sola tarjeta con las
+/// filas, de la más nueva a la más vieja (0.18.26). Sin total: un día puede quedar partido
+/// entre dos páginas y no cuadraría con Reportes.
+class SaleDaySection extends StatelessWidget {
+  final DateTime day;
+  final List<Widget> rows;
+
+  const SaleDaySection({super.key, required this.day, required this.rows});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpace.xs, AppSpace.md, AppSpace.xs, AppSpace.sm),
+          child: Semantics(
+            header: true,
+            child: Text(dayTitle(day, now: appNow()), style: AppText.body(context, weight: FontWeight.w700)),
+          ),
+        ),
+        Material(
+          color: c.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.card), side: BorderSide(color: c.line)),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0) Divider(height: 1, color: c.line),
+                rows[i],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Venta en una fila (hora, foto, producto, forma de pago, total). Al
 /// tocarla se abre el detalle con cantidades, ganancia, comprobante y anular.
 /// Una venta anulada se ve tachada, con la pastilla «Anulada» y su motivo.
 class SaleCard extends StatelessWidget {
@@ -39,7 +222,10 @@ class SaleCard extends StatelessWidget {
   /// Todavía no sube a la nube (se hizo sin conexión): «Pendiente de subir»
   final bool pendingUpload;
 
-  const SaleCard({super.key, required this.sale, required this.showProfit, this.onCancel, this.onReturn, this.pendingUpload = false});
+  /// En una devolución, el renglón de la venta que se devolvió (si está en la lista)
+  final Sale? origin;
+
+  const SaleCard({super.key, required this.sale, required this.showProfit, this.onCancel, this.onReturn, this.pendingUpload = false, this.origin});
 
   String get _title {
     final variant = sale.variantName;
@@ -119,13 +305,13 @@ class SaleCard extends StatelessWidget {
           ],
           if (onCancel != null && !sale.isVoided) ...[
             const SizedBox(height: AppSpace.sm),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: c.danger),
+            DangerButton(
+              label: 'Anular venta',
+              icon: Icons.block_outlined,
               onPressed: () {
                 Navigator.pop(ctx);
                 onCancel!();
               },
-              child: const Text('Anular venta'),
             ),
           ],
         ],
@@ -135,92 +321,24 @@ class SaleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
-    final isFiado = PaymentMethod.creditPart(sale.paymentMethod, sale.totalAmount, sale.paymentSplit) != 0;
-    final voided = sale.isVoided;
-    final meta = [
-      whenText(sale.date),
-      TransferInfo.paymentLabel(sale.paymentMethod, sale.transferBank, null),
-      if (isFiado && sale.customerName != null && sale.customerName!.trim().isNotEmpty) sale.customerName!,
-      if (_branchOf(sale.branchId) case final b?) b,
-    ].join(' · ');
-    final radius = BorderRadius.circular(AppRadius.control + 2);
-
-    return Semantics(
-      button: true,
-      label: '$_title, ${CurrencyFormatter.format(sale.totalAmount)}, $meta${voided ? ', anulada' : ''}',
-      excludeSemantics: true,
-      child: Material(
-        color: c.surface,
-        shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: c.line)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => showDetail(context),
-          child: Opacity(
-            opacity: voided ? 0.6 : 1,
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpace.md),
-              child: Row(
-                children: [
-                  ProductImageView(
-                    imagePath: sale.productPhotoPath,
-                    width: 44,
-                    height: 44,
-                    borderRadius: BorderRadius.circular(AppRadius.tile),
-                  ),
-                  const SizedBox(width: AppSpace.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          sale.quantity.abs() > 1 ? '$_title  ×${sale.quantity.abs()}' : _title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.bodyLarge(context, weight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          meta,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.small(context, color: isFiado && !voided ? c.warning : c.inkMuted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: AppSpace.sm),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        CurrencyFormatter.format(sale.totalAmount),
-                        style: AppText.amount(context).copyWith(decoration: voided ? TextDecoration.lineThrough : null),
-                      ),
-                      if (voided) ...[
-                        const SizedBox(height: 2),
-                        const StatusPill('Anulada', tone: AppTone.danger, compact: true),
-                      ],
-                      if (sale.isReturn && !voided) ...[
-                        const SizedBox(height: 2),
-                        const StatusPill('Devolución', tone: AppTone.info, compact: true),
-                      ],
-                      if (sale.pendingDelivery) ...[
-                        const SizedBox(height: 2),
-                        const StatusPill('Por entregar', tone: AppTone.warning, compact: true),
-                      ],
-                      if (pendingUpload) ...[
-                        const SizedBox(height: 2),
-                        const StatusPill('Pendiente de subir', tone: AppTone.warning, compact: true),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    final credit = PaymentMethod.creditPart(sale.paymentMethod, sale.totalAmount, sale.paymentSplit) != 0;
+    return _SaleRow(
+      title: sale.quantity.abs() > 1 ? '$_title  ×${sale.quantity.abs()}' : _title,
+      date: sale.date,
+      details: [
+        TransferInfo.paymentLabel(sale.paymentMethod, sale.transferBank, null),
+        if (credit && (sale.customerName ?? '').trim().isNotEmpty) sale.customerName!,
+        if (_branchOf(sale.branchId) case final b?) b,
+        if (sale.isReturn && origin != null) returnOriginText(sale, origin!),
+      ],
+      amount: sale.totalAmount,
+      photo: sale.productPhotoPath,
+      credit: credit,
+      voided: sale.isVoided,
+      isReturn: sale.isReturn,
+      pendingDelivery: sale.pendingDelivery,
+      pendingUpload: pendingUpload,
+      onTap: () => showDetail(context),
     );
   }
 }
@@ -264,16 +382,6 @@ class SaleGroupCard extends StatelessWidget {
   String get title => _first.workOrderId == null
       ? '${_first.listName} y ${lines.length - 1} más'
       : withPlate(_first, joinNames([for (final l in lines) l.listName], max: 3));
-
-  String _meta() {
-    final customer = lines.map((l) => l.customerName ?? '').firstWhere((n) => n.trim().isNotEmpty, orElse: () => '');
-    return [
-      whenText(_first.date),
-      TransferInfo.paymentLabel(_first.paymentMethod, _first.transferBank, null),
-      if (PaymentMethod.creditPart(_first.paymentMethod, _first.totalAmount, _first.paymentSplit) != 0 && customer.isNotEmpty) customer,
-      if (_branchOf(_first.branchId) case final b?) b,
-    ].join(' · ');
-  }
 
   Future<void> _showDetail(BuildContext context) async {
     final c = context.colors;
@@ -337,13 +445,13 @@ class SaleGroupCard extends StatelessWidget {
           ),
           if (onCancel != null && !_voided) ...[
             const SizedBox(height: AppSpace.sm),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: c.danger),
+            DangerButton(
+              label: 'Anular venta',
+              icon: Icons.block_outlined,
               onPressed: () {
                 Navigator.pop(ctx);
                 onCancel!();
               },
-              child: const Text('Anular venta'),
             ),
           ],
         ],
@@ -353,77 +461,23 @@ class SaleGroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
-    final voided = _voided;
-    final isFiado = PaymentMethod.creditPart(_first.paymentMethod, _first.totalAmount, _first.paymentSplit) != 0;
-    final meta = _meta();
-    final radius = BorderRadius.circular(AppRadius.control + 2);
-    return Semantics(
-      button: true,
-      label: '$title, ${CurrencyFormatter.format(_total)}, $meta${voided ? ', anulada' : ''}',
-      excludeSemantics: true,
-      child: Material(
-        color: c.surface,
-        shape: RoundedRectangleBorder(borderRadius: radius, side: BorderSide(color: c.line)),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _showDetail(context),
-          child: Opacity(
-            opacity: voided ? 0.6 : 1,
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpace.md),
-              child: Row(
-                children: [
-                  ProductImageView(
-                    imagePath: _first.productPhotoPath,
-                    width: 44,
-                    height: 44,
-                    borderRadius: BorderRadius.circular(AppRadius.tile),
-                  ),
-                  const SizedBox(width: AppSpace.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.bodyLarge(context, weight: FontWeight.w600)),
-                        const SizedBox(height: 2),
-                        Text(
-                          meta,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.small(context, color: isFiado && !voided ? c.warning : c.inkMuted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: AppSpace.sm),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(
-                        CurrencyFormatter.format(_total),
-                        style: AppText.amount(context).copyWith(decoration: voided ? TextDecoration.lineThrough : null),
-                      ),
-                      if (voided) ...[
-                        const SizedBox(height: 2),
-                        const StatusPill('Anulada', tone: AppTone.danger, compact: true),
-                      ],
-                      if (lines.any((l) => l.pendingDelivery)) ...[
-                        const SizedBox(height: 2),
-                        const StatusPill('Por entregar', tone: AppTone.warning, compact: true),
-                      ],
-                      if (pendingUpload) ...[
-                        const SizedBox(height: 2),
-                        const StatusPill('Pendiente de subir', tone: AppTone.warning, compact: true),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    final customer = lines.map((l) => l.customerName ?? '').firstWhere((n) => n.trim().isNotEmpty, orElse: () => '');
+    final credit = PaymentMethod.creditPart(_first.paymentMethod, _first.totalAmount, _first.paymentSplit) != 0;
+    return _SaleRow(
+      title: title,
+      date: _first.date,
+      details: [
+        TransferInfo.paymentLabel(_first.paymentMethod, _first.transferBank, null),
+        if (credit && customer.isNotEmpty) customer,
+        if (_branchOf(_first.branchId) case final b?) b,
+      ],
+      amount: _total,
+      photo: _first.productPhotoPath,
+      credit: credit,
+      voided: _voided,
+      pendingDelivery: lines.any((l) => l.pendingDelivery),
+      pendingUpload: pendingUpload,
+      onTap: () => _showDetail(context),
     );
   }
 }

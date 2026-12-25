@@ -656,7 +656,7 @@ class _CodeReaderState extends State<CodeReader> {
           if (action != null)
             FilledButton(
               onPressed: action.$2,
-              style: FilledButton.styleFrom(backgroundColor: context.colors.danger, minimumSize: const Size(0, 36)),
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 36)),
               child: Text(action.$1),
             ),
         ],

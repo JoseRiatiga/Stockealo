@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:sqflite/sqflite.dart';
 import '../database/app_database.dart';
 import 'app_tokens.dart';
 
@@ -78,6 +77,11 @@ class ThemeController extends ChangeNotifier {
   ThemePrefs _saved = const ThemePrefs();
   ThemePrefs _current = const ThemePrefs();
 
+  bool _accentChosen = false;
+
+  /// ¿Ya se escogió un color en este equipo? Si no, el primer negocio propone el suyo
+  bool get accentChosen => _accentChosen;
+
   /// Lo que se ve ahora (puede tener cambios sin guardar)
   ThemePrefs get prefs => _current;
 
@@ -110,6 +114,7 @@ class ThemeController extends ChangeNotifier {
         whereArgs: [_themeModeKey, _accentChoiceKey, _textScaleKey, _reduceTransparencyKey, _legacyUseBusinessColorKey],
       );
       final values = {for (final r in rows) r['key'] as String: r['value'] as String?};
+      _accentChosen = values[_accentChoiceKey] != null || values[_legacyUseBusinessColorKey] == '1';
       final scale = double.tryParse(values[_textScaleKey] ?? '') ?? 1.0;
       _saved = ThemePrefs(
         themeMode: switch (values[_themeModeKey]) {
@@ -145,6 +150,16 @@ class ThemeController extends ChangeNotifier {
     await _persist({_themeModeKey: _modeValue(mode)});
   }
 
+  /// El color de la app: se aplica y se guarda en el acto, sin dejar cambios pendientes
+  /// («Ver la app con este color», al crear un negocio)
+  Future<void> setAccentChoiceNow(String choice) async {
+    _saved = _saved.copyWith(accentChoice: choice);
+    _accentChosen = true;
+    _update(_current.copyWith(accentChoice: choice));
+    notifyListeners();
+    await _persist({_accentChoiceKey: choice});
+  }
+
   /// Atajo del encabezado: cambia y guarda en el acto, sin pasar por la revisión.
   /// [current] es lo que se ve ahora: en Automático depende del sistema, así que
   /// se pasa al contrario de lo que se ve (antes no cambiaba nada si el sistema
@@ -174,11 +189,13 @@ class ThemeController extends ChangeNotifier {
 
   Future<void> saveChanges() async {
     final next = _current;
+    // Guardar solo el tamaño de letra no cuenta como haber escogido color
+    if (next.accentChoice != _saved.accentChoice) _accentChosen = true;
     _saved = next;
     notifyListeners();
     await _persist({
       _themeModeKey: _modeValue(next.themeMode),
-      _accentChoiceKey: next.accentChoice,
+      if (_accentChosen) _accentChoiceKey: next.accentChoice,
       _textScaleKey: next.textScale.toString(),
       _reduceTransparencyKey: next.reduceTransparency ? '1' : '0',
     });
@@ -219,12 +236,7 @@ class ThemeController extends ChangeNotifier {
 
   Future<void> _persist(Map<String, String> values) async {
     try {
-      final db = await AppDatabase.instance.database;
-      final batch = db.batch();
-      values.forEach((key, value) {
-        batch.insert('app_settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
-      });
-      await batch.commit(noResult: true);
+      await AppDatabase.instance.saveDeviceSettings(values);
     } catch (_) {}
   }
 }

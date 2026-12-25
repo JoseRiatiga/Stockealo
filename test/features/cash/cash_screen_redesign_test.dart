@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stockealo/core/design/danger_button.dart';
 import 'package:stockealo/core/database/app_database.dart';
 import 'package:stockealo/core/permissions/permissions.dart';
 import 'package:stockealo/core/services/supabase_service.dart';
@@ -235,7 +236,7 @@ void main() {
     await tester.tap(find.text('Anular').last);
     await tester.pumpAndSettle();
     expect(find.text('Anular este movimiento'), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, 'Anular'));
+    await tester.tap(find.widgetWithText(DangerButton, 'Anular'));
     await tester.pump();
     await waitFor(tester, find.text('Anulado'));
     expect(find.text('Anulado'), findsOneWidget);

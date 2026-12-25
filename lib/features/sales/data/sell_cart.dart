@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import '../../../core/database/app_database.dart';
 import '../../products/data/product_repository.dart';
@@ -372,12 +373,28 @@ class SellCart extends ChangeNotifier {
   /// Al cambiar de negocio la cuenta y lo que estaba en espera ya no aplican (lo guardado
   /// de cada negocio sigue en el celular y vuelve al volver a ese negocio)
   void reset() {
+    _empty();
+    notifyListeners();
+  }
+
+  void _empty() {
     practice = false;
     lines.clear();
     held.clear();
     businessId = null;
     discount = 0;
     customer = '';
-    notifyListeners();
+  }
+
+  /// Deja la cuenta lista al abrir Vender (0.18.26): la vacía si era de otro negocio y
+  /// pone el precio por mayor. Cambia todo de una, para que Vender se dibuje bien, pero
+  /// avisa cuando termina el dibujo: otras partes de la pantalla (Stocky) también
+  /// escuchan la cuenta y no se pueden cambiar a mitad.
+  void prepare({required bool clear, required bool wholesale}) {
+    if (!clear && wholesaleEnabled == wholesale) return;
+    if (clear) _empty();
+    wholesaleEnabled = wholesale;
+    _applyPromotions();
+    WidgetsBinding.instance.addPostFrameCallback((_) => notifyListeners());
   }
 }

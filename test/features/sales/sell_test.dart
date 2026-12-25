@@ -17,6 +17,7 @@ import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/dashboard/data/home_data.dart';
 import 'package:stockealo/features/products/data/product_repository.dart';
+import 'package:stockealo/features/products/models/product.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
 import 'package:stockealo/features/sales/data/sell_cart.dart';
 import 'package:stockealo/features/sales/models/cart_item.dart';
@@ -28,6 +29,7 @@ import 'package:stockealo/features/sales/models/sale.dart';
 import 'package:stockealo/features/sales/data/promotions_repository.dart';
 import 'package:stockealo/features/sales/models/promotion.dart';
 import 'package:stockealo/features/sales/presentation/screens/sell_screen.dart';
+import 'package:stockealo/features/pro/data/pro_service.dart';
 import 'package:stockealo/features/reports/data/daily_close.dart';
 import 'package:stockealo/features/customers/data/customer_repository.dart';
 
@@ -439,6 +441,53 @@ void main() {
   });
 
   // 0.18.22 (hallazgos 17, 18 y 19)
+  // 0.18.26, Fase 5: el botón de Stocky escucha la cuenta y está dibujado antes que Vender
+  for (final otherBusiness in [false, true]) {
+    testWidgets('abrir Vender con Pro${otherBusiness ? ' y una cuenta de otro negocio' : ''} no avisa a mitad del dibujo', (tester) async {
+      tester.view.physicalSize = const Size(1280, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final cart = SellCart.instance..setWholesale(false);
+      ProService.instance.status.value = const ProStatus(active: true, kind: 'services', services: true);
+      addTearDown(() {
+        ProService.instance.status.value = ProStatus.none;
+        cart.setWholesale(false);
+      });
+      if (otherBusiness) {
+        await tester.runAsync(() async {
+          final huevos = (await ProductRepository.instance.getProductById('huevos', businessId))!;
+          cart.lines.add(CartItem(product: Product.fromMap({...huevos.toMap(), 'business_id': 'otro'})));
+        });
+      }
+      final open = ValueNotifier(false);
+      var heard = 0;
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.build(Brightness.light),
+        home: Scaffold(
+          body: Column(children: [
+            ListenableBuilder(listenable: cart, builder: (_, __) => Text('avisos ${heard++}')),
+            Expanded(
+              child: ValueListenableBuilder(
+                valueListenable: open,
+                builder: (_, on, __) => on ? SellScreen(business: business, role: 'OWNER') : const SizedBox(),
+              ),
+            ),
+          ]),
+        ),
+      ));
+      open.value = true;
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(cart.wholesaleEnabled, isTrue, reason: 'el precio por mayor queda puesto antes de dibujar');
+      if (otherBusiness) expect(cart.lines, isEmpty);
+      final before = heard;
+      await tester.pump();
+      expect(heard, greaterThan(before), reason: 'el aviso llega después del dibujo');
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+  }
+
   testWidgets('fiar: el botón dice a quién, un nombre nuevo se crea y el aviso dice a quién se le fió', (tester) async {
     tester.view.physicalSize = const Size(1280, 1100);
     tester.view.devicePixelRatio = 1;

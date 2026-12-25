@@ -9,6 +9,7 @@ import '../../../business/data/business_repository.dart';
 import '../../data/supplier_repository.dart';
 import '../../models/supplier.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../home/navigation/app_pane.dart';
 
 /// Ficha del proveedor. Solo el nombre es obligatorio; lo demás va en "Más datos".
@@ -106,11 +107,7 @@ title: '¿Quitar proveedor?',
 content: Text('Se quita "${s.name}". Sus productos quedan sin proveedor y las entradas de mercancía se conservan.'),
 actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: TextButton.styleFrom(foregroundColor: ctx.colors.danger),
-            child: const Text('Quitar'),
-          ),
+          DangerButton(label: 'Quitar', onPressed: () => Navigator.pop(ctx, true)),
         ],
 ),
     );

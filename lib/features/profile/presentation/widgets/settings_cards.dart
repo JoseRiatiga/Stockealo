@@ -166,34 +166,38 @@ class SettingsRow extends StatelessWidget {
     final color = danger ? c.danger : null;
     return Semantics(
       button: onTap != null,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.md, AppSpace.md),
-          child: Row(
-            children: [
-              leading ?? SettingsIcon(icon, color: color ?? iconColor),
-              const SizedBox(width: AppSpace.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w600, color: color ?? c.ink)),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
-                      ),
+      // Lo delicado lleva fondo claro, como la opción de quitar una foto (0.18.26)
+      child: Material(
+        color: danger ? c.dangerSoft : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.md, AppSpace.md),
+            child: Row(
+              children: [
+                leading ?? SettingsIcon(icon, color: color ?? iconColor),
+                const SizedBox(width: AppSpace.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w600, color: color ?? c.ink)),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle!,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: AppSpace.sm),
-              trailing ?? (onTap != null ? Icon(Icons.chevron_right_outlined, color: c.inkFaint) : const SizedBox()),
-            ],
+                const SizedBox(width: AppSpace.sm),
+                trailing ?? (onTap != null ? Icon(Icons.chevron_right_outlined, color: c.inkFaint) : const SizedBox()),
+              ],
+            ),
           ),
         ),
       ),

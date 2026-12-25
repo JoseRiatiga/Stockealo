@@ -26,6 +26,7 @@ abstract final class SyncIssueText {
     'upsert_cash_session': 'Turno de caja',
     'upsert_cash_movement': 'Movimiento de caja',
     'update_store_order': 'Pedido de la tienda',
+    'release_store_order': 'Pedido de la tienda',
     'upsert_appointment': 'Cita',
     'delete_appointment': 'Eliminar una cita',
     'upsert_promotion': 'Promoción',

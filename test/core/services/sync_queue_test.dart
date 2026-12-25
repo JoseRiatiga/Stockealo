@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:stockealo/core/services/supabase_service.dart';
 import 'package:stockealo/core/services/sync_issue_text.dart';
 import 'package:stockealo/core/services/sync_queue.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthException, PostgrestException;
@@ -255,6 +256,90 @@ void main() {
     await Future.wait([first, second]);
 
     expect(calls, 1);
+  });
+
+  group('cada movimiento de stock o deuda se cuenta una sola vez (0.18.25)', () {
+    const moves = {
+      'adjust_stock': {'id': 'p1', 'delta': -1},
+      'adjust_variant_stock': {'id': 'v1', 'delta': -1},
+      'adjust_branch_stock': {'branch_id': 'b1', 'product_id': 'p1', 'variant_key': '', 'delta': -1},
+      'adjust_debt': {'id': 'c1', 'delta': 35000.0},
+    };
+
+    for (final MapEntry(key: operation, value: payload) in moves.entries) {
+      test('$operation: si se pierde la respuesta, el reintento lleva el mismo número', () async {
+        await queue.enqueue(operation, payload);
+        final applied = <String>{};
+        var total = 0.0;
+        var lost = true;
+        Future<void> send(String op, Map<String, dynamic> p) async {
+          // La nube solo suma los números que no conoce
+          if (applied.add(p[SyncQueue.moveIdKey] as String)) total += p['delta'] as num;
+          if (lost) throw TimeoutException('se perdió la respuesta');
+        }
+
+        await queue.flush(send);
+        lost = false;
+        await queue.flush(send);
+        expect(total, payload['delta']);
+        expect(await queue.unsentCount(), 0);
+      });
+    }
+
+    test('dos movimientos iguales llevan números distintos', () async {
+      await queue.enqueue('adjust_stock', {'id': 'p1', 'delta': -1});
+      await queue.enqueue('adjust_stock', {'id': 'p1', 'delta': -1});
+      final ids = <Object?>{};
+      await queue.flush((op, p) async => ids.add(p[SyncQueue.moveIdKey]));
+      expect(ids, hasLength(2));
+      expect(ids, isNot(contains(null)));
+    });
+
+    test('lo que ya estaba en la cola recibe su número antes de enviarse, y se queda con él', () async {
+      await db.insert('pending_sync', {
+        'operation': 'adjust_stock',
+        'payload': '{"id":"p1","delta":-1}',
+        'attempts': 0,
+        'created_at': '2026-12-24T10:00:00',
+      });
+      final ids = <Object?>[];
+      await queue.flush((op, p) async {
+        ids.add(p[SyncQueue.moveIdKey]);
+        throw TimeoutException('se perdió la respuesta');
+      });
+      // Se cierra y se abre la app
+      queue = SyncQueue(() async => db);
+      await queue.flush((op, p) async => ids.add(p[SyncQueue.moveIdKey]));
+      expect(ids.first, isNotNull);
+      expect(ids, [ids.first, ids.first]);
+    });
+
+    test('los demás cambios viajan igual que antes', () async {
+      await queue.enqueue('upsert_sale', {'id': 's1'});
+      await queue.enqueue('update_stock', {'id': 'p1', 'stock': 4});
+      final sent = <Map<String, dynamic>>[];
+      await queue.flush((op, p) async => sent.add(p));
+      expect(sent, [
+        {'id': 's1'},
+        {'id': 'p1', 'stock': 4},
+      ]);
+    });
+  });
+
+  test('las 4 funciones de la nube reciben el número del movimiento (0.18.25)', () {
+    void check(String operation, Map<String, dynamic> payload, String function, Map<String, dynamic> params) {
+      final (name, sent) = SupabaseService.movementCall(operation, {...payload, SyncQueue.moveIdKey: 'm1'});
+      expect(name, function);
+      expect(sent, {...params, 'p_move_id': 'm1'});
+    }
+
+    check('adjust_stock', {'id': 'p1', 'delta': -1}, 'adjust_product_stock', {'p_product_id': 'p1', 'p_delta': -1});
+    check('adjust_variant_stock', {'id': 'v1', 'delta': 2}, 'adjust_variant_stock', {'p_variant_id': 'v1', 'p_delta': 2});
+    check('adjust_branch_stock', {'branch_id': 'b1', 'product_id': 'p1', 'delta': -1}, 'adjust_branch_stock',
+        {'p_branch_id': 'b1', 'p_product_id': 'p1', 'p_variant_key': '', 'p_delta': -1});
+    check('adjust_debt', {'id': 'c1', 'delta': 5.0}, 'adjust_customer_debt', {'p_customer_id': 'c1', 'p_delta': 5.0});
+    check('adjust_debt', {'id': 'c1', 'delta': 5.0, 'auth_request_id': 'a1', 'branch_id': 'b1'}, 'adjust_customer_debt',
+        {'p_customer_id': 'c1', 'p_delta': 5.0, 'p_auth_request_id': 'a1', 'p_branch_id': 'b1'});
   });
 
   test('qué no subió y por qué, en palabras simples', () {

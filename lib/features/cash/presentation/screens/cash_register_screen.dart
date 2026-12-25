@@ -1231,14 +1231,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   children: [
                     Text(toBeginningOfSentenceCase(DateFormat("EEEE d MMM, h:mm a", 'es_CO').format(s.closedAt!)),
                         style: AppText.body(context, weight: FontWeight.w600)),
-                    // Quién abrió y quién cerró (0.18.22)
-                    Text(
-                      [
-                        if (PersonNames.display(s.openedBy).isNotEmpty) 'Abrió ${PersonNames.display(s.openedBy)}',
-                        if (PersonNames.display(s.closedBy).isNotEmpty) 'Cerró ${PersonNames.display(s.closedBy)}',
-                      ].join(' · '),
-                      style: AppText.small(context),
-                    ),
+                    Text(shiftText(s), style: AppText.small(context)),
                     Text(
                       '${_blind ? '' : 'Esperado ${CurrencyFormatter.format(s.expectedAmount ?? 0)} · '}Contado ${CurrencyFormatter.format(s.countedAmount ?? 0)}'
                       '${s.notes != null ? '\n${s.notes}' : ''}',
@@ -1263,6 +1256,20 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       ],
     );
   }
+}
+
+/// Quién abrió y quién cerró (0.18.22), y a qué hora (0.18.25): «Abrió Juan 8:00 a. m. ·
+/// Cerró Ana 8:05 p. m.». Si se abrió otro día, también dice cuál.
+@visibleForTesting
+String shiftText(CashSession s) {
+  final closedAt = s.closedAt!;
+  final sameDay = DateUtils.isSameDay(s.openedAt, closedAt);
+  String part(String verb, String? name, String when) =>
+      [verb, PersonNames.display(name), when].where((t) => t.isNotEmpty).join(' ');
+  return [
+    part('Abrió', s.openedBy, sameDay ? clockText(s.openedAt) : '${dayText(s.openedAt, now: closedAt)} ${clockText(s.openedAt)}'),
+    part('Cerró', s.closedBy, clockText(closedAt)),
+  ].join(' · ');
 }
 
 /// Cierre: efectivo contado (a mano o por billetes y monedas), el resultado en

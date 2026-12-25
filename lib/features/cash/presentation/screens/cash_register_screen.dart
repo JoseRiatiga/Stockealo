@@ -1177,6 +1177,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
           'Queda anotado quién lo anuló.',
       confirmText: 'Anular',
       destructive: true,
+      confirmIcon: Icons.block_outlined,
     );
     if (!ok || !mounted) return;
     String? authId;

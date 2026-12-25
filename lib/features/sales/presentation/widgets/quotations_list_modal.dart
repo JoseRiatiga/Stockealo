@@ -8,6 +8,7 @@ import '../../data/sales_repository.dart';
 import '../../models/quotation.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import 'order_sale.dart';
 
 class QuotationsListModal extends StatefulWidget {
@@ -70,10 +71,7 @@ title: '¿Eliminar Cotización?',
 content: Text('Se eliminará ${q.quotationNumber}. Esta acción no se puede deshacer.'),
 actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Eliminar', style: TextStyle(color: context.colors.danger)),
-          ),
+          DangerButton(label: 'Eliminar', onPressed: () => Navigator.pop(ctx, true)),
         ],
 ),
     );

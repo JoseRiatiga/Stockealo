@@ -4,5 +4,5 @@
 /// En la web, PackageInfo lee el version.json del servidor, que es la versión
 /// publicada y no la que está corriendo; por eso el aviso de versión nueva de la
 /// web compara contra esta constante.
-const String kAppVersion = '0.18.25';
-const int kAppBuildNumber = 85;
+const String kAppVersion = '0.18.26';
+const int kAppBuildNumber = 86;

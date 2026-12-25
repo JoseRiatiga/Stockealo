@@ -2,6 +2,7 @@ import '../../../../core/theme/app_tokens.dart';
 import '../business_identity.dart';
 import 'join_business_dialog.dart';
 import 'business_trash.dart';
+import 'business_color_field.dart';
 import 'create_business_sheet.dart';
 import 'dart:async';
 
@@ -16,6 +17,7 @@ import '../../../team/data/team_repository.dart';
 import '../../data/business_repository.dart';
 import '../../models/business.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/permissions/permissions.dart';
 
 class BusinessSelectorModal extends StatefulWidget {
@@ -147,6 +149,7 @@ class _BusinessSelectorModalState extends State<BusinessSelectorModal> {
         color: data.color,
       );
       _businessRepo.setActiveBusiness(newBiz);
+      await BusinessColorField.apply(data.showColorInApp);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) AppToast.showError(context, 'No se pudo crear el negocio: $e');
@@ -164,10 +167,10 @@ actions: [
             onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancelar'),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: context.colors.warning, foregroundColor: Colors.white),
+          DangerButton(
+            label: 'Salir del equipo',
+            icon: Icons.logout_outlined,
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Salir del equipo'),
           ),
         ],
 ),

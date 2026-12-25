@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../../../../core/design/app_date_range_picker.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../products/presentation/widgets/product_image_view.dart';
 import '../../../../core/design/filter_tabs.dart';
 import '../../../../core/design/status_pill.dart';
@@ -467,8 +468,10 @@ class _PromotionEditorState extends State<PromotionEditor> {
           onPressed: _saving ? null : _save,
           child: Text(_saving ? 'Guardando…' : 'Guardar promoción'),
         ),
-        if (widget.promotion != null)
-          TextButton(onPressed: _saving ? null : _delete, child: const Text('Borrar promoción')),
+        if (widget.promotion != null) ...[
+          const SizedBox(height: AppSpace.sm),
+          DangerButton(label: 'Borrar promoción', onPressed: _saving ? null : _delete),
+        ],
       ],
     );
   }

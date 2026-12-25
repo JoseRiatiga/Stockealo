@@ -268,6 +268,7 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
       message: '¿Seguro que quieres quitar a ${member.displayName} (${member.email}) del equipo de ${widget.business.name}?',
       confirmText: 'Quitar',
       destructive: true,
+      confirmIcon: Icons.person_remove_outlined,
     );
 
     if (confirm == true) {

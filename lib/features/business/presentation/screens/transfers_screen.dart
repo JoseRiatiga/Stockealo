@@ -102,6 +102,7 @@ class _TransfersScreenState extends State<TransfersScreen> {
       confirmText: 'Cancelar el traslado',
       cancelText: 'Volver',
       destructive: true,
+      confirmIcon: Icons.block_outlined,
     );
     if (!ok || !mounted) return;
     setState(() => _busy = t.id);

@@ -140,7 +140,6 @@ class _DebtReminderScheduleSheetState extends State<DebtReminderScheduleSheet> {
                 Center(
                   child: TextButton(
                     onPressed: _saving ? null : _remove,
-                    style: TextButton.styleFrom(foregroundColor: c.danger),
                     child: const Text('Quitar recordatorio'),
                   ),
                 ),

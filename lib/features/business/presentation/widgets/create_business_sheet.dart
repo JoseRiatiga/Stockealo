@@ -13,6 +13,7 @@ import '../../../../core/widgets/app_toast.dart';
 import '../../data/business_repository.dart';
 import '../../models/business.dart';
 import '../business_identity.dart';
+import 'business_color_field.dart';
 
 /// Datos elegidos en la hoja "Nuevo negocio"
 class NewBusinessData {
@@ -34,6 +35,8 @@ class NewBusinessData {
   final bool removeLogo;
   final bool cashRegisterEnabled;
 
+  /// «Ver la app con este color» (solo al crear)
+  final bool showColorInApp;
 
   const NewBusinessData({
     required this.name,
@@ -47,6 +50,7 @@ class NewBusinessData {
     this.newLogoMime,
     this.removeLogo = false,
     this.cashRegisterEnabled = false,
+    this.showColorInApp = false,
   });
 }
 
@@ -128,6 +132,9 @@ class _CreateBusinessSheetState extends State<CreateBusinessSheet> {
   bool _removeLogo = false;
   bool _triedSubmit = false;
 
+  // Desde esta hoja ya hay otro negocio: no se cambia el color de la app sin pedirlo
+  bool _showInApp = BusinessColorField.initialShowInApp(firstBusiness: false);
+
   bool get _isEditing => widget.initial != null;
 
   static String _colorKeyFor(String? hex) {
@@ -190,6 +197,7 @@ class _CreateBusinessSheetState extends State<CreateBusinessSheet> {
         newLogoMime: _newLogoMime,
         removeLogo: _removeLogo,
         cashRegisterEnabled: _cashRegister,
+        showColorInApp: !_isEditing && _showInApp,
       ),
     );
   }
@@ -331,40 +339,11 @@ initialValue: _currency,
                 onSelected: (key) => setState(() => _icon = key),
               ),
               const SizedBox(height: AppSpace.xl),
-              Text('Color',
-                  style: TextStyle(fontWeight: FontWeight.w600, color: c.ink)),
-              const SizedBox(height: AppSpace.sm),
-              Wrap(
-                spacing: AppSpace.md,
-                runSpacing: AppSpace.md,
-                children: [
-                  for (final entry in AppPalette.businessColors.entries)
-                    Semantics(
-                      button: true,
-                      selected: _colorKey == entry.key,
-                      label: 'Color ${entry.key}',
-                      child: GestureDetector(
-                        onTap: () => setState(() => _colorKey = entry.key),
-                        child: Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: entry.value,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                                color: _colorKey == entry.key
-                                    ? c.ink
-                                    : Colors.transparent,
-                                width: 2.5),
-                          ),
-                          child: _colorKey == entry.key
-                              ? const Icon(Icons.check_outlined,
-                                  color: Colors.white, size: 18)
-                              : null,
-                        ),
-                      ),
-                    ),
-                ],
+              BusinessColorField(
+                selected: _colorKey,
+                onSelected: (key) => setState(() => _colorKey = key),
+                showInApp: _isEditing ? null : _showInApp,
+                onShowInApp: (on) => setState(() => _showInApp = on),
               ),
               if (_isEditing) ...[
                 const SizedBox(height: AppSpace.xl),

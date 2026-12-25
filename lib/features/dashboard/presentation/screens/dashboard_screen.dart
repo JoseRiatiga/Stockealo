@@ -679,7 +679,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
                           value: top[i].units / max,
                           minHeight: 5,
                           backgroundColor: c.surfaceMuted,
-                          valueColor: AlwaysStoppedAnimation(c.accent),
+                          valueColor: AlwaysStoppedAnimation(c.success),
                         ),
                       ),
                     ],

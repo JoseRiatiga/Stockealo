@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_tokens.dart';
+import 'danger_button.dart';
 import 'status_pill.dart';
 
 /// LA ventana de Stockealo. Toda ventana de la app usa esta (o [AppDialog.confirm]):
@@ -55,7 +56,8 @@ class AppDialog extends StatelessWidget {
   }
 
   /// Pregunta de sí o no. Devuelve true solo si la persona confirma.
-  /// [destructive] pinta el botón en rojo («Borrar», «Anular»).
+  /// [destructive] usa el [DangerButton] («Borrar», «Anular»), con [confirmIcon] o el
+  /// ícono de la ventana.
   static Future<bool> confirm({
     required BuildContext context,
     required String title,
@@ -64,6 +66,7 @@ class AppDialog extends StatelessWidget {
     String confirmText = 'Aceptar',
     String cancelText = 'Cancelar',
     bool destructive = false,
+    IconData? confirmIcon,
   }) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -74,11 +77,14 @@ class AppDialog extends StatelessWidget {
         content: Text(message, style: AppText.body(ctx, color: ctx.colors.inkMuted)),
         actions: [
           OutlinedButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(cancelText)),
-          FilledButton(
-            style: destructive ? FilledButton.styleFrom(backgroundColor: ctx.colors.danger, foregroundColor: Colors.white) : null,
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(confirmText),
-          ),
+          if (destructive)
+            DangerButton(
+              label: confirmText,
+              icon: confirmIcon ?? icon ?? Icons.delete_outline_outlined,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            )
+          else
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(confirmText)),
         ],
       ),
     );

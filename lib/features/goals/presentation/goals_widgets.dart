@@ -80,7 +80,7 @@ class GoalBar extends StatelessWidget {
   }
 }
 
-/// Lo vendido acumulado día a día (línea del color del negocio) frente al ritmo para
+/// Lo vendido acumulado día a día (línea verde) frente al ritmo para
 /// llegar a la meta (línea punteada)
 class GoalChart extends StatelessWidget {
   final GoalProgress progress;
@@ -110,7 +110,7 @@ class GoalChart extends StatelessWidget {
               goal: progress.goal,
               days: daily.length,
               cumulative: cumulative,
-              line: c.accent,
+              line: c.success,
               pace: c.inkFaint,
               grid: c.line,
             ),
@@ -129,7 +129,7 @@ class GoalChart extends StatelessWidget {
           spacing: AppSpace.md,
           runSpacing: AppSpace.xs,
           children: [
-            _Legend(color: c.accent, label: 'Lo vendido'),
+            _Legend(color: c.success, label: 'Lo vendido'),
             _Legend(color: c.inkFaint, label: 'Ritmo para llegar a ${_money(progress.goal)}', dashed: true),
           ],
         ),

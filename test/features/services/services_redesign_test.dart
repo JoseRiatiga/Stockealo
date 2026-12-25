@@ -264,16 +264,16 @@ void main() {
     await tester.tap(find.byTooltip('Día siguiente'));
     await waitFor(tester, find.text('Pedro · Corte'));
     await tester.tap(find.text('Pedro · Corte'));
-    await waitFor(tester, find.widgetWithText(TextButton, 'Llegó'));
+    await waitFor(tester, find.text('Llegó'));
     await tester.pump(const Duration(seconds: 1)); // el panel termina de entrar
-    await tester.tap(find.widgetWithText(TextButton, 'Llegó'));
+    await tester.tap(find.text('Llegó'));
     for (var i = 0; i < 20; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
     }
     await tester.pump(const Duration(seconds: 1)); // el panel termina de salir
     // Si el panel siguiera abierto con la cita vieja, otro «Llegó» crearía una segunda orden
-    expect(find.widgetWithText(TextButton, 'Llegó'), findsNothing, reason: 'el panel se cerró');
+    expect(find.text('Llegó'), findsNothing, reason: 'el panel se cerró');
     final orders = await tester.runAsync(() => ServicesRepository.instance.getBoard(businessId));
     expect(orders, hasLength(1));
     expect(tester.takeException(), isNull);

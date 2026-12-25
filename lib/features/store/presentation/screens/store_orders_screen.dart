@@ -109,6 +109,7 @@ class _StoreOrdersScreenState extends State<StoreOrdersScreen> {
       title: '¿Eliminar el pedido ${q.quotationNumber}?',
       message: 'Se quita de la lista. No se puede deshacer.',
       confirmText: 'Eliminar',
+      destructive: true,
     );
     if (!ok) return;
     try {

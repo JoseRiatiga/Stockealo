@@ -2,6 +2,7 @@ import '../widgets/sales_summary_card.dart';
 import '../../../../core/design/app_date_range_picker.dart';
 import '../widgets/quotations_list_modal.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/design/app_pagination.dart';
 import '../../../../core/design/quick_access_row.dart';
 import '../../../../core/design/skeleton.dart';
@@ -31,6 +32,7 @@ import '../widgets/deliveries.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../team/presentation/widgets/authorization_gate.dart';
+import '../../../../core/utils/business_clock.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/design/filter_tabs.dart';
 
@@ -49,6 +51,19 @@ class SalesHistoryScreen extends StatefulWidget {
       groups.putIfAbsent(key, () => []).add(s);
     }
     return groups.values.toList();
+  }
+
+  /// Las ventas de la página separadas por día, en el orden en que vienen (0.18.26)
+  static List<List<List<Sale>>> byDay(List<List<Sale>> groups) {
+    final days = <List<List<Sale>>>[];
+    for (final g in groups) {
+      if (days.isNotEmpty && DateUtils.isSameDay(days.last.first.first.date, g.first.date)) {
+        days.last.add(g);
+      } else {
+        days.add([g]);
+      }
+    }
+    return days;
   }
 
   /// «4 ventas · 1 devolución»: cuenta comprobantes y las devoluciones van aparte,
@@ -308,7 +323,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
   Future<void> _cancelSale(Sale sale) async {
     // Anular solo ventas recientes (límite del rol, 0.15.0)
     final hours = Permissions.myLimit(RoleLimit.voidHours);
-    final age = DateTime.now().difference(sale.date).inMinutes / 60;
+    final age = appNow().difference(sale.date).inMinutes / 60;
     String? voidAuth;
     if (hours != null && age > hours) {
       voidAuth = await AuthorizationGate.allow(
@@ -357,10 +372,18 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
               decoration: const InputDecoration(labelText: 'Otro motivo'),
             ),
             const SizedBox(height: AppSpace.lg),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: ctx.colors.danger, foregroundColor: ctx.colors.onAccent),
-              onPressed: (picked ?? other.text.trim()).isEmpty ? null : () => Navigator.pop(ctx, picked ?? other.text.trim()),
-              child: const Text('Anular venta'),
+            Row(
+              children: [
+                Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(ctx), child: const Text('Volver'))),
+                const SizedBox(width: AppSpace.sm),
+                Expanded(
+                  child: DangerButton(
+                    label: 'Anular venta',
+                    icon: Icons.block_outlined,
+                    onPressed: (picked ?? other.text.trim()).isEmpty ? null : () => Navigator.pop(ctx, picked ?? other.text.trim()),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -405,7 +428,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
   }
 
   Future<void> _pickCustomDateRange() async {
-    final now = DateTime.now();
+    final now = appNow();
     final picked = await showAppDateRangePicker(
       context,
       initial: _customDateRange,
@@ -431,7 +454,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
       }
 
       // Filtro de fecha
-      final now = DateTime.now();
+      final now = appNow();
       switch (_selectedDateFilter) {
         case 'today':
           if (sale.date.year != now.year ||
@@ -480,6 +503,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
     final totalPages = filtered.isEmpty ? 1 : ((filtered.length - 1) ~/ _pageSize) + 1;
     final currentPageClamped = _currentPage.clamp(1, totalPages);
     final pagedSales = filtered.skip((currentPageClamped - 1) * _pageSize).take(_pageSize).toList();
+    final days = SalesHistoryScreen.byDay(pagedSales);
 
     return Scaffold(
       // Sin barra propia ni «Nueva venta»: los pone el encabezado único (re-diseño 0.13.0)
@@ -488,7 +512,6 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
         child: LayoutBuilder(
           builder: (context, constraints) {
             final double hPadding = math.max(AppSpace.lg, (constraints.maxWidth - 1000) / 2);
-            final columns = constraints.maxWidth >= 900 ? 2 : 1;
 
             return CustomScrollView(
               controller: _scrollController,
@@ -583,26 +606,15 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
                       onAction: _sales.isNotEmpty ? _clearFilters : null,
                     ),
                   )
-                else if (columns == 1)
-                  SliverPadding(
-                    padding: EdgeInsets.symmetric(horizontal: hPadding),
-                    sliver: SliverList.separated(
-                      itemCount: pagedSales.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: AppSpace.sm),
-                      itemBuilder: (_, i) => _saleCard(pagedSales[i]),
-                    ),
-                  )
                 else
                   SliverPadding(
                     padding: EdgeInsets.symmetric(horizontal: hPadding),
-                    sliver: SliverGrid(
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: columns,
-                        crossAxisSpacing: AppSpace.sm,
-                        mainAxisSpacing: AppSpace.sm,
-                        mainAxisExtent: 70,
+                    sliver: SliverList.builder(
+                      itemCount: days.length,
+                      itemBuilder: (_, i) => SaleDaySection(
+                        day: days[i].first.first.date,
+                        rows: [for (final g in days[i]) _saleCard(g)],
                       ),
-                      delegate: SliverChildBuilderDelegate((_, i) => _saleCard(pagedSales[i]), childCount: pagedSales.length),
                     ),
                   ),
 
@@ -641,6 +653,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
         onCancel: canCancelSale && !sale.isReturn ? () => _cancelSale(sale) : null,
         onReturn: Permissions.can(_effectiveRole, Perm.refund) ? () => _returnSale(sale) : null,
         pendingUpload: _pendingIds.contains(sale.id),
+        origin: sale.isReturn ? _sales.where((s) => s.id == sale.returnOf).firstOrNull : null,
       );
 
   /// Lee el código de barras de un tiquete (su número) y abre esa venta

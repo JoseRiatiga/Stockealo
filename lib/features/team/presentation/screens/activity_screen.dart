@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/utils/clock_text.dart';
 import '../../../business/models/business.dart';
 import '../../data/activity_repository.dart';
 import '../../../home/navigation/app_pane.dart';
@@ -96,16 +97,6 @@ class _ActivityScreenState extends State<ActivityScreen> {
         _ => (Icons.history_outlined, (c) => c.inkMuted),
       };
 
-  static String _dayLabel(DateTime d) {
-    final now = DateTime.now();
-    final day = DateTime(d.year, d.month, d.day);
-    final today = DateTime(now.year, now.month, now.day);
-    if (day == today) return 'Hoy';
-    if (day == today.subtract(const Duration(days: 1))) return 'Ayer';
-    const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
-    return '${d.day} ${months[d.month - 1]}${d.year == now.year ? '' : ' ${d.year}'}';
-  }
-
   static String _time(DateTime d) {
     final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
     return '$h:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'a. m.' : 'p. m.'}';
@@ -148,7 +139,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                       itemCount: visible.length,
                       itemBuilder: (context, i) {
                         final e = visible[i];
-                        final newDay = i == 0 || _dayLabel(visible[i - 1].createdAt) != _dayLabel(e.createdAt);
+                        final newDay = i == 0 || dayTitle(visible[i - 1].createdAt) != dayTitle(e.createdAt);
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -156,7 +147,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                               Padding(
                                 padding: EdgeInsets.fromLTRB(AppSpace.xs, i == 0 ? AppSpace.sm : AppSpace.xl, 0, AppSpace.sm),
                                 child: Text(
-                                  _dayLabel(e.createdAt).toUpperCase(),
+                                  dayTitle(e.createdAt).toUpperCase(),
                                   style: TextStyle(fontSize: AppText.sizeCaption, fontWeight: FontWeight.w700, letterSpacing: 0.8, color: c.inkFaint),
                                 ),
                               ),

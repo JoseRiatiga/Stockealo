@@ -12,6 +12,7 @@ import '../../../auth/data/auth_repository.dart';
 import '../../../team/data/team_repository.dart';
 import '../../data/business_repository.dart';
 import '../business_identity.dart';
+import '../widgets/business_color_field.dart';
 import '../../../../core/codes/code_reader.dart';
 
 /// Primera pantalla de una cuenta sin negocios: crear el propio o unirse al
@@ -56,6 +57,7 @@ class _CreateInitialBusinessScreenState extends State<CreateInitialBusinessScree
   late String _currency = _country.currency;
   String _icon = kBusinessKinds.first.key;
   String _colorKey = AppPalette.businessColors.keys.first;
+  bool _showInApp = BusinessColorField.initialShowInApp(firstBusiness: true);
 
   @override
   void dispose() {
@@ -87,6 +89,7 @@ class _CreateInitialBusinessScreenState extends State<CreateInitialBusinessScree
         icon: _icon,
         color: AppPalette.toHex(AppPalette.businessColors[_colorKey]!),
       );
+      await BusinessColorField.apply(_showInApp);
       if (mounted) widget.onBusinessCreated();
     } catch (e) {
       if (mounted) AppToast.showError(context, 'No se pudo crear el negocio: $e');
@@ -418,35 +421,11 @@ initialValue: _currency,
           onSelected: (key) => setState(() => _icon = key),
         ),
         const SizedBox(height: AppSpace.xl),
-        Text('Color', style: TextStyle(fontWeight: FontWeight.w600, color: c.ink)),
-        const SizedBox(height: AppSpace.sm),
-        Wrap(
-          spacing: AppSpace.md,
-          runSpacing: AppSpace.md,
-          children: [
-            for (final entry in AppPalette.businessColors.entries)
-              Semantics(
-                button: true,
-                selected: _colorKey == entry.key,
-                label: 'Color ${entry.key}',
-                child: GestureDetector(
-                  onTap: () => setState(() => _colorKey = entry.key),
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: entry.value,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: _colorKey == entry.key ? c.ink : Colors.transparent,
-                        width: 2.5,
-                      ),
-                    ),
-                    child: _colorKey == entry.key ? const Icon(Icons.check_outlined, color: Colors.white, size: 18) : null,
-                  ),
-                ),
-              ),
-          ],
+        BusinessColorField(
+          selected: _colorKey,
+          onSelected: (key) => setState(() => _colorKey = key),
+          showInApp: _showInApp,
+          onShowInApp: (on) => setState(() => _showInApp = on),
         ),
         const SizedBox(height: AppSpace.xxl),
         PrimaryActionButton(

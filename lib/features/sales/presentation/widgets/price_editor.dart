@@ -284,7 +284,6 @@ class _PriceEditorState extends State<PriceEditor> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () => widget.onApply(const PriceCleared()),
-                    style: OutlinedButton.styleFrom(foregroundColor: c.danger),
                     child: const Text('Quitar'),
                   ),
                 ),

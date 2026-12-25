@@ -11,6 +11,7 @@ import '../../../business/models/business.dart';
 import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
 import '../../../../core/design/app_dialog.dart';
+import '../../../../core/design/danger_button.dart';
 import '../../../../core/design/stat_card.dart';
 
 /// Servicios › Historial: búsqueda en vivo por placa o serial, nombre o teléfono.
@@ -86,7 +87,7 @@ content: Column(
         ),
 actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Volver')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Anular cobro')),
+          DangerButton(label: 'Anular cobro', icon: Icons.block_outlined, onPressed: () => Navigator.pop(ctx, true)),
         ],
 ),
     );
@@ -246,7 +247,10 @@ actions: [
                       Text(CurrencyFormatter.format(o.isPaid ? o.total : o.subtotal),
                           style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
                       if (o.isPaid && o.status == WorkOrder.delivered)
-                        TextButton(onPressed: () => _reopen(o), child: const Text('Anular cobro')),
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpace.xs),
+                          child: DangerButton(label: 'Anular cobro', icon: Icons.block_outlined, compact: true, onPressed: () => _reopen(o)),
+                        ),
                     ],
                   ),
                 ],

@@ -15,7 +15,7 @@ typedef WhatsNewEntry = ({String version, String date, String title, bool isNew,
 const kWhatsNewEntries = <WhatsNewEntry>[
   (
     version: '0.18.26',
-    date: '2026-12-24',
+    date: '2026-12-25',
     title: 'Ventas, tallas y citas',
     isNew: true,
     items: [

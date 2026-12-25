@@ -1,6 +1,8 @@
 import '../../services/data/commissions_repository.dart';
 import '../../services/models/service_models.dart';
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/database/app_database.dart';
@@ -284,6 +286,10 @@ class SalesRepository {
 
     /// Transferencia (0.18.12): banco y referencia, opcionales
     TransferInfo? transfer,
+
+    /// Pedido o cotización que se vende (0.18.25): queda vendido en el mismo paso que la
+    /// venta. Si ya no está por vender, no se guarda nada.
+    String? quotationId,
   }) async {
     final tx = TransferInfo.appliesTo(paymentMethod, paymentSplit) && !(transfer?.isEmpty ?? true) ? transfer : null;
     if (items.isEmpty) {
@@ -360,6 +366,11 @@ class SalesRepository {
     var customerIsNew = false;
 
     await db.transaction((txn) async {
+      if (quotationId != null) {
+        final billed = await txn.update('quotations', {'status': 'FACTURADA'},
+            where: "id = ? AND business_id = ? AND status <> 'FACTURADA'", whereArgs: [quotationId, businessId]);
+        if (billed == 0) throw Exception('Este pedido ya no está por vender.');
+      }
       // Registrar o actualizar deuda de fiado si corresponde
       if (creditTotal > 0 && customerName != null && customerName.trim().isNotEmpty) {
         final cleanName = customerName.trim();
@@ -536,6 +547,10 @@ class SalesRepository {
     });
 
     // Sincronización a la nube fuera de la transacción: cliente, ventas y stock final
+    if (quotationId != null) {
+      unawaited(SupabaseService.instance.track(_tellStoreOrder(db, quotationId, 'CONFIRMADO')
+          .catchError((Object e) => debugPrint('No se pudo avisar que el pedido se vendió: $e'))));
+    }
     await _syncCustomer(db, customerId, customerIsNew, creditTotal, authRequestId: authRequestId, branchId: branch);
     for (final sale in createdSales) {
       SupabaseService.instance.insertSaleToCloud({...sale.toMap(), if (authRequestId != null) 'auth_request_id': authRequestId});
@@ -1000,18 +1015,6 @@ class SalesRepository {
     if (row.isNotEmpty && row.first['source'] == Quotation.sourceStore) {
       await SupabaseService.instance.updateStoreOrderInCloud(quotationId, status);
     }
-  }
-
-  /// Marca una cotización como FACTURADA
-  Future<void> markQuotationAsBilled(String quotationId) async {
-    final db = await _dbProvider.database;
-    await _tellStoreOrder(db, quotationId, 'CONFIRMADO');
-    await db.update(
-      'quotations',
-      {'status': 'FACTURADA'},
-      where: 'id = ?',
-      whereArgs: [quotationId],
-    );
   }
 
   /// Obtener ventas filtradas exclusivamente por la empresa con resolución de foto de producto

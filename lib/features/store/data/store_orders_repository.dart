@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../business/data/branch_repository.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
@@ -8,6 +10,7 @@ import '../../../core/database/app_database.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../sales/models/quotation.dart';
 import '../../../core/utils/business_clock.dart';
+import 'store_order_claims.dart';
 
 /// Un pedido que acaba de llegar
 typedef NewStoreOrder = ({String id, String code, String? name, double total});
@@ -25,6 +28,9 @@ enum OrderClaim {
 
   /// Sin conexión: no se sabe, y no se frena la venta
   unknown,
+
+  /// Hay internet pero la nube no respondió a tiempo: se le pregunta a quien vende (0.18.25)
+  slow,
 }
 
 /// Quién avisa de los pedidos (la campana y el celular). Lo conecta la navegación
@@ -44,9 +50,9 @@ class StoreOrdersRepository {
   static const validDays = 7;
 
   /// Estados del pedido en la nube
-  static const cloudPending = 'PENDIENTE';
-  static const cloudSold = 'CONFIRMADO';
-  static const cloudRejected = 'RECHAZADO';
+  static const cloudPending = StoreOrderClaims.pending;
+  static const cloudSold = StoreOrderClaims.sold;
+  static const cloudRejected = StoreOrderClaims.rejected;
 
   /// Pedidos sin ver: el número de «Pedidos de la tienda» en el menú. Se pone en 0 al abrirlo.
   final ValueNotifier<int> unseen = ValueNotifier(0);
@@ -142,6 +148,24 @@ class StoreOrdersRepository {
   /// vendió otro, y si la venta falla tienen que seguir sin vender
   final Set<String> _claimedHere = {};
 
+  /// Los intentos de apartar cada pedido que aún no terminan en venta ni se soltaron:
+  /// su marca y, si la nube no respondió a tiempo, la petición que sigue en camino
+  final Map<String, Map<String, Future<void>?>> _attempts = {};
+
+  /// Cuánto se espera a la nube antes de preguntarle a quien vende
+  static const claimTimeout = Duration(seconds: 6);
+
+  static const _deviceKey = 'order_claim_device';
+
+  /// La marca de este equipo. Se guarda, para reconocer lo que apartó antes de cerrar la app
+  Future<String> _device() async {
+    final saved = await AppDatabase.instance.getSetting(_deviceKey);
+    if (saved != null) return saved;
+    final id = const Uuid().v4();
+    await AppDatabase.instance.setSetting(_deviceKey, id);
+    return id;
+  }
+
   /// Pone al día los pedidos de este equipo con lo que hicieron los demás (0.18.23)
   @visibleForTesting
   Future<void> applyCloudStatuses(String businessId, Map<String, String> statuses) async {
@@ -175,8 +199,13 @@ class StoreOrdersRepository {
     // De a 100: los que queden se ponen al día en la próxima descarga
     final ids = [for (final r in local) r['id'] as String].where((id) => !stillPending.contains(id)).take(100).toList();
     if (ids.isEmpty) return;
-    final rows = await client.from('store_orders').select('id, status').eq('business_id', businessId).inFilter('id', ids);
-    await applyCloudStatuses(businessId, {for (final r in rows) r['id'] as String: r['status'] as String});
+    final rows = await client.from('store_orders').select('id, status, claimed_by').eq('business_id', businessId).inFilter('id', ids);
+    final device = await _device();
+    await applyCloudStatuses(businessId, {
+      for (final r in rows)
+        // Lo apartó este equipo y aquí no es venta: sigue por vender
+        if (r['status'] != cloudSold || !StoreOrderClaims.isFrom(r['claimed_by'], device)) r['id'] as String: r['status'] as String,
+    });
   }
 
   /// Aparta el pedido en la nube antes de venderlo: si dos equipos lo intentan a la vez,
@@ -184,33 +213,37 @@ class StoreOrdersRepository {
   Future<OrderClaim> claim(Quotation q) async {
     final String? status;
     _claimedHere.add(q.id);
+    final mark = '${await _device()}:${const Uuid().v4()}';
+    var abandoned = false;
+    final request = debugClaim?.call(q.id) ?? _claimInCloud(q.id, mark, () => abandoned);
+    final attempts = _attempts[q.id] ??= {};
+    attempts[mark] = null;
     try {
-      status = await (debugClaim ?? _claimInCloud)(q.id).timeout(const Duration(seconds: 6));
+      status = await request.timeout(claimTimeout);
+    } on TimeoutException {
+      abandoned = true;
+      attempts[mark] = request.then((_) {}, onError: (_) {});
+      return OrderClaim.slow;
     } catch (e) {
       debugPrint('No se pudo apartar el pedido: $e');
       return OrderClaim.unknown;
     }
     if (status == null) return OrderClaim.unknown;
     if (status != cloudSold && status != cloudRejected) return OrderClaim.mine;
-    _claimedHere.remove(q.id);
+    _forget(q.id);
     await applyCloudStatuses(q.businessId, {q.id: status});
     return status == cloudSold ? OrderClaim.sold : OrderClaim.rejected;
   }
 
-  /// El estado que tenía el pedido: [cloudPending] si lo apartó este equipo
-  static Future<String?> _claimInCloud(String id) async {
+  static Future<String?> _claimInCloud(String id, String mark, bool Function() abandoned) async {
     final client = SupabaseService.instance.client;
     if (client == null || client.auth.currentSession == null) return null;
-    final claimed = await client
-        .from('store_orders')
-        .update({'status': cloudSold})
-        .eq('id', id)
-        .eq('status', cloudPending)
-        .select('id');
-    if (claimed.isNotEmpty) return cloudPending;
-    final row = await client.from('store_orders').select('status').eq('id', id).maybeSingle();
-    final status = row?['status'] as String?;
-    return status == cloudPending ? null : status;
+    return StoreOrderClaims.claim(client, id, mark, abandoned: abandoned);
+  }
+
+  Map<String, Future<void>?> _forget(String id) {
+    _claimedHere.remove(id);
+    return _attempts.remove(id) ?? const {};
   }
 
   /// Lo elimina en la nube si nadie lo ha vendido (0.18.24). Devuelve false si otro
@@ -237,19 +270,31 @@ class StoreOrdersRepository {
   static Future<String?> _rejectInCloud(String id) async {
     final client = SupabaseService.instance.client;
     if (client == null || client.auth.currentSession == null) return null;
-    final done =
-        await client.from('store_orders').update({'status': cloudRejected}).eq('id', id).eq('status', cloudPending).select('id');
-    if (done.isNotEmpty) return cloudRejected;
-    final row = await client.from('store_orders').select('status').eq('id', id).maybeSingle();
-    final status = row?['status'] as String?;
-    return status == cloudPending ? null : status;
+    return StoreOrderClaims.reject(client, id, await instance._device());
   }
 
-  /// Lo devuelve si al final no se vendió
+  /// Lo devuelve si al final no se vendió. Solo suelta lo que apartó este equipo, y nunca
+  /// lo que ya es venta aquí (se vendió desde otra pestaña).
   Future<void> release(Quotation q) async {
-    if (debugRelease != null) return debugRelease!(q.id);
-    await SupabaseService.instance.updateStoreOrderInCloud(q.id, cloudPending);
+    final attempts = _forget(q.id);
+    if (attempts.isEmpty) return;
+    final db = await AppDatabase.instance.database;
+    final open = await db.query('quotations', columns: ['id'], where: "id = ? AND status <> 'FACTURADA'", whereArgs: [q.id], limit: 1);
+    if (open.isEmpty) return;
+    await _releaseInCloud(q.id, attempts.keys.toList());
+    // Un intento que no había respondido puede llegar a la nube después: se suelta otra vez
+    for (final MapEntry(key: mark, value: late) in attempts.entries) {
+      if (late != null) unawaited(late.then((_) => _releaseInCloud(q.id, [mark])));
+    }
   }
+
+  static Future<void> _releaseInCloud(String id, List<String> marks) async {
+    if (debugRelease != null) return debugRelease!(id);
+    await SupabaseService.instance.releaseStoreOrderInCloud(id, marks);
+  }
+
+  /// Ya es una venta: no queda nada por soltar
+  void claimSold(String id) => _forget(id);
 
   /// Solo para pruebas: responde en lugar de la nube el estado que tenía el pedido
   @visibleForTesting

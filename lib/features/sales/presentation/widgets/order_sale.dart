@@ -40,7 +40,7 @@ abstract final class OrderSale {
       return false;
     }
     final biz = ActiveBusinessScope.read(context);
-    // Este equipo lo apartó en la nube y todavía no es una venta (0.18.23)
+    // Este equipo lo apartó en la nube, o no se supo, y todavía no es una venta (0.18.23)
     var claimed = false;
     try {
       // Si falta stock se dice antes de preguntar nada
@@ -61,7 +61,17 @@ abstract final class OrderSale {
       if (choice == null) return false;
       final items = await _items(q);
       if (q.fromStore) {
-        final claim = await StoreOrdersRepository.instance.claim(q);
+        claimed = true;
+        var claim = await StoreOrdersRepository.instance.claim(q);
+        while (claim == OrderClaim.slow) {
+          final retry = context.mounted ? await _askSlow(context) : null;
+          if (retry == null) {
+            await StoreOrdersRepository.instance.release(q);
+            return false;
+          }
+          if (!retry) break;
+          claim = await StoreOrdersRepository.instance.claim(q);
+        }
         if (claim == OrderClaim.sold || claim == OrderClaim.rejected) {
           if (context.mounted) {
             AppToast.showWarning(context,
@@ -69,7 +79,6 @@ abstract final class OrderSale {
           }
           return false;
         }
-        claimed = claim == OrderClaim.mine;
       }
       final sales = await SalesRepository.instance.recordMultiProductSale(
         businessId: q.businessId,
@@ -81,9 +90,10 @@ abstract final class OrderSale {
         deliveryStatus: choice.deliveryStatus,
         deliveryNote: choice.deliveryNote,
         deliveryFee: choice.deliveryFee,
+        quotationId: q.id,
       );
       claimed = false;
-      await SalesRepository.instance.markQuotationAsBilled(q.id);
+      StoreOrdersRepository.instance.claimSold(q.id);
       if (context.mounted) {
         DigitalTicketModal.show(context, salesList: sales, discountAmount: q.discountAmount, justSold: true);
       }
@@ -94,6 +104,25 @@ abstract final class OrderSale {
       return false;
     }
   }
+
+  /// Internet lento (0.18.25): true = intentar de nuevo, false = vender de todas formas,
+  /// null = cerró la pregunta y no se vende
+  static Future<bool?> _askSlow(BuildContext context) => AppDialog.show<bool>(
+        context: context,
+        icon: Icons.wifi_off_outlined,
+        tone: AppTone.warning,
+        title: 'No se pudo confirmar',
+        content: Builder(
+          builder: (ctx) => Text(
+            'El internet está muy lento y no pudimos confirmar si otra persona ya vendió este pedido.',
+            style: AppText.body(ctx, color: ctx.colors.inkMuted),
+          ),
+        ),
+        actions: [
+          Builder(builder: (ctx) => OutlinedButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Vender de todas formas'))),
+          Builder(builder: (ctx) => FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Intentar de nuevo'))),
+        ],
+      );
 
   /// «2 × Camiseta, talla M, Negro»
   static String itemText(QuotationItem i) => '${i.quantity} × ${itemName(i)}';

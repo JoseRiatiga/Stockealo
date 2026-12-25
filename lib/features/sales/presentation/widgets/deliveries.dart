@@ -90,6 +90,7 @@ class DeliveriesSheet extends StatefulWidget {
 class _DeliveriesSheetState extends State<DeliveriesSheet> {
   List<({List<Sale> lines, double toCollect})>? _groups;
   bool _busy = false;
+  bool _failed = false;
 
   @override
   void initState() {
@@ -99,10 +100,16 @@ class _DeliveriesSheetState extends State<DeliveriesSheet> {
 
   Future<void> _load() async {
     final repo = SalesRepository.instance;
-    final groups = [
-      for (final g in await repo.pendingDeliveries(widget.businessId)) (lines: g, toCollect: await repo.amountToCollect(g)),
-    ];
-    if (mounted) setState(() => _groups = groups);
+    if (_failed) setState(() => _failed = false);
+    try {
+      final groups = [
+        for (final g in await repo.pendingDeliveries(widget.businessId)) (lines: g, toCollect: await repo.amountToCollect(g)),
+      ];
+      if (mounted) setState(() => _groups = groups);
+    } catch (e) {
+      debugPrint('Por entregar: $e');
+      if (mounted) setState(() => _failed = true);
+    }
   }
 
   /// «Entregado». Si faltaba cobrar, primero la caja y cómo pagó: la plata entra ahora
@@ -176,6 +183,20 @@ class _DeliveriesSheetState extends State<DeliveriesSheet> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final groups = _groups;
+    if (_failed) {
+      return Padding(
+        padding: const EdgeInsets.all(AppSpace.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('No se pudo cargar lo que falta por entregar.',
+                textAlign: TextAlign.center, style: AppText.body(context, color: c.inkMuted)),
+            const SizedBox(height: AppSpace.md),
+            OutlinedButton(onPressed: _load, child: const Text('Reintentar')),
+          ],
+        ),
+      );
+    }
     if (groups == null) return const Padding(padding: EdgeInsets.all(AppSpace.xl), child: Center(child: CircularProgressIndicator()));
     if (groups.isEmpty) {
       return Padding(

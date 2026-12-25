@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -21,6 +22,7 @@ import 'package:stockealo/features/home/data/app_functions.dart';
 import 'package:stockealo/features/home/navigation/app_places.dart';
 import 'package:stockealo/features/products/models/product.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
+import 'package:stockealo/features/sales/models/cart_item.dart';
 import 'package:stockealo/features/sales/models/payment_method.dart';
 import 'package:stockealo/features/sales/models/quotation.dart';
 import 'package:stockealo/features/sales/models/sale.dart';
@@ -447,6 +449,152 @@ void main() {
       expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, isEmpty);
       await drain(tester);
     });
+
+    // 0.18.25: internet lento, 6 segundos sin respuesta
+    group('Internet lento', () {
+      const question = 'El internet está muy lento y no pudimos confirmar si otra persona ya vendió este pedido.';
+      late List<String> released;
+      late int tries;
+
+      setUp(() {
+        released = [];
+        tries = 0;
+        StoreOrdersRepository.debugRelease = released.add;
+      });
+
+      Future<void> sellSlow(WidgetTester tester, {Future<String?> Function()? second}) async {
+        StoreOrdersRepository.debugClaim = (_) {
+          tries++;
+          return tries > 1 && second != null ? second() : Completer<String?>().future;
+        };
+        await trySell(tester);
+        await tester.tap(find.text('Vender \$70.000'));
+        for (var i = 0; i < 40 && tries == 0; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pump(const Duration(seconds: 7));
+        await waitFor(tester, find.text(question));
+        expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, isEmpty, reason: 'pregunta antes de vender');
+      }
+
+      testWidgets('«Intentar de nuevo» y otro ya lo vendió: no se vende', (tester) async {
+        await sellSlow(tester, second: () async => 'CONFIRMADO');
+        await tester.tap(find.text('Intentar de nuevo'));
+        await waitFor(tester, find.text('Otra persona del equipo ya vendió este pedido.'));
+        expect(tries, 2);
+        expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, isEmpty);
+        await drain(tester);
+      });
+
+      testWidgets('«Intentar de nuevo» y ya responde: se vende sin volver a preguntar nada', (tester) async {
+        await sellSlow(tester, second: () async => 'PENDIENTE');
+        await tester.tap(find.text('Intentar de nuevo'));
+        await waitFor(tester, find.text('POR COBRAR'));
+        expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, hasLength(1));
+        expect(released, isEmpty);
+        await drain(tester);
+      });
+
+      testWidgets('«Vender de todas formas» vende', (tester) async {
+        await sellSlow(tester);
+        await tester.tap(find.text('Vender de todas formas'));
+        await waitFor(tester, find.text('POR COBRAR'));
+        expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, hasLength(1));
+        expect(released, isEmpty);
+        await drain(tester);
+      });
+
+      testWidgets('cerrar la pregunta no vende y suelta el pedido', (tester) async {
+        await sellSlow(tester);
+        await tester.tapAt(const Offset(5, 5));
+        for (var i = 0; i < 40 && released.isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(released, ['o1']);
+        expect((await tester.runAsync(() => sales.getSales(businessId: businessId)))!, isEmpty);
+        await drain(tester);
+      });
+
+      testWidgets('si se vende sin saber y la venta falla, también se suelta', (tester) async {
+        await sellSlow(tester);
+        await tester.runAsync(() async => (await appDb.database).delete('cash_sessions'));
+        await tester.tap(find.text('Vender de todas formas'));
+        for (var i = 0; i < 40 && released.isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(released, ['o1']);
+        await drain(tester);
+      });
+    });
+
+    test('la venta y el pedido vendido son un solo paso: los dos o ninguno (0.18.25)', () async {
+      final db = await appDb.database;
+      await cash.openSession(businessId: businessId, openingAmount: 0, openedBy: 'Rosa');
+      final product = Product.fromMap((await db.query('products', where: "id = 'p1'")).single);
+      Future<List<Sale>> sell() => sales.recordMultiProductSale(
+            businessId: businessId,
+            items: [CartItem(product: product, quantity: 2)],
+            paymentMethod: PaymentMethod.cash,
+            quotationId: 'o1',
+          );
+      await sell();
+      expect((await db.query('quotations', where: "id = 'o1'")).single['status'], 'FACTURADA');
+      final stock = (await db.query('products', where: "id = 'p1'")).single['stock'];
+
+      // La segunda vez (otra pestaña, o la app que se cerró en la mitad) no deja rastro
+      await expectLater(sell(), throwsException);
+      expect(await db.query('sales'), hasLength(1));
+      expect((await db.query('products', where: "id = 'p1'")).single['stock'], stock);
+    });
+
+    testWidgets('un intento que llega tarde a la nube también se suelta (0.18.25)', (tester) async {
+      final released = <String>[];
+      StoreOrdersRepository.debugRelease = released.add;
+      final q = (await tester.runAsync(() => sales.getQuotations(businessId: businessId)))!.firstWhere((q) => q.id == 'o1');
+      await tester.runAsync(() async {
+        final late = Completer<String?>();
+        StoreOrdersRepository.debugClaim = (_) => late.future;
+        expect(await repo.claim(q), OrderClaim.slow);
+        await repo.release(q);
+        expect(released, ['o1']);
+        late.complete('PENDIENTE');
+        await Future<void>.delayed(Duration.zero);
+      });
+      expect(released, ['o1', 'o1']);
+    });
+
+    test('no se suelta un pedido que ya es venta en este equipo (0.18.25)', () async {
+      final released = <String>[];
+      StoreOrdersRepository.debugRelease = released.add;
+      StoreOrdersRepository.debugClaim = (_) async => 'PENDIENTE';
+      final db = await appDb.database;
+      final q = (await sales.getQuotations(businessId: businessId)).firstWhere((q) => q.id == 'o1');
+      await repo.claim(q);
+      await db.update('quotations', {'status': 'FACTURADA'}, where: "id = 'o1'");
+      await repo.release(q);
+      expect(released, isEmpty);
+
+      await db.update('quotations', {'status': 'PENDIENTE'}, where: "id = 'o1'");
+      await repo.claim(q);
+      await repo.release(q);
+      expect(released, ['o1']);
+    });
+  });
+
+  testWidgets('«Por entregar»: si no se puede leer, avisa y deja reintentar (0.18.25)', (tester) async {
+    Future<void> rename(String from, String to) async => (await appDb.database).execute('ALTER TABLE $from RENAME TO $to');
+    await tester.runAsync(() => rename('sales', 'sales_x'));
+    await show(tester, const SingleChildScrollView(child: DeliveriesSheet(businessId: businessId)));
+    await waitFor(tester, find.text('No se pudo cargar lo que falta por entregar.'));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    await tester.runAsync(() => rename('sales_x', 'sales'));
+    await tester.tap(find.text('Reintentar'));
+    await waitFor(tester, find.text('No hay nada por entregar.'));
+    await drain(tester);
   });
 
   test('la talla no se repite en el pedido', () {

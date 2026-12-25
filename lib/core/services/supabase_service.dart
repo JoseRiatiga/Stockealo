@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../features/products/models/price_tier.dart';
 import '../database/app_database.dart';
 import '../../features/products/models/product_variant.dart';
+import '../../features/store/data/store_order_claims.dart';
 import 'error_reporter.dart';
 import 'maintenance_service.dart';
 import 'sync_queue.dart';
@@ -1437,6 +1438,36 @@ class SupabaseService {
     await db.from(table).upsert(row, onConflict: 'id', ignoreDuplicates: true);
   }
 
+  /// La función de la nube que suma o resta, con sus datos. El número del movimiento
+  /// (0.18.25) hace que un reintento no se cuente dos veces.
+  @visibleForTesting
+  static (String function, Map<String, dynamic> params) movementCall(String operation, Map<String, dynamic> p) {
+    final (function, params) = switch (operation) {
+      'adjust_stock' => ('adjust_product_stock', {'p_product_id': p['id']}),
+      'adjust_variant_stock' => ('adjust_variant_stock', {'p_variant_id': p['id']}),
+      'adjust_branch_stock' => (
+          'adjust_branch_stock',
+          {'p_branch_id': p['branch_id'], 'p_product_id': p['product_id'], 'p_variant_key': p['variant_key'] ?? ''},
+        ),
+      'adjust_debt' => (
+          'adjust_customer_debt',
+          {
+            'p_customer_id': p['id'],
+            if (p['auth_request_id'] != null) 'p_auth_request_id': p['auth_request_id'],
+            // Fiados por sede (0.18.12)
+            if (p['branch_id'] != null) 'p_branch_id': p['branch_id'],
+          },
+        ),
+      _ => throw ArgumentError('No es un movimiento: $operation'),
+    };
+    return (function, {...params, 'p_delta': p['delta'], 'p_move_id': p[SyncQueue.moveIdKey]});
+  }
+
+  Future<void> _sendMovement(SupabaseClient db, String operation, Map<String, dynamic> p) async {
+    final (function, params) = movementCall(operation, p);
+    await db.rpc(function, params: params);
+  }
+
   Future<void> _send(String operation, Map<String, dynamic> p) async {
     final db = client;
     if (db == null) throw StateError('Supabase no está inicializado');
@@ -1452,7 +1483,7 @@ class SupabaseService {
         // Ajuste manual o importación: el usuario fija el valor exacto
         await db.from('products').update({'current_stock': p['stock']}).eq('id', p['id'] as String);
       case 'adjust_stock':
-        await db.rpc('adjust_product_stock', params: {'p_product_id': p['id'], 'p_delta': p['delta']});
+        await _sendMovement(db, operation, p);
       case 'replace_variants':
         // Edición del producto: las variantes quedan exactamente como en el formulario
         final productId = p['product_id'] as String;
@@ -1488,9 +1519,12 @@ class SupabaseService {
             boolRow(Map<String, dynamic>.from(p)..removeWhere((k, v) => k == 'branch_id' && (v as String?)?.isEmpty != false), const []),
             onConflict: 'id');
       case 'update_store_order':
+        if (p['status'] == StoreOrderClaims.sold) return StoreOrderClaims.confirm(db, p['id'] as String);
         final order = db.from('store_orders').update({'status': p['status']}).eq('id', p['id'] as String);
         // Eliminar uno que otro equipo ya vendió no tapa esa venta (0.18.24)
-        await (p['status'] == 'RECHAZADO' ? order.eq('status', 'PENDIENTE') : order);
+        await (p['status'] == StoreOrderClaims.rejected ? order.eq('status', StoreOrderClaims.pending) : order);
+      case 'release_store_order':
+        await StoreOrderClaims.release(db, p['id'] as String, [for (final m in p['marks'] as List) m as String]);
       case 'upsert_appointment':
         await db.from('appointments').upsert(mainBranchless(boolRow(p, const [])), onConflict: 'id');
       case 'delete_appointment':
@@ -1521,12 +1555,7 @@ class SupabaseService {
         await db.from('supplier_orders').upsert(orderCloudRow(p), onConflict: 'id');
       // Sedes (0.18.0): stock de una sede extra (la Principal sigue con adjust_stock)
       case 'adjust_branch_stock':
-        await db.rpc('adjust_branch_stock', params: {
-          'p_branch_id': p['branch_id'],
-          'p_product_id': p['product_id'],
-          'p_variant_key': p['variant_key'] ?? '',
-          'p_delta': p['delta'],
-        });
+        await _sendMovement(db, operation, p);
       case 'set_branch_stock':
         await db.rpc('set_branch_stock', params: {
           'p_branch_id': p['branch_id'],
@@ -1550,16 +1579,9 @@ class SupabaseService {
           }, onConflict: 'branch_id,item_id');
         }
       case 'adjust_variant_stock':
-        await db.rpc('adjust_variant_stock', params: {'p_variant_id': p['id'], 'p_delta': p['delta']});
+        await _sendMovement(db, operation, p);
       case 'adjust_debt':
-        await db.rpc('adjust_customer_debt', params: {
-          'p_customer_id': p['id'],
-          'p_delta': p['delta'],
-          if (p['auth_request_id'] != null) 'p_auth_request_id': p['auth_request_id'],
-          // Fiados por sede (0.18.12). Una nube sin la migración rechaza el parámetro:
-          // no se pierde, la cola lo reintenta cuando se aplique
-          if (p['branch_id'] != null) 'p_branch_id': p['branch_id'],
-        });
+        await _sendMovement(db, operation, p);
       case 'upsert_sale':
         await _sendSale(db, p);
       case 'update_sale_delivery':
@@ -2279,6 +2301,9 @@ class SupabaseService {
 
   /// Pedido de la tienda confirmado (pasó a venta) o rechazado (0.13.4)
   Future<void> updateStoreOrderInCloud(String id, String status) => _write('update_store_order', {'id': id, 'status': status});
+
+  /// El pedido apartado no se vendió: vuelve a quedar por vender si sigue con esas marcas (0.18.25)
+  Future<void> releaseStoreOrderInCloud(String id, List<String> marks) => _write('release_store_order', {'id': id, 'marks': marks});
 
   /// Agenda de citas (0.14.0)
   Future<void> upsertAppointmentToCloud(Map<String, dynamic> row) => _write('upsert_appointment', row);

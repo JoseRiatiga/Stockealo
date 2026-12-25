@@ -23,6 +23,7 @@ import 'package:stockealo/features/business/presentation/active_business_scope.d
 import 'package:stockealo/features/business/presentation/widgets/business_trash.dart';
 import 'package:stockealo/features/business/presentation/widgets/create_business_sheet.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
+import 'package:stockealo/features/cash/models/cash_session.dart';
 import 'package:stockealo/features/cash/presentation/screens/cash_register_screen.dart';
 import 'package:stockealo/features/home/presentation/places/places.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
@@ -201,10 +202,22 @@ void main() {
       await tester.pumpWidget(app());
       await waitFor(tester, find.text('Cierres'));
       await tester.tap(find.text('Cierres'));
-      await waitFor(tester, find.text('Abrió Luis · Cerró Ana'));
-      expect(find.text('Abrió Luis · Cerró Ana'), findsOneWidget);
+      // Desde la 0.18.25 también dicen a qué hora
+      final text = find.textContaining(RegExp(r'^Abrió Luis .*\d+:\d\d [ap]\.\sm\. · Cerró Ana \d+:\d\d [ap]\.\sm\.$'));
+      await waitFor(tester, text);
+      expect(text, findsOneWidget);
       await drain(tester);
     });
+  });
+
+  test('Cierres: la hora en que se abrió y se cerró, y el día si fue otro (0.18.25)', () {
+    CashSession session(DateTime openedAt, {String openedBy = 'Juan'}) => CashSession(
+          id: 'c', businessId: businessId, openedAt: openedAt, openingAmount: 0, openedBy: openedBy,
+          closedAt: DateTime(2026, 12, 24, 20, 5), closedBy: 'Ana');
+    String plain(CashSession s) => shiftText(s).replaceAll('\u202F', ' ');
+    expect(plain(session(DateTime(2026, 12, 24, 8))), 'Abrió Juan 8:00 a. m. · Cerró Ana 8:05 p. m.');
+    expect(plain(session(DateTime(2026, 12, 21, 8))), 'Abrió Juan 21 dic 8:00 a. m. · Cerró Ana 8:05 p. m.');
+    expect(plain(session(DateTime(2026, 12, 24, 8), openedBy: '')), 'Abrió 8:00 a. m. · Cerró Ana 8:05 p. m.');
   });
 
   test('34: el cobro del lavadero dice la placa y lo que se hizo', () async {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show AuthException, PostgrestException, StorageException;
+import 'package:uuid/uuid.dart';
 
 import '../database/app_database.dart';
 
@@ -111,6 +112,7 @@ class SyncQueue {
     'upsert_cash_session': 'cash_sessions',
     'upsert_cash_movement': 'cash_movements',
     'update_store_order': 'store_orders',
+    'release_store_order': 'store_orders',
     'upsert_appointment': 'appointments',
     'delete_appointment': 'appointments',
     'upsert_promotion': 'promotions',
@@ -137,6 +139,14 @@ class SyncQueue {
     'upsert_sales_goal': 'sales_goals',
     'insert_activity': 'business_activity',
   };
+
+  /// Cambios que suman o restan en la nube. Llevan un número único (0.18.25): si la nube
+  /// los aplicó y la respuesta se perdió, el reintento no se cuenta otra vez.
+  static const movements = {'adjust_stock', 'adjust_variant_stock', 'adjust_branch_stock', 'adjust_debt'};
+  static const String moveIdKey = '_move_id';
+
+  static Map<String, dynamic> _numbered(String operation, Map<String, dynamic> payload) =>
+      movements.contains(operation) && payload[moveIdKey] == null ? {...payload, moveIdKey: const Uuid().v4()} : payload;
 
   /// Los registros que toca un cambio, como `tabla:id`. El stock y la deuda van aparte
   /// del producto y del cliente: se mueven por diferencia y no dependen de sus datos.
@@ -229,7 +239,7 @@ class SyncQueue {
     final db = await _database();
     await db.insert('pending_sync', {
       'operation': operation,
-      'payload': jsonEncode(payload),
+      'payload': jsonEncode(_numbered(operation, payload)),
       'attempts': 0,
       'created_at': DateTime.now().toIso8601String(),
     });
@@ -317,7 +327,8 @@ class SyncQueue {
     for (final row in rows) {
       final id = row['id'] as int;
       final operation = row['operation'] as String;
-      final payload = _payload(row) ?? const <String, dynamic>{};
+      final stored = _payload(row);
+      var payload = stored ?? const <String, dynamic>{};
       final keys = recordKeys(operation, payload);
       final notYet = _nextTry[id]?.isAfter(clock()) ?? false;
       if (notYet || keys.any(held.contains)) {
@@ -330,6 +341,14 @@ class SyncQueue {
           if (exists == null || !await exists(parent.$1, parent.$2)) {
             held.addAll(keys);
             continue;
+          }
+        }
+        if (stored != null) {
+          // Lo que se encoló antes de la 0.18.25 no trae número: se guarda antes de
+          // enviar, para que el reintento lleve el mismo
+          payload = _numbered(operation, stored);
+          if (!identical(payload, stored)) {
+            await db.update('pending_sync', {'payload': jsonEncode(payload)}, where: 'id = ?', whereArgs: [id]);
           }
         }
         await send(operation, payload);

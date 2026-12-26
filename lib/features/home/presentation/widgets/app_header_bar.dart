@@ -230,30 +230,34 @@ class _SearchBox extends StatelessWidget {
               height: 44,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpace.md),
-                child: Row(
-                  children: [
-                    Icon(Icons.search_outlined, size: 18, color: c.inkMuted),
-                    const SizedBox(width: AppSpace.sm),
-                    // Angosto, dice solo «Buscar» en vez de cortar la frase
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, box) => Text(
-                          box.maxWidth >= 230 ? 'Busca producto, cliente o función' : 'Buscar',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.body(context, color: c.inkFaint),
+                child: LayoutBuilder(
+                  builder: (context, inner) => Row(
+                    children: [
+                      Icon(Icons.search_outlined, size: 18, color: c.inkMuted),
+                      const SizedBox(width: AppSpace.sm),
+                      // Angosto, dice solo «Buscar» en vez de cortar la frase
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, box) => Text(
+                            box.maxWidth >= 230 ? 'Busca producto, cliente o función' : 'Buscar',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.body(context, color: c.inkFaint),
+                          ),
                         ),
                       ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(AppRadius.small - 2),
-                        border: Border.all(color: c.line),
-                      ),
-                      child: Text('Ctrl K', style: AppText.caption(context, weight: FontWeight.w600)),
-                    ),
-                  ],
+                      // Si no cabe entero se esconde (0.18.27); el atajo sigue sirviendo
+                      if (inner.maxWidth >= MediaQuery.textScalerOf(context).scale(136))
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(AppRadius.small - 2),
+                            border: Border.all(color: c.line),
+                          ),
+                          child: Text('Ctrl K', style: AppText.caption(context, weight: FontWeight.w600)),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

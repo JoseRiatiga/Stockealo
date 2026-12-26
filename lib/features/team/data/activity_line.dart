@@ -147,6 +147,7 @@ class ActivityLine {
         ActivityAction.transferSend || ActivityAction.transferReceive || ActivityAction.transferCancel =>
           (Icons.swap_horiz_outlined, AppTone.info),
         ActivityAction.shiftLead => (Icons.badge_outlined, AppTone.neutral),
+        ActivityAction.orderRelease => (Icons.lock_open_outlined, AppTone.warning),
         _ => (Icons.inventory_2_outlined, AppTone.neutral),
       };
 }

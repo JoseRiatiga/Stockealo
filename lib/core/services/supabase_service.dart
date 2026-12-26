@@ -1035,7 +1035,7 @@ class SupabaseService {
             'id', 'variant_id', 'variant_name', 'seller_name', 'invoice_number', 'product_photo_path', 'discount_amount',
             'service_id', 'work_order_id', 'staff_ids', 'voided_at', 'void_reason', 'voided_by', 'payment_split',
             'promotion_id', 'promotion_name', 'promotion_discount', 'delivery_status', 'delivery_note', 'delivered_at',
-            'return_of', 'line_discount', 'transfer_bank', 'transfer_ref', 'payment_method', 'delivery_fee', 'paid_at',
+            'return_of', 'line_discount', 'transfer_bank', 'transfer_ref', 'payment_method', 'delivery_fee', 'paid_at', 'notes',
           ]))
             r['id'] as String: r,
         };
@@ -1124,7 +1124,8 @@ class SupabaseService {
               'paid_at': s['paid_at'] ?? local?['paid_at'],
               'delivery_fee': s['delivery_fee'] ?? local?['delivery_fee'] ?? 0.0,
               'payment_status': 'PAGADO',
-              'notes': s['notes'],
+              // De qué pedido de la tienda salió (0.18.27); las demás notas viven solo en el equipo
+              'notes': s['notes'] ?? local?['notes'],
               'created_at': s['sale_date'] ?? DateTime.now().toIso8601String(),
               'variant_id': s['variant_id'] ?? local?['variant_id'],
               'variant_name': s['variant_name'] ?? local?['variant_name'],
@@ -2009,8 +2010,15 @@ class SupabaseService {
         if (((s['promotion_discount'] as num?) ?? 0) > 0) 'promotion_discount': s['promotion_discount'],
       };
 
-  /// Columnas de la venta que la nube puede no tener todavía (0.18.11 y 0.18.12)
-  static const _saleNewColumns = ['line_discount', 'transfer_bank', 'transfer_ref'];
+  /// Columnas de la venta que la nube puede no tener todavía (0.18.11, 0.18.12 y 0.18.27)
+  static const _saleNewColumns = ['line_discount', 'transfer_bank', 'transfer_ref', 'notes'];
+
+  /// «Pedido T-0008 de la tienda»: la única nota de la venta que sube. Con ella los demás
+  /// equipos saben si un mismo pedido se vendió dos veces (0.18.27).
+  static final _storeOrderNote = RegExp(r'^Pedido \S+ de la tienda$');
+
+  @visibleForTesting
+  Future<void> sendSaleForTest(SupabaseClient db, Map<String, dynamic> s) => _sendSale(db, s);
 
   Future<void> _sendSale(SupabaseClient db, Map<String, dynamic> s) async {
     final total = (s['total_amount'] as num?)?.toDouble() ?? (s['total'] as num?)?.toDouble() ?? 0.0;
@@ -2056,6 +2064,8 @@ class SupabaseService {
     for (final k in const ['transfer_bank', 'transfer_ref']) {
       if ((s[k] as String?)?.trim().isNotEmpty == true) payload[k] = s[k];
     }
+    final note = s['notes'] as String?;
+    if (note != null && _storeOrderNote.hasMatch(note)) payload['notes'] = note;
     if (_saleNewColumns.any(payload.containsKey)) {
       try {
         await db.from('sales').upsert(payload, onConflict: 'id');
@@ -2065,6 +2075,7 @@ class SupabaseService {
         // Otro error: lo resuelven los intentos de abajo
         final msg = e.toString();
         if (msg.contains('line_discount')) payload.remove('line_discount');
+        if (msg.contains('notes')) payload.remove('notes');
         if (msg.contains('transfer_')) {
           payload.remove('transfer_bank');
           payload.remove('transfer_ref');
@@ -2107,6 +2118,7 @@ class SupabaseService {
         payload.remove('line_discount');
         payload.remove('transfer_bank');
         payload.remove('transfer_ref');
+        payload.remove('notes');
         await db.from('sales').upsert(payload, onConflict: 'id');
       } else {
         rethrow;

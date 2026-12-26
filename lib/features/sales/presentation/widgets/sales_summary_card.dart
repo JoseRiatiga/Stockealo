@@ -55,37 +55,52 @@ class SalesSummaryCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Ventas de hoy', style: AppText.body(context, weight: FontWeight.w600, color: c.inkMuted)),
-                    Text(CurrencyFormatter.format(total), style: AppText.display(context)),
-                    Text(count == 1 ? '1 venta' : '$count ventas', style: AppText.small(context)),
-                    // La devolución se ve (0.18.21): antes el total bajaba sin decir por qué
-                    if (returned >= 0.5)
-                      Text(
-                        'Ventas ${CurrencyFormatter.format(sold)} · Devoluciones −${CurrencyFormatter.format(returned)}',
-                        style: AppText.small(context, color: c.inkMuted),
+          LayoutBuilder(
+            builder: (context, box) => Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Ventas de hoy', style: AppText.body(context, weight: FontWeight.w600, color: c.inkMuted)),
+                      // Una cifra larga se achica en vez de partirse en dos renglones (0.18.27)
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(CurrencyFormatter.format(total), style: AppText.display(context)),
                       ),
-                  ],
+                      Text(count == 1 ? '1 venta' : '$count ventas', style: AppText.small(context)),
+                      // La devolución se ve (0.18.21): antes el total bajaba sin decir por qué
+                      if (returned >= 0.5)
+                        Text(
+                          'Ventas ${CurrencyFormatter.format(sold)} · Devoluciones −${CurrencyFormatter.format(returned)}',
+                          style: AppText.small(context, color: c.inkMuted),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              if (showProfit)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text('Ganancia', style: AppText.small(context)),
-                    Text(
-                      CurrencyFormatter.format(profit),
-                      style: AppText.amount(context, size: AppText.sizeHeading, color: profit < 0 ? c.danger : c.success),
+                if (showProfit) ...[
+                  const SizedBox(width: AppSpace.md),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth * 0.4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text('Ganancia', style: AppText.small(context)),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            CurrencyFormatter.format(profit),
+                            style: AppText.amount(context, size: AppText.sizeHeading, color: profit < 0 ? c.danger : c.success),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-            ],
+                  ),
+                ],
+              ],
+            ),
           ),
           Divider(height: AppSpace.xl, color: c.line),
           Wrap(

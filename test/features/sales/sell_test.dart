@@ -313,6 +313,19 @@ void main() {
     expect(list.firstWhere((q) => q.id == 'o2').isNew, isFalse);
   });
 
+  test('un pedido hecho antes de abrir la lista pero que llegó después también cuenta (0.18.27)', () async {
+    final orders = StoreOrdersRepository.instance;
+    await orders.markAllSeen(businessId);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await orders.saveOrders(businessId, [
+      {
+        'id': 'tarde', 'code': 'T-0009', 'customer_name': 'Ana', 'total': 1000, 'lines': const <Object>[],
+        'created_at': DateTime.now().toUtc().subtract(const Duration(minutes: 1)).toIso8601String(),
+      },
+    ]);
+    expect(await orders.refreshUnseen(businessId), 1);
+  });
+
   test('los avisos del celular vienen encendidos salvo que se apaguen', () async {
     final alerts = PhoneAlertsService.instance;
     expect(await alerts.ordersEnabled(), isTrue);

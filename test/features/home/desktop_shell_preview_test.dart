@@ -180,6 +180,44 @@ void main() {
     expect(find.text('Servicios'), findsNothing);
   });
 
+  // 0.18.27: con la ventana mediana «Ctrl K» se cortaba: se ve entero o no se ve
+  testWidgets('«Ctrl K» se esconde cuando no cabe', (tester) async {
+    await tester.runAsync(_loadInter);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var hidden = 0, shown = 0;
+    for (final scale in [1.0, 1.3]) {
+      for (var width = 820.0; width <= 1300; width += 20) {
+        tester.view.physicalSize = Size(width, 400);
+        await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.lightTheme,
+          builder: (context, child) =>
+              MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(scale)), child: child!),
+          home: Scaffold(
+            body: Column(children: [
+              AppHeaderBar(
+                title: 'Pedidos de la tienda', subtitle: 'Prueba Ropa', business: _business, alertCount: 3,
+                onSearchTap: () {}, onNotificationsTap: () {}, onNewSale: () {},
+              ),
+            ]),
+          ),
+        ));
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: 'a $width');
+        if (find.text('Ctrl K').evaluate().isEmpty) {
+          hidden++;
+          continue;
+        }
+        shown++;
+        _expectWhole(tester, 'Ctrl K');
+        final word = find.text('Buscar').evaluate().isNotEmpty ? 'Buscar' : 'Busca producto, cliente o función';
+        _expectWhole(tester, word);
+        expect(tester.getSize(find.text('Ctrl K')).height, lessThan(24 * scale), reason: 'en un solo renglón a $width');
+      }
+    }
+    expect((hidden > 0, shown > 0), (true, true));
+  });
+
   // 0.18.6: «Dueño · Pro Ser…» se cortaba junto a «Salir»: el plan va en su línea
   testWidgets('el plan se ve completo junto a «Salir»', (tester) async {
     await tester.runAsync(_loadInter);

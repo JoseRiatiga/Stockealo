@@ -9,7 +9,7 @@ import '../../../home/navigation/app_pane.dart';
 /// Grupos de acciones para filtrar el registro
 enum _ActivityFilter {
   all('Todo', {}),
-  sales('Ventas', {ActivityAction.sale, ActivityAction.saleCancel, ActivityAction.serviceSale, ActivityAction.salePrice}),
+  sales('Ventas', {ActivityAction.sale, ActivityAction.saleCancel, ActivityAction.serviceSale, ActivityAction.salePrice, ActivityAction.orderRelease}),
   inventory('Inventario', {
     ActivityAction.productCreate,
     ActivityAction.productUpdate,
@@ -94,6 +94,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
         ActivityAction.memberRemove => (Icons.person_remove_outlined, (c) => c.danger),
         ActivityAction.roleChange => (Icons.manage_accounts_outlined, (c) => c.warning),
         ActivityAction.authorize => (Icons.verified_user_outlined, (c) => c.warning),
+        ActivityAction.orderRelease => (Icons.lock_open_outlined, (c) => c.warning),
         _ => (Icons.history_outlined, (c) => c.inkMuted),
       };
 

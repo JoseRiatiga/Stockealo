@@ -63,6 +63,56 @@ class AgendaView extends StatefulWidget {
     return (from ~/ 60, ((to + 59) ~/ 60).clamp(from ~/ 60 + 1, 24));
   }
 
+  /// La primera hora libre de [day] para proponer en «Nueva cita» (0.18.27): dentro del
+  /// horario, sin el almuerzo, que no haya empezado y con alguien desocupado. null si no
+  /// queda ninguna o ese día no se abre.
+  ///
+  /// El horario propio de un empleado reemplaza al del negocio; sin ninguno, de 8 a 6.
+  /// [only]: solo esa persona.
+  static DateTime? freeHour(
+    DateTime day, {
+    required DateTime now,
+    required WorkSchedule? business,
+    required Map<String, WorkSchedule?> staff,
+    required Iterable<Appointment> list,
+    String? only,
+  }) {
+    ShiftTime? shiftOf(WorkSchedule? own) {
+      final schedule = [own, business].where((s) => s != null && !s.isEmpty).firstOrNull;
+      return schedule == null ? const ShiftTime(480, 1080) : schedule.on(day);
+    }
+
+    // Sin empleados creados, el negocio atiende de a uno
+    final shifts = <String?, ShiftTime?>{
+      if (staff.isEmpty) null: shiftOf(null),
+      for (final e in staff.entries)
+        if (only == null || e.key == only) e.key: shiftOf(e.value),
+    };
+    for (var h = 0; h < 24; h++) {
+      final at = DateTime(day.year, day.month, day.day, h);
+      if (at.isBefore(now)) continue;
+      final end = at.add(const Duration(hours: 1));
+      final busy = [
+        for (final a in list)
+          if (a.isOpen && a.startsAt.isBefore(end) && a.endsAt.isAfter(at)) staff.containsKey(a.staffId) ? a.staffId : null,
+      ];
+      final from = h * 60, to = from + 60;
+      final free = [
+        for (final MapEntry(key: id, value: s) in shifts.entries)
+          if (s != null &&
+              s.start <= from &&
+              to <= s.end &&
+              (!s.hasBreak || to <= s.breakStart! || s.breakEnd! <= from) &&
+              (id == null || !busy.contains(id)))
+            id,
+      ];
+      // Una cita sin empleado ocupa a cualquiera de los que están libres
+      final loose = only == null ? busy.where((id) => id == null).length : 0;
+      if (free.length > loose) return at;
+    }
+    return null;
+  }
+
   @override
   State<AgendaView> createState() => _AgendaViewState();
 }
@@ -136,14 +186,37 @@ class _AgendaViewState extends State<AgendaView> {
     _load();
   }
 
-  /// Nueva cita: a la hora que se tocó («Libre · tocar para agendar») o la próxima
-  Future<void> _new({int? hour, String? staffId}) async {
-    final start = DateTime(_day.year, _day.month, _day.day, hour ?? appNow().hour + 1);
-    if (await AppointmentEditor.show(context,
-            business: widget.business, startsAt: start, staffId: staffId ?? _only) ==
-        true) {
-      await _load();
+  /// La hora que propone «Nueva cita»: la primera libre del día que se está viendo; si ya
+  /// no queda, la del siguiente día que se abra (0.18.27)
+  Future<DateTime> _proposed() async {
+    final now = appNow();
+    final today = DateTime(now.year, now.month, now.day);
+    final viewed = DateTime(_day.year, _day.month, _day.day);
+    final first = viewed.isBefore(today) ? today : viewed;
+    final staff = {for (final s in _staff.values) s.id: WorkSchedule.decode(s.schedule)};
+    for (var i = 0; i < 31; i++) {
+      final day = DateTime(first.year, first.month, first.day + i);
+      final at = AgendaView.freeHour(day,
+          now: now, business: _businessSchedule, staff: staff, list: await _repo.forDay(widget.business.id, day), only: _only);
+      if (at != null) return at;
     }
+    return DateTime(now.year, now.month, now.day, now.hour + 1);
+  }
+
+  /// Nueva cita: a la hora que se tocó («Libre · tocar para agendar») o la que se propone
+  Future<void> _new({int? hour, String? staffId}) async {
+    final start = hour == null ? await _proposed() : DateTime(_day.year, _day.month, _day.day, hour);
+    if (!mounted) return;
+    final saved = await AppointmentEditor.show(context, business: widget.business, startsAt: start, staffId: staffId ?? _only);
+    if (saved == null || !mounted) return;
+    // Quedó para otro día: la Agenda pasa a ese día y la cita se ve
+    if (!DateUtils.isSameDay(saved, _day)) {
+      setState(() {
+        _day = saved;
+        _list = null;
+      });
+    }
+    await _load();
   }
 
   Future<void> _run(Future<void> Function() action, {String? done}) async {
@@ -727,9 +800,9 @@ class AppointmentEditor extends StatefulWidget {
 
   const AppointmentEditor({super.key, required this.business, required this.startsAt, this.staffId});
 
-  /// true si se guardó
-  static Future<bool?> show(BuildContext context, {required Business business, required DateTime startsAt, String? staffId}) =>
-      AppSidePanel.show<bool>(
+  /// Para cuándo quedó; null si no se guardó
+  static Future<DateTime?> show(BuildContext context, {required Business business, required DateTime startsAt, String? staffId}) =>
+      AppSidePanel.show<DateTime>(
         context: context,
         title: 'Nueva cita',
         subtitle: 'Cuando el cliente llegue, la pasas al tablero con «Llegó».',
@@ -837,7 +910,7 @@ class _AppointmentEditorState extends State<AppointmentEditor> {
     }
     setState(() => _saving = true);
     await repo.save(a);
-    if (mounted) Navigator.pop(context, true);
+    if (mounted) Navigator.pop(context, _start);
   }
 
   @override

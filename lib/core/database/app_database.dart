@@ -18,7 +18,7 @@ const String _ownerAuthIdKey = 'db_owner_auth_id';
 const String _ownerEmailKey = 'db_owner_email';
 
 class AppDatabase {
-  static const int _schemaVersion = 39;
+  static const int _schemaVersion = 40;
 
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -614,6 +614,15 @@ class AppDatabase {
     if (oldVersion < 37 && newVersion >= 37) await servicesBranchesV37(db);
     if (oldVersion < 38 && newVersion >= 38) await cashCloseDaysV38(db);
     if (oldVersion < 39 && newVersion >= 39) await deliveriesV39(db);
+    if (oldVersion < 40 && newVersion >= 40) await heldOrdersV40(db);
+  }
+
+  /// 0.18.27: el pedido de la tienda que tiene apartado otro equipo (su marca, quién y
+  /// desde cuándo) y cuándo llegó a este
+  static Future<void> heldOrdersV40(Database db) async {
+    for (final column in ['held_mark', 'held_by', 'held_at', 'arrived_at']) {
+      await _addColumnIfMissing(db, 'quotations', column, 'TEXT');
+    }
   }
 
   /// 0.18.22, domicilios: cómo se entrega el pedido de la tienda, el costo del domicilio
@@ -1263,6 +1272,7 @@ class AppDatabase {
     await servicesBranchesV37(db);
     await cashCloseDaysV38(db);
     await deliveriesV39(db);
+    await heldOrdersV40(db);
 
     // NOTA: NO se inserta ninguna empresa ni categoría por defecto.
     // El usuario crea todo desde cero.

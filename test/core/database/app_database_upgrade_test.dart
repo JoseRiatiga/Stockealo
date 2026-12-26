@@ -266,4 +266,17 @@ void main() {
       expect(cols, containsAll(['delivery_method', 'delivery_address', 'delivery_fee']));
     });
   });
+
+  group('upgradeSchema v39 -> v40', () {
+    test('agrega quién tiene apartado el pedido y conserva los que hay', () async {
+      await db.execute('CREATE TABLE quotations (id TEXT PRIMARY KEY, status TEXT)');
+      await db.insert('quotations', {'id': 'o1', 'status': 'PENDIENTE'});
+
+      await AppDatabase.upgradeSchema(db, 39, 40);
+      await expectLater(AppDatabase.upgradeSchema(db, 39, 40), completes);
+
+      expect((await db.query('quotations')).single,
+          {'id': 'o1', 'status': 'PENDIENTE', 'held_mark': null, 'held_by': null, 'held_at': null, 'arrived_at': null});
+    });
+  });
 }

@@ -23,6 +23,9 @@ import '../../store/data/store_orders_repository.dart';
 import '../../customers/data/branch_debts.dart';
 import '../../../core/utils/business_clock.dart';
 
+/// Un pedido de la tienda con más de una venta
+typedef TwiceSoldOrder = ({String code, List<List<Sale>> sales});
+
 class SalesRepository {
   static final SalesRepository instance = SalesRepository();
 
@@ -553,7 +556,8 @@ class SalesRepository {
     }
     await _syncCustomer(db, customerId, customerIsNew, creditTotal, authRequestId: authRequestId, branchId: branch);
     for (final sale in createdSales) {
-      SupabaseService.instance.insertSaleToCloud({...sale.toMap(), if (authRequestId != null) 'auth_request_id': authRequestId});
+      SupabaseService.instance
+          .insertSaleToCloud({...sale.toMap(), 'notes': notes, if (authRequestId != null) 'auth_request_id': authRequestId});
     }
     stockDeltas.forEach(SupabaseService.instance.adjustProductStockInCloud);
     variantDeltas.forEach(SupabaseService.instance.adjustVariantStockInCloud);
@@ -999,9 +1003,15 @@ class SalesRepository {
     if (sold.isNotEmpty) throw StateError('Este pedido ya se vendió y no se puede eliminar.');
     final order = await db.query('quotations',
         columns: ['business_id'], where: 'id = ? AND source = ?', whereArgs: [quotationId, Quotation.sourceStore], limit: 1);
-    if (order.isNotEmpty &&
-        !await StoreOrdersRepository.instance.reject(quotationId, order.first['business_id'] as String)) {
-      throw StateError('Otra persona del equipo ya vendió este pedido.');
+    if (order.isNotEmpty) {
+      final businessId = order.first['business_id'] as String;
+      switch (await StoreOrdersRepository.instance.reject(quotationId, businessId)) {
+        case OrderClaim.sold:
+          throw StateError('Otra persona del equipo ya vendió este pedido.');
+        case OrderClaim.held:
+          throw StateError(await StoreOrdersRepository.instance.heldMessage(quotationId, businessId));
+        default:
+      }
     }
     await db.transaction((txn) async {
       await txn.delete('quotation_items', where: 'quotation_id = ?', whereArgs: [quotationId]);
@@ -1058,6 +1068,44 @@ class SalesRepository {
         'WHERE s.business_id = ? AND s.invoice_number = ? ORDER BY s.rowid',
         [sale.businessId, sale.invoiceNumber]);
     return rows.isEmpty ? [sale] : [for (final r in rows) saleFromRow(r)];
+  }
+
+  /// La nota de la venta de un pedido de la tienda: dice de qué pedido salió
+  static String storeNote(String code) => 'Pedido $code de la tienda';
+
+  /// Los pedidos de la tienda que tienen más de una venta sin anular ni devolver, cada
+  /// una con sus líneas (0.18.27). De cualquier sede: el pedido es uno solo. Mira los
+  /// últimos 90 días: se consulta cada vez que se buscan pedidos.
+  Future<List<TwiceSoldOrder>> ordersSoldTwice(String businessId) async {
+    final db = await _dbProvider.database;
+    final rows = await db.rawQuery(
+        'SELECT DISTINCT notes, $saleKey AS sale_key FROM sales '
+        'WHERE business_id = ? AND date >= ? AND voided_at IS NULL AND return_of IS NULL AND notes LIKE ?',
+        [businessId, appNow().subtract(const Duration(days: 90)).toIso8601String(), storeNote('%')]);
+    final keys = <String, List<String>>{};
+    for (final r in rows) {
+      keys.putIfAbsent(r['notes'] as String, () => []).add(r['sale_key'] as String);
+    }
+    final out = <TwiceSoldOrder>[];
+    for (final MapEntry(key: note, value: found) in keys.entries) {
+      if (found.length < 2) continue;
+      final alive = <List<Sale>>[];
+      for (final key in found) {
+        final lines = await db.query('sales',
+            where: 'business_id = ? AND $saleKey = ? AND voided_at IS NULL', whereArgs: [businessId, key], orderBy: 'rowid');
+        // Devuelta entera ya no cuenta como venta: las devoluciones restan
+        if (lines.fold<int>(0, (n, l) => n + (l['quantity'] as num).toInt()) <= 0) continue;
+        alive.add([
+          for (final l in lines)
+            if (l['return_of'] == null) saleFromRow(l),
+        ]);
+      }
+      if (alive.length < 2) continue;
+      alive.sort((a, b) => a.first.date.compareTo(b.first.date));
+      final [before, after] = storeNote('%').split('%');
+      out.add((code: note.substring(before.length, note.length - after.length), sales: alive));
+    }
+    return out;
   }
 
   Future<Sale?> getSaleById(String id) async {

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../team/data/person_names.dart';
 import '../../../../core/utils/clock_text.dart';
-import '../../../../core/design/qty_stepper.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/design/app_dialog.dart';
@@ -19,15 +18,20 @@ import '../../../business/data/branch_repository.dart';
 import '../../../business/presentation/active_business_scope.dart';
 import '../../../business/presentation/widgets/branch_picker_sheet.dart';
 import '../../../pro/data/pro_service.dart';
-import '../../../services/data/commissions_repository.dart';
+import '../../../pro/presentation/screens/pro_screen.dart';
 import '../../../services/data/services_repository.dart';
-import '../../../services/models/service_models.dart';
 import '../../data/cash_register_repository.dart';
 import '../../../sales/data/sales_repository.dart';
 import '../../../sales/models/payment_method.dart';
 import '../../../sales/presentation/widgets/digital_ticket_modal.dart';
 import '../../models/cash_session.dart';
 import '../widgets/open_cash.dart';
+import '../widgets/close_cash.dart';
+import '../../data/cash_days.dart';
+import '../../data/cash_week.dart';
+import 'cash_week_screen.dart';
+import '../../../business/models/business.dart';
+import '../../../../core/utils/business_clock.dart';
 import '../../../sales/presentation/widgets/sale_document.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
@@ -68,8 +72,8 @@ SaleDocument cashTicket(CashSession s, CashSummary sum, [List<String> servicesLi
   const money = CurrencyFormatter.format;
   return SaleDocument(
     title: 'Cierre de caja',
-    number: 'CAJA-${DateFormat('yyMMdd-HHmm').format(s.closedAt ?? DateTime.now())}',
-    date: s.closedAt ?? DateTime.now(),
+    number: 'CAJA-${DateFormat('yyMMdd-HHmm').format(s.closedAt ?? appNow())}',
+    date: s.closedAt ?? appNow(),
     lines: const [],
     total: s.countedAmount ?? 0,
     totalLabel: 'Contado',
@@ -113,8 +117,8 @@ SaleDocument cashTicket(CashSession s, CashSummary sum, [List<String> servicesLi
 /// Cierre en arqueo ciego (0.15.0): solo lo contado; lo esperado y la diferencia los ve el dueño
 SaleDocument blindCashTicket(CashSession s) => SaleDocument(
       title: 'Cierre de caja',
-      number: 'CAJA-${DateFormat('yyMMdd-HHmm').format(s.closedAt ?? DateTime.now())}',
-      date: s.closedAt ?? DateTime.now(),
+      number: 'CAJA-${DateFormat('yyMMdd-HHmm').format(s.closedAt ?? appNow())}',
+      date: s.closedAt ?? appNow(),
       lines: const [],
       total: s.countedAmount ?? 0,
       totalLabel: 'Contado',
@@ -125,22 +129,6 @@ SaleDocument blindCashTicket(CashSession s) => SaleDocument(
       branch: BranchRepository.instance.ticketBranch(s.branchId),
       stamp: const TicketStamp('ENTREGADA', tone: AppTone.info),
     );
-
-/// Resultado de contar la caja: justa, faltan o sobran (con su tono)
-({String text, AppTone tone}) cashResult(double diff) {
-  if (diff.abs() < 1) return (text: 'La caja está justa', tone: AppTone.success);
-  if (diff < 0) return (text: 'Faltan ${CurrencyFormatter.format(-diff)}', tone: AppTone.danger);
-  return (text: 'Sobran ${CurrencyFormatter.format(diff)}', tone: AppTone.warning);
-}
-
-/// Diferencia del conteo contra lo esperado; null mientras no hay resultado que
-/// mostrar: arqueo ciego, nada escrito o, contando por billetes, todavía en $0
-/// (antes salía «Faltan» apenas se activaba el conteo)
-double? countDiff({required double? counted, required double expected, required bool byDenomination, required bool blind}) {
-  if (blind || counted == null) return null;
-  if (byDenomination && counted <= 0) return null;
-  return counted - expected;
-}
 
 /// Pestañas de la Caja (boceto 0.18.16): sin «Más», no hay nada más que poner
 /// Filtro de Movimientos (0.18.20)
@@ -173,6 +161,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
   bool _loading = true;
   CashSession? _open;
+
+  /// Cada cuántos días se cierra esta caja (0.18.28): 7 con la semanal de Pro
+  int _closeDays = 1;
+
+  /// Se venció el Pro y esta caja semanal solo termina su semana
+  DateTime? _proEnded;
+
+  /// La última semana con cierres (0.18.28, Pro); null si no hay o no la puede ver
+  CashWeek? _week;
+
+  Business? get _business => ActiveBusinessScope.of(context) ?? ActiveBusinessScope.read(context);
   CashSummary? _summary;
   List<CashMovement> _movements = const [];
 
@@ -195,6 +194,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     DataEvents.instance.salesVersion.addListener(_load);
     DataEvents.instance.cashVersion.addListener(_load);
     BranchRepository.instance.addListener(_load);
+    ProService.instance.status.addListener(_load);
   }
 
   @override
@@ -202,6 +202,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     DataEvents.instance.salesVersion.removeListener(_load);
     DataEvents.instance.cashVersion.removeListener(_load);
     BranchRepository.instance.removeListener(_load);
+    ProService.instance.status.removeListener(_load);
     super.dispose();
   }
 
@@ -209,9 +210,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     await PersonNames.load(widget.businessId);
     final open = await _repo.getOpenSession(widget.businessId);
     final summary = open != null ? await _repo.summarize(open) : null;
+    final closeDays = await CashDays.of(widget.businessId, session: open);
+    final proEnded = open == null ? null : await CashDays.finishingSince(widget.businessId, open);
     final moves = open != null ? await _repo.movements(open) : const <CashMovement>[];
     final shiftSales = open != null ? await _repo.shiftSales(open) : const <CashShiftSale>[];
     final history = await _repo.getClosedSessions(widget.businessId);
+    // El resumen de la semana es de Pro y de quien puede ver lo esperado (0.18.28)
+    CashWeek? week;
+    if (!_blind && !BranchRepository.instance.viewAll.value && ProService.instance.status.value.active) {
+      final monday = await CashWeek.latest(widget.businessId);
+      if (monday != null) week = await CashWeek.load(widget.businessId, monday);
+    }
     final allOpen = <({String name, CashSession session, CashSummary summary})>[];
     if (BranchRepository.instance.viewAll.value) {
       for (final s in await _repo.openSessions(widget.businessId)) {
@@ -222,6 +231,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     setState(() {
       _allOpen = allOpen;
       _open = open;
+      _closeDays = closeDays;
+      _proEnded = proEnded;
+      _week = week;
       _summary = summary;
       _movements = moves;
       _shiftSales = shiftSales;
@@ -230,16 +242,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     });
   }
 
-  static double? _amount(String text) {
-    final clean = text.replaceAll(RegExp(r'[^0-9]'), '');
-    return clean.isEmpty ? null : MoneyInput.parse(clean);
-  }
-
   String _hour(DateTime d) => clockText(d);
 
   /// Día y hora de una fila de Movimientos (0.18.20): «hoy 6:38 p. m.» o «30 nov ·
   /// 11:59 a. m.». Una caja semanal o que quedó abierta junta varios días
-  String _when(DateTime d) => whenText(d);
+  String _when(DateTime d) => whenText(d, now: appNow());
 
   /// Entrada o salida. Sin [initial] (botón «Entrada o salida» del celular) se elige
   /// adentro si es entrada o salida
@@ -307,7 +314,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         ),
       ),
     );
-    final value = _amount(amount.text);
+    final value = cashAmountOf(amount.text);
     final detail = note.text;
     // The sheet is still animating out and its fields use the controllers: free them after
     Future<void>.delayed(const Duration(seconds: 1), () {
@@ -335,60 +342,6 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     }
   }
 
-  /// El negocio usa Servicios: tiene Pro Servicios y el módulo encendido. Con solo el
-  /// plan, el tiquete decía «Servicios: 0 trabajos entregados» (0.18.18, el dueño)
-  bool get _usesServices =>
-      ProService.instance.status.value.services &&
-      ((ActiveBusinessScope.of(context) ?? ActiveBusinessScope.read(context))?.servicesEnabled ?? false);
-
-  /// Con Pro Servicios: lo atendido en el turno y lo que hizo cada persona
-  Future<(List<String>, Map<String, dynamic>)> _servicesDay(CashSession session) async {
-    if (!_usesServices) return (const <String>[], const <String, dynamic>{});
-    final until = DateTime.now();
-    // Solo lo de la sede de esta caja (Servicios por sede, 0.18.13)
-    final orders = (await ServicesRepository.instance.searchHistory(session.businessId, '', limit: 500))
-        .where((o) =>
-            o.branchId == session.branchId &&
-            o.status == WorkOrder.delivered &&
-            !o.updatedAt.isBefore(session.openedAt) &&
-            !o.updatedAt.isAfter(until))
-        .toList();
-    final earned = await CommissionsRepository.instance.earnedBetween(
-        session.businessId, session.openedAt, until.add(const Duration(seconds: 1)),
-        branch: (id: session.branchId));
-    final staff = {
-      for (final s in await ServicesRepository.instance.getStaff(session.businessId, includeInactive: true, where: StaffWhere.all))
-        s.id: s.name
-    };
-    final extra = <String, dynamic>{
-      'services_delivered': orders.length,
-      'services_by_staff': {for (final e in earned) e.staffId: {'services': e.services, 'commissions': e.commissions, 'tips': e.tips}},
-    };
-    return (_servicesLines(extra, staff), extra);
-  }
-
-  /// Las líneas de servicios del tiquete, con lo que se guarda en el resumen del cierre
-  static List<String> _servicesLines(Map<String, dynamic> extra, Map<String, String> staff) {
-    final delivered = (extra['services_delivered'] as num?)?.toInt();
-    if (delivered == null) return const [];
-    final byStaff = extra['services_by_staff'];
-    num n(Object? v) => v is num ? v : 0;
-    return [
-      'Servicios: $delivered ${delivered == 1 ? 'trabajo entregado' : 'trabajos entregados'}',
-      if (byStaff is Map)
-        for (final e in byStaff.entries)
-          if (e.value is Map)
-            () {
-              final v = e.value as Map;
-              final services = n(v['services']).toInt();
-              final tips = n(v['tips']).toDouble();
-              return '${staff[e.key] ?? 'Persona'}: $services ${services == 1 ? 'servicio' : 'servicios'} · '
-                  'comisión ${CurrencyFormatter.format(n(v['commissions']).toDouble())}'
-                  '${tips != 0 ? ' · propinas ${CurrencyFormatter.format(tips)}' : ''}';
-            }(),
-    ];
-  }
-
   /// Un cierre anterior (0.18.16): su tiquete otra vez, para verlo, imprimirlo o compartirlo.
   /// El detalle se recalcula con lo del turno; los servicios salen de lo guardado al cerrar
   Future<void> _reopenTicket(CashSession closed) async {
@@ -396,12 +349,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     var lines = const <String>[];
     try {
       summary = await _repo.summarize(closed);
-      if (_usesServices && closed.summary['services_delivered'] != null) {
+      if (ShiftServices.usedBy(_business) && closed.summary['services_delivered'] != null) {
         final staff = {
           for (final s in await ServicesRepository.instance.getStaff(closed.businessId, includeInactive: true, where: StaffWhere.all))
             s.id: s.name
         };
-        lines = _servicesLines(closed.summary, staff);
+        lines = ShiftServices.lines(closed.summary, staff);
       }
     } catch (e) {
       if (mounted) AppToast.showError(context, 'No se pudo abrir el tiquete de ese cierre.');
@@ -415,26 +368,29 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final session = _open;
     final summary = _summary;
     if (session == null || summary == null) return;
-    // Su propia caja, o la de otra persona si tiene «Cerrar la caja de otros»
-    final mine = session.openedBy.trim().toLowerCase() == widget.userName.trim().toLowerCase();
-    if (!PermissionGuard.check(context, mine ? Perm.cashOwn : Perm.cashOthers)) return;
-    final (servicesLines, servicesExtra) = await _servicesDay(session);
+    // Su propia caja, o la de otra persona si tiene «Cerrar la caja de otros». Si ya
+    // tocaba cerrarla, cualquiera que maneje su caja, contando a ciegas (0.18.28)
+    final rule = cashCloseRule(session, widget.userName,
+        overdue: session.isStale(appNow(), _closeDays), seesExpected: !_blind, closesOthers: Permissions.mine(Perm.cashOthers));
+    if (!PermissionGuard.check(context, rule.perm)) return;
+    final (servicesLines, servicesExtra) = await ShiftServices.of(_business, session);
     if (!mounted) return;
     // Arriba, el resumen del turno solo para mirar (0.18.16); en arqueo ciego, sin lo esperado
     final others = _otherMethodsCard(summary);
     final sold = _soldCard(summary);
     final header = <Widget>[
-      if (sold != null) sold,
-      if (!_blind) _cashCard(summary),
+      if (sold != null && !rule.blind) sold,
+      if (!rule.blind) _cashCard(summary),
       if (others != null) others,
     ];
-    Widget form() => _CloseForm(
+    Widget form(BuildContext ctx) => CloseCashForm(
           session: session,
           summary: summary,
           servicesLines: servicesLines,
           servicesExtra: servicesExtra,
-          blind: _blind,
+          blind: rule.blind,
           header: header,
+          onClosed: (closed) => Navigator.pop(ctx, closed),
         );
     // Computador: panel a la derecha. Celular: página propia (antes, una hoja abajo)
     final closed = MediaQuery.sizeOf(context).width >= AppSidePanel.wideFrom
@@ -443,17 +399,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             title: 'Cerrar caja',
             subtitle: 'Cuenta el efectivo que hay en la caja.',
             width: 520,
-            builder: (_) => form(),
+            builder: form,
           )
         : await AppPane.push<CashSession>(
             context,
             MaterialPageRoute(
-              builder: (_) => Scaffold(
+              builder: (ctx) => Scaffold(
                 appBar: AppBar(title: const Text('Cerrar caja')),
                 body: SafeArea(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.all(AppSpace.lg),
-                    child: form(),
+                    child: form(ctx),
                   ),
                 ),
               ),
@@ -465,14 +421,14 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     // El cierre sale como tiquete con el resultado en el sello
     final finalSummary = await _repo.summarize(closed);
     if (!mounted) return;
-    await _showTicket(closed, finalSummary, servicesLines);
+    await _showTicket(closed, finalSummary, servicesLines, blind: rule.blind);
   }
 
-  Future<void> _showTicket(CashSession closed, CashSummary finalSummary, List<String> servicesLines) async {
+  Future<void> _showTicket(CashSession closed, CashSummary finalSummary, List<String> servicesLines, {bool blind = false}) async {
     final business = ActiveBusinessScope.read(context);
     final businessName = business?.name ?? 'Mi negocio';
     // Arqueo ciego: el tiquete dice lo contado, sin lo esperado ni la diferencia
-    if (_blind) {
+    if (_blind || blind) {
       await TicketViewer.show(
         context,
         business: business,
@@ -605,6 +561,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             children: [
               _closedView(),
               if (_history.isNotEmpty) ...[const SizedBox(height: AppSpace.md), _lastClosingCard(_history.first)],
+              if (_week != null) ...[const SizedBox(height: AppSpace.md), _weekCard(_week!)],
             ],
           ),
         ),
@@ -818,17 +775,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   /// Lo que hay que contar: el efectivo que debería haber, con su detalle y el total
   Widget _cashCard(CashSummary s) {
     final c = context.colors;
-    final rows = <(String, double)>[
-      ('Base inicial', s.openingAmount),
-      ('Ventas en efectivo (${s.cashSalesCount})', s.cashSales + s.cashReturns),
-      if (s.cashReturns != 0) ('Devoluciones en efectivo', -s.cashReturns),
-      if (s.cashPayments != 0) ('Abonos de fiados en efectivo', s.cashPayments),
-      if (s.tipsIn != 0) ('Propinas en efectivo', s.tipsIn),
-      if (s.tipsOut != 0) ('Propinas entregadas', -s.tipsOut),
-      if (s.entries != 0) ('Entradas', s.entries),
-      if (s.exits != 0) ('Salidas', -s.exits),
-      if (s.cashPurchases != 0) ('Mercancía de contado', -s.cashPurchases),
-    ];
+    final rows = cashRows(s);
     return _card(
       children: [
         if (_blind) ...[
@@ -912,35 +859,108 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
-  /// Aviso de la caja abierta de otros días. Caja diaria: en rojo desde el día
-  /// siguiente. Caja semanal (0.18.16): en gris mientras va la semana y en rojo
-  /// desde el séptimo día
+  /// Aviso de la caja abierta. Diaria: en rojo desde el día siguiente (a las 5 a. m.).
+  /// Semanal (Pro, 0.18.28): en qué día va y hasta cuándo, y en rojo al cumplir la semana
   Widget? _openNotice(CashSession session) {
-    final closeDays = (ActiveBusinessScope.of(context) ?? ActiveBusinessScope.read(context))?.cashCloseDays ?? 1;
-    // Mismo reloj con que se guarda la hora de apertura
-    final now = DateTime.now();
+    final now = appNow();
+    final weekly = _closeDays == 7;
     final since = DateFormat('d MMM', 'es_CO').format(session.openedAt);
-    if (session.isStale(now, closeDays)) {
+    if (session.isStale(now, _closeDays)) {
       return AttentionRow(
         icon: Icons.point_of_sale_outlined,
         tone: AppTone.danger,
-        title: closeDays == 7
+        title: weekly
             ? 'La caja lleva ${session.daysOpen(now)} días abierta (desde el $since)'
             : 'La caja quedó abierta desde el $since',
-        detail: closeDays == 7 ? 'Ciérrala para cuadrar la semana.' : 'Ciérrala para cuadrar ese día y abre la de hoy.',
+        detail: weekly ? 'Ciérrala para cuadrar la semana.' : 'Ciérrala para cuadrar ese día y abre la de hoy.',
         pill: 'Sin cerrar',
       );
     }
-    if (closeDays == 7 && session.daysOpen(now) > 0) {
-      return AttentionRow(
-        icon: Icons.point_of_sale_outlined,
-        tone: AppTone.neutral,
-        title: 'Turno abierto desde el ${DateFormat("EEEE d MMM", 'es_CO').format(session.openedAt)}',
-        detail: 'Tu caja se cierra cada semana.',
-        pill: 'Semana',
-      );
-    }
-    return null;
+    if (!weekly) return null;
+    final c = context.colors;
+    final day = CashSession.dayOf(session.openedAt);
+    final last = DateTime(day.year, day.month, day.day + 6);
+    String long(DateTime d) => DateFormat("EEEE d 'de' MMMM", 'es_CO').format(d);
+    final until = last.month == day.month ? DateFormat('EEEE d', 'es_CO').format(last) : long(last);
+    final ended = _proEnded;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (ended != null) ...[
+          _proEndedNotice(ended),
+          const SizedBox(height: AppSpace.md),
+        ],
+        _card(
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('Caja de la semana', style: AppText.title(context))),
+                StatusPill('Día ${session.daysOpen(now) + 1} de 7', tone: AppTone.accent),
+              ],
+            ),
+            const SizedBox(height: AppSpace.xs),
+            Text('Abierta desde el ${long(session.openedAt)}. Ciérrala a más tardar el $until.',
+                style: AppText.small(context, color: c.inkMuted)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Entrada a «Resumen de la semana», debajo de la caja abierta o del último cierre
+  Widget _weekCard(CashWeek week) {
+    final c = context.colors;
+    final business = _business;
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      onTap: business == null ? null : () => CashWeekScreen.open(context, business, week.monday),
+      child: _card(
+        children: [
+          Row(
+            children: [
+              Icon(Icons.bar_chart_outlined, color: c.accent),
+              const SizedBox(width: AppSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Resumen de la semana', style: AppText.title(context)),
+                    Text('Del ${week.label} vendiste ${CurrencyFormatter.format(week.sold)}',
+                        style: AppText.small(context, color: c.inkMuted)),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: c.inkFaint),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Se venció el Pro con la caja semanal abierta: termina su semana (0.18.28)
+  Widget _proEndedNotice(DateTime ended) {
+    final t = ToneColors.of(context, AppTone.warning);
+    final business = _business;
+    return Container(
+      padding: const EdgeInsets.all(AppSpace.md),
+      decoration: BoxDecoration(color: t.soft, borderRadius: BorderRadius.circular(AppRadius.control)),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppSpace.md,
+        runSpacing: AppSpace.sm,
+        children: [
+          Text(
+            'Tu Pro venció el ${DateFormat("d 'de' MMMM", 'es_CO').format(ended)}. '
+            'Esta caja termina su semana. La próxima será de un día.',
+            style: AppText.body(context, color: context.colors.ink),
+          ),
+          if (business != null && widget.role == Permissions.owner)
+            FilledButton(onPressed: () => ProScreen.open(context, business), child: const Text('Renovar Pro')),
+        ],
+      ),
+    );
   }
 
   Widget _openView() {
@@ -995,6 +1015,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   ),
                 ),
             ],
+            if (_week != null) ...[const SizedBox(height: AppSpace.md), _weekCard(_week!)],
           ],
         );
       },
@@ -1200,19 +1221,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     }
   }
 
-  Widget _row(String label, double amount, {bool bold = false}) {
-    final c = context.colors;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: AppText.body(context, weight: bold ? FontWeight.w700 : FontWeight.w400))),
-          Text(CurrencyFormatter.format(amount),
-              style: AppText.amount(context, size: AppText.sizeBody, weight: bold ? FontWeight.w700 : FontWeight.w600, color: amount < 0 ? c.danger : c.ink)),
-        ],
-      ),
-    );
-  }
+  Widget _row(String label, double amount, {bool bold = false}) => CashRow(label, amount, bold: bold);
 
   Widget _historyCard() {
     return _card(
@@ -1271,188 +1280,4 @@ String shiftText(CashSession s) {
     part('Abrió', s.openedBy, sameDay ? clockText(s.openedAt) : '${dayText(s.openedAt, now: closedAt)} ${clockText(s.openedAt)}'),
     part('Cerró', s.closedBy, clockText(closedAt)),
   ].join(' · ');
-}
-
-/// Cierre: efectivo contado (a mano o por billetes y monedas), el resultado en
-/// grande mientras se cuenta y nota obligatoria si no cuadra
-class _CloseForm extends StatefulWidget {
-  final CashSession session;
-  final CashSummary summary;
-  final List<String> servicesLines;
-  final Map<String, dynamic> servicesExtra;
-
-  /// Arqueo ciego: sin lo esperado ni el resultado
-  final bool blind;
-
-  /// El resumen del turno, arriba del conteo
-  final List<Widget> header;
-
-  const _CloseForm({
-    this.header = const [],
-    required this.session,
-    required this.summary,
-    required this.servicesLines,
-    required this.servicesExtra,
-    this.blind = false,
-  });
-
-  @override
-  State<_CloseForm> createState() => _CloseFormState();
-}
-
-class _CloseFormState extends State<_CloseForm> {
-  final _counted = TextEditingController();
-  final _notes = TextEditingController();
-  final Map<int, int> _units = {};
-  bool _byDenomination = false;
-  bool _saving = false;
-
-  @override
-  void dispose() {
-    _counted.dispose();
-    _notes.dispose();
-    super.dispose();
-  }
-
-  double? get _total {
-    if (_byDenomination) return _units.entries.fold<double>(0, (s, e) => s + e.key * e.value);
-    return _CashRegisterScreenState._amount(_counted.text);
-  }
-
-  Future<void> _save() async {
-    final counted = _total;
-    if (counted == null) {
-      AppToast.showWarning(context, 'Escribe cuánto efectivo contaste.');
-      return;
-    }
-    setState(() => _saving = true);
-    try {
-      final closed = await CashRegisterRepository.instance.closeSession(
-        session: widget.session,
-        countedAmount: counted,
-        notes: _notes.text,
-        blind: widget.blind,
-        denominations: _byDenomination ? {for (final e in _units.entries) if (e.value > 0) e.key: e.value} : const {},
-        extra: widget.servicesExtra,
-      );
-      if (mounted) Navigator.pop(context, closed);
-    } on StateError catch (e) {
-      if (mounted) {
-        setState(() => _saving = false);
-        AppToast.showWarning(context, e.message);
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _saving = false);
-        AppToast.showError(context, e.toString().replaceFirst('Exception: ', ''));
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final expected = widget.summary.expected;
-    final counted = _total;
-    final diff = countDiff(counted: counted, expected: expected, byDenomination: _byDenomination, blind: widget.blind);
-    final result = diff == null ? null : cashResult(diff);
-    final t = result == null ? null : ToneColors.of(context, result.tone);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final h in widget.header) ...[h, const SizedBox(height: AppSpace.md)],
-        if (widget.header.isNotEmpty)
-          const SectionLabel('CUENTA EL EFECTIVO', padding: EdgeInsets.fromLTRB(0, AppSpace.sm, 0, AppSpace.xs)),
-        if (widget.blind)
-          Text('Cuenta todo el efectivo de la caja y escribe cuánto hay.', style: AppText.body(context, color: c.inkMuted))
-        else if (widget.header.isEmpty)
-          Row(
-            children: [
-              Expanded(child: Text('Debería haber', style: AppText.body(context, color: c.inkMuted))),
-              Text(CurrencyFormatter.format(expected), style: AppText.amount(context, size: AppText.sizeTitle)),
-            ],
-          ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _byDenomination,
-          onChanged: (v) => setState(() => _byDenomination = v),
-          title: Text('Contar por billetes y monedas', style: AppText.body(context)),
-        ),
-        if (_byDenomination)
-          for (final d in kCopDenominations)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Row(
-                children: [
-                  Expanded(child: Text(CurrencyFormatter.format(d), style: AppText.body(context))),
-                  QtyStepper(
-                    value: _units[d] ?? 0,
-                    label: CurrencyFormatter.format(d),
-                    onRemove: (_units[d] ?? 0) == 0 ? null : () => setState(() => _units[d] = (_units[d] ?? 0) - 1),
-                    onAdd: () => setState(() => _units[d] = (_units[d] ?? 0) + 1),
-                  ),
-                ],
-              ),
-            )
-        else
-          TextField(
-            controller: _counted,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            inputFormatters: MoneyInput.formatters,
-            onChanged: (_) => setState(() {}),
-            style: AppText.heading(context),
-            decoration: const InputDecoration(labelText: 'Efectivo contado', prefixText: '\$ '),
-          ),
-        const SizedBox(height: AppSpace.md),
-        // El resultado: una franja baja a todo el ancho (0.16.3). Mientras se cuenta por
-        // billetes y no hay resultado, se ve lo que llevas en gris
-        AnimatedSwitcher(
-          duration: AppMotion.of(context, AppMotion.quick),
-          child: result == null
-              ? (_byDenomination
-                  ? SizedBox(
-                      key: const ValueKey('counting'),
-                      width: double.infinity,
-                      child: Text('Llevas ${CurrencyFormatter.format(counted ?? 0)}',
-                          style: AppText.body(context, color: c.inkMuted)),
-                    )
-                  : const SizedBox(key: ValueKey('none'), height: 0))
-              : Container(
-                  key: ValueKey(result.text),
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
-                  decoration: BoxDecoration(color: t!.soft, borderRadius: BorderRadius.circular(AppRadius.control)),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Row(
-                      children: [
-                        Expanded(child: Text(result.text, style: AppText.title(context, color: t.text))),
-                        if (_byDenomination && counted != null)
-                          Text('Contaste ${CurrencyFormatter.format(counted)}', style: AppText.small(context, color: t.text)),
-                      ],
-                    ),
-                  ),
-                ),
-        ),
-        const SizedBox(height: AppSpace.md),
-        TextField(
-          controller: _notes,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(
-            labelText: diff != null && diff.abs() >= 1 ? 'Nota (obligatoria: explica la diferencia)' : 'Nota (opcional)',
-          ),
-        ),
-        if (widget.servicesLines.isNotEmpty) ...[
-          const SectionLabel('SERVICIOS DEL TURNO', padding: EdgeInsets.fromLTRB(0, AppSpace.lg, 0, AppSpace.xs)),
-          for (final l in widget.servicesLines) Text(l, style: AppText.small(context)),
-        ],
-        const SizedBox(height: AppSpace.lg),
-        SizedBox(
-          height: 52,
-          child: FilledButton(onPressed: _saving ? null : _save, child: Text(_saving ? 'Cerrando…' : 'Cerrar caja')),
-        ),
-      ],
-    );
-  }
 }

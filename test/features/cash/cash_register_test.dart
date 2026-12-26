@@ -12,6 +12,7 @@ import 'package:stockealo/features/auth/models/app_user.dart';
 import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/cash/models/cash_session.dart';
+import 'package:stockealo/features/cash/presentation/widgets/close_cash.dart';
 import 'package:stockealo/features/cash/presentation/screens/cash_register_screen.dart';
 import 'package:stockealo/features/reports/data/profit_report_repository.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';

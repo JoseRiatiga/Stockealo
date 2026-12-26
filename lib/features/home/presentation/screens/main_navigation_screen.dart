@@ -149,7 +149,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
   /// Revisa los pedidos de la tienda cada 2 minutos (por si el tiempo real se corta)
   /// y así salen también los recordatorios de 2 horas
   Timer? _ordersTimer;
-  bool _webUpdateShown = false;
+
+  /// Compilación publicada más nueva que esta (web); null = no hay aviso
+  int? _webUpdate;
+  bool _webUpdating = false;
 
   @override
   void initState() {
@@ -512,6 +515,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
   void _checkAppUpdateSilently() {
     Future.delayed(const Duration(seconds: 4), () async {
       if (kIsWeb) {
+        if (await WebUpdateService.instance.takeJustUpdated() && mounted) {
+          AppToast.showSuccess(context, 'Listo, ya tienes lo último.');
+        }
         _checkWebUpdate();
         return;
       }
@@ -524,26 +530,43 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     });
   }
 
-  /// Web: si hay una versión publicada más nueva, muestra un aviso fijo arriba
+  /// Web: si hay una versión publicada más nueva, sale la tarjeta de arriba
   Future<void> _checkWebUpdate() async {
-    if (_webUpdateShown) return;
-    final latest = await WebUpdateService.instance.checkForNewVersion();
-    if (latest == null || !mounted || _webUpdateShown) return;
-    _webUpdateShown = true;
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showMaterialBanner(
-      UpdateBanner.build(
-        context,
-        version: latest,
-        onLater: () {
-          messenger.hideCurrentMaterialBanner();
-          // Se vuelve a ofrecer en la siguiente revisión
-          _webUpdateShown = false;
-        },
-        onUpdate: () => WebUpdateService.instance.reloadToLatest(),
-      ),
-    );
+    if (_webUpdate != null) return;
+    final build = await WebUpdateService.instance.checkForNewVersion();
+    if (build == null || !mounted) return;
+    setState(() => _webUpdate = build);
   }
+
+  Future<void> _updateWeb() async {
+    final build = _webUpdate;
+    if (build == null || _webUpdating) return;
+    if (!await keepSaleBeforeUpdate(context, SellCart.instance) || !mounted) return;
+    setState(() => _webUpdating = true);
+    await WebUpdateService.instance.reloadToLatest(build);
+  }
+
+  /// Dónde va la tarjeta: arriba a la derecha en el computador y a lo ancho en el celular.
+  /// En Vender y en Caja va más abajo, para no tapar el buscador ni «Cerrar caja». Con una
+  /// cuenta a medias en Vender no sale: vuelve al terminar o al cambiar de lugar.
+  Widget _updateNotice(bool isWide) => ListenableBuilder(
+        listenable: SellCart.instance,
+        builder: (context, _) {
+          final selling = _currentIndex == AppPlace.vender;
+          if (selling && !_webUpdating && SellCart.instance.lines.isNotEmpty) return const SizedBox.shrink();
+          return Padding(
+            padding: EdgeInsets.only(
+              top: (selling || _currentIndex == AppPlace.caja ? 64 : 0) + (Permissions.viewAs.value != null ? 52 : 0),
+            ),
+            child: UpdateNotice(
+              compact: !isWide,
+              updating: _webUpdating,
+              onLater: () => setState(() => _webUpdate = null),
+              onUpdate: _updateWeb,
+            ),
+          );
+        },
+      );
 
   /// Lugares que ya se abrieron: se construyen la primera vez y luego conservan su estado
   final Set<int> _opened = {AppPlace.inicio};
@@ -774,6 +797,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
                     right: 0,
                     child: Center(child: _ViewAsBanner(role: Permissions.viewAs.value!)),
                   ),
+                if (_webUpdate != null)
+                  Positioned(
+                    top: AppSpace.md,
+                    left: isWide ? null : AppSpace.md,
+                    right: isWide ? AppSpace.xl : AppSpace.md,
+                    child: _updateNotice(isWide),
+                  ),
                 // Stocky abajo a la derecha (no en Ajustes ni Reportes). En Vender se
                 // esconde mientras haya productos en el carrito: no tapa «Cobrar» (0.16.3)
                 if (showStocky)
@@ -921,47 +951,90 @@ class _OutOfHours extends StatelessWidget {
   }
 }
 
-/// Aviso fijo de versión nueva en la web (0.18.15): en el azul del aviso y con los
-/// botones en la misma línea del texto. Antes salían abajo, en el color del negocio.
-class UpdateBanner {
-  UpdateBanner._();
+/// Aviso de versión nueva en la web (0.18.28): una tarjeta compacta que flota arriba, sin
+/// empujar la pantalla. En el celular va a lo ancho, con los botones debajo.
+class UpdateNotice extends StatelessWidget {
+  final VoidCallback onLater;
+  final VoidCallback onUpdate;
 
-  static MaterialBanner build(
-    BuildContext context, {
-    required String version,
-    required VoidCallback onLater,
-    required VoidCallback onUpdate,
-  }) {
+  /// Bajando la versión nueva: puede tardar unos segundos
+  final bool updating;
+  final bool compact;
+
+  const UpdateNotice({super.key, required this.onLater, required this.onUpdate, this.updating = false, this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
     final c = context.colors;
-    return MaterialBanner(
-      backgroundColor: c.infoSoft,
-      padding: const EdgeInsetsDirectional.only(start: AppSpace.md, top: AppSpace.xs, end: AppSpace.sm, bottom: AppSpace.xs),
-      leading: Icon(Icons.system_update_alt_outlined, color: c.info),
-      content: Text(
-        version.isEmpty
-            ? 'Hay una versión nueva de Stockealo. Toca Actualizar para usarla.'
-            : 'Hay una versión nueva de Stockealo ($version). Toca Actualizar para usarla.',
-        style: AppText.body(context, color: c.ink),
-      ),
-      // Una sola acción (los dos botones juntos): así va al lado del texto, no debajo
-      actions: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: c.info),
-              onPressed: onLater,
-              child: const Text('Más tarde'),
-            ),
-            const SizedBox(width: AppSpace.xs),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: c.info, foregroundColor: Colors.white),
-              onPressed: onUpdate,
-              child: const Text('Actualizar'),
-            ),
-          ],
-        ),
+    final t = ToneColors.of(context, AppTone.accent);
+    final icon = Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(color: t.soft, borderRadius: BorderRadius.circular(AppRadius.control)),
+      child: Icon(Icons.download_outlined, size: 20, color: t.strong),
+    );
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Stockealo tiene novedades', style: AppText.body(context, weight: FontWeight.w700)),
+        Text('Actualiza para usarlas. Tarda unos segundos.', style: AppText.small(context, color: c.inkMuted)),
       ],
     );
+    final buttons = Wrap(
+      alignment: WrapAlignment.end,
+      spacing: AppSpace.xs,
+      children: [
+        TextButton(onPressed: updating ? null : onLater, child: const Text('Más tarde')),
+        FilledButton(onPressed: updating ? null : onUpdate, child: Text(updating ? 'Actualizando…' : 'Actualizar')),
+      ],
+    );
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: compact ? double.infinity : 600),
+        child: Material(
+        color: c.surface,
+        elevation: 8,
+        shadowColor: Colors.black.withValues(alpha: 0.35),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.card), side: BorderSide(color: c.line)),
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpace.md),
+          child: compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(children: [icon, const SizedBox(width: AppSpace.md), Expanded(child: text)]),
+                    const SizedBox(height: AppSpace.sm),
+                    Align(alignment: Alignment.centerRight, child: buttons),
+                  ],
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [icon, const SizedBox(width: AppSpace.md), Flexible(child: text), const SizedBox(width: AppSpace.lg), buttons],
+                ),
+        ),
+      ),
+      ),
+    );
   }
+}
+
+/// Antes de recargar con una venta a medias (0.18.28): pasa a «En espera» y se actualiza.
+/// true si se puede seguir; espera a que la venta quede guardada.
+Future<bool> keepSaleBeforeUpdate(BuildContext context, SellCart cart) async {
+  if (cart.isEmpty || cart.practice) return true;
+  final ok = await AppDialog.confirm(
+    context: context,
+    title: 'Tienes una venta sin cobrar',
+    message: 'La cuenta de ${CurrencyFormatter.format(cart.total)} pasa a «En espera». Después de actualizar la retomas desde Vender.',
+    confirmText: 'Guardar y actualizar',
+    cancelText: 'Ahora no',
+  );
+  if (!ok) return false;
+  if (await cart.hold()) return true;
+  if (context.mounted) AppToast.showError(context, 'No se pudo guardar la venta. Cóbrala o anótala antes de actualizar.');
+  return false;
 }

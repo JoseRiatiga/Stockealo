@@ -1,3 +1,4 @@
+import '../../team/data/person_names.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseException;
 import '../../sales/data/sales_repository.dart';
 import 'package:uuid/uuid.dart';
@@ -452,6 +453,14 @@ class CashRegisterRepository {
     return AuthRepository.instance.currentUser?.displayName;
   }
 
+  /// «Cerró la caja que abrió Rosa» (0.18.28): en Actividad queda quién cerró la de otro
+  static String? _closedOther(CashSession s) {
+    final opener = PersonNames.display(s.openedBy);
+    final me = _whoName()?.trim().toLowerCase();
+    if (opener.isEmpty || me == null || s.openedBy.trim().toLowerCase() == me) return null;
+    return 'Cerró la caja que abrió $opener';
+  }
+
   /// Cierra el turno. Si el conteo no cuadra con lo esperado, la nota es obligatoria,
   /// salvo en el arqueo ciego ([blind]): quien cuenta no sabe cuánto debía haber.
   Future<CashSession> closeSession({
@@ -491,7 +500,7 @@ class CashRegisterRepository {
     ActivityRepository.instance.log(
       businessId: session.businessId,
       action: ActivityAction.cashClose,
-      summary: 'Cerró la caja: contó ${CurrencyFormatter.format(countedAmount)} y se esperaban '
+      summary: '${_closedOther(session) ?? 'Cerró la caja'}: contó ${CurrencyFormatter.format(countedAmount)} y se esperaban '
           '${CurrencyFormatter.format(summary.expected)}'
           '${difference.abs() < 1 ? ' (cuadró)' : difference > 0 ? ' (sobran ${CurrencyFormatter.format(difference)})' : ' (faltan ${CurrencyFormatter.format(-difference)})'}',
       data: {'session_id': session.id, 'difference': difference},

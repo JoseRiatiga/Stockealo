@@ -114,9 +114,13 @@ void main() {
 
   /// Turno abierto hace una hora con ventas en efectivo, Nequi y fiado
   Future<CashSession> shift() async {
-    final opened = now.subtract(const Duration(hours: 1));
+    // Entre las 5 y las 6 a. m. hace una hora ya era la caja de ayer (0.18.28)
+    final hourAgo = now.subtract(const Duration(hours: 1));
+    final day = CashSession.dayOf(now);
+    final dayStart = DateTime(day.year, day.month, day.day, CashSession.dayStartsAt);
+    final opened = hourAgo.isBefore(dayStart) ? dayStart : hourAgo;
     final s = await cash.openSession(businessId: businessId, openingAmount: 50000, openedBy: 'Ana', now: opened);
-    final at = now.subtract(const Duration(minutes: 30));
+    final at = opened.add(now.difference(opened) ~/ 2);
     await sale('s1', 30000, 'EFECTIVO', at);
     await sale('s2', 20000, 'NEQUI', at);
     await sale('s3', 10000, 'FIADO', at);
@@ -492,12 +496,17 @@ void main() {
 
   testWidgets('caja semanal: aviso gris en la semana y rojo al pasar los siete días (Fase 2b)', (tester) async {
     size(tester, 390);
-    BusinessRepository.instance.activeBusinessNotifier.value = business.copyWith(cashCloseDays: 7);
+    // La semanal es de Pro (0.18.28)
+    await tester.runAsync(() async {
+      await (await appDb.database).update('businesses', {'cash_close_days': 7});
+      await appDb.setSetting('pro_last_$businessId', '{"active":true}');
+    });
     await tester.runAsync(() => cash.openSession(
         businessId: businessId, openingAmount: 0, openedBy: 'Ana', now: now.subtract(const Duration(days: 3))));
     await tester.pumpWidget(app());
-    await waitFor(tester, find.text('Semana'));
-    expect(find.text('Tu caja se cierra cada semana.'), findsOneWidget);
+    await waitFor(tester, find.text('Caja de la semana'));
+    expect(find.text('Día 4 de 7'), findsOneWidget);
+    expect(find.textContaining('Ciérrala a más tardar el'), findsOneWidget);
     expect(find.text('Sin cerrar'), findsNothing);
     await drain(tester);
 
@@ -506,7 +515,7 @@ void main() {
     await tester.pumpWidget(app());
     await waitFor(tester, find.text('Sin cerrar'));
     expect(find.text('Ciérrala para cuadrar la semana.'), findsOneWidget);
-    expect(find.text('Semana'), findsNothing);
+    expect(find.text('Caja de la semana'), findsNothing);
     await drain(tester);
   });
 
@@ -522,6 +531,8 @@ void main() {
 
   testWidgets('Módulos: con la caja prendida se elige cerrarla cada día o cada semana', (tester) async {
     size(tester, 390);
+    await tester.runAsync(() => appDb.setSetting('pro_last_$businessId', '{"active":true,"kind":"business"}'));
+    addTearDown(() => ProService.instance.status.value = ProStatus.none);
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.build(Brightness.light),
       home: ModulesScreen(business: business, canEdit: true),

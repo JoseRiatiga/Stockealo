@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
+import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/content_width.dart';
 import '../../../../core/design/pro_crown.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/services/phone_alerts_service.dart';
 import '../../../../core/widgets/app_toast.dart';
+import '../../../cash/data/cash_days.dart';
 import '../../../pro/data/pro_service.dart';
 import '../../../pro/presentation/screens/pro_screen.dart';
 import '../../data/branch_repository.dart';
@@ -54,13 +56,73 @@ class _ModulesScreenState extends State<ModulesScreen> {
 
   /// Cada cuántos días se cierra la caja (0.18.16): 1 o 7
   late int _closeDays = widget.business.cashCloseDays;
+
+  /// Eligió la semanal, pero se le venció el Pro: queda guardada para cuando renueve
+  bool _weeklyPaused = false;
   bool _saving = false;
 
   @override
   void initState() {
     super.initState();
+    ProService.instance.status.addListener(_loadCloseDays);
     ProService.instance.refresh(widget.business.id);
+    _loadCloseDays();
   }
+
+  @override
+  void dispose() {
+    ProService.instance.status.removeListener(_loadCloseDays);
+    super.dispose();
+  }
+
+  /// La semanal es de Pro (0.18.28): sin Pro se ve elegida la diaria, que es la que vale
+  Future<void> _loadCloseDays() async {
+    final days = await CashDays.of(widget.business.id);
+    final weekly = await CashDays.choseWeekly(widget.business.id);
+    if (!mounted || _saving) return;
+    setState(() {
+      _closeDays = days;
+      _weeklyPaused = weekly && days == 1;
+    });
+  }
+
+  /// Sin Pro, «Cada semana» dice qué incluye y no cambia nada
+  Future<void> _weeklyIsPro() => AppDialog.show<void>(
+        context: context,
+        icon: Icons.star_outline,
+        title: 'La caja semanal es de Pro',
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final t in const ['Una sola caja abierta hasta 7 días', 'Resumen de la semana para mandar por WhatsApp o en PDF'])
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpace.sm),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.check_outlined, size: 18, color: context.colors.success),
+                    const SizedBox(width: AppSpace.sm),
+                    Expanded(child: Text(t, style: AppText.body(context))),
+                  ],
+                ),
+              ),
+            Text('La caja diaria sigue gratis.', style: AppText.body(context, color: context.colors.inkMuted)),
+          ],
+        ),
+        actions: [
+          Builder(builder: (ctx) => OutlinedButton(onPressed: () => Navigator.pop(ctx), child: const Text('Ahora no'))),
+          Builder(
+            builder: (ctx) => FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                ProScreen.open(context, widget.business);
+              },
+              child: const Text('Ver Stockealo Pro'),
+            ),
+          ),
+        ],
+      );
 
   Future<void> _setCash(bool on) async {
     setState(() {
@@ -76,6 +138,14 @@ class _ModulesScreenState extends State<ModulesScreen> {
   }
 
   Future<void> _setCloseDays(int days) async {
+    if (days == 7 && !ProService.instance.status.value.active) {
+      // Puede que todavía no haya llegado la respuesta de la nube
+      setState(() => _saving = true);
+      final pro = await ProService.instance.statusOf(widget.business.id);
+      if (!mounted) return;
+      setState(() => _saving = false);
+      if (pro?.active != true) return _weeklyIsPro();
+    }
     final before = _closeDays;
     setState(() {
       _closeDays = days;
@@ -198,7 +268,17 @@ class _ModulesScreenState extends State<ModulesScreen> {
                           SegmentedButton<int>(
                             segments: const [
                               ButtonSegment(value: 1, label: Text('Cada día')),
-                              ButtonSegment(value: 7, label: Text('Cada semana')),
+                              ButtonSegment(
+                                value: 7,
+                                // En un solo renglón también en el celular
+                                label: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [Text('Cada semana'), SizedBox(width: AppSpace.xs), ProCrown(size: 14)],
+                                  ),
+                                ),
+                              ),
                             ],
                             selected: {_closeDays},
                             showSelectedIcon: false,
@@ -206,9 +286,12 @@ class _ModulesScreenState extends State<ModulesScreen> {
                             style: SegmentedButton.styleFrom(
                               selectedBackgroundColor: c.accent,
                               selectedForegroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
                             ),
                             onSelectionChanged: widget.canEdit && !_saving ? (v) => _setCloseDays(v.first) : null,
                           ),
+                          if (_weeklyPaused)
+                            Text('Tenías la semanal. Vuelve sola al renovar Pro.', style: AppText.caption(context, color: c.inkMuted)),
                         ],
                       ),
               ),

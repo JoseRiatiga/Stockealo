@@ -363,6 +363,8 @@ void main() {
         'lib/features/business/data/branch_repository.dart',
         'lib/features/cash/data/cash_register_repository.dart',
         'lib/features/cash/presentation/screens/cash_register_screen.dart',
+        // Lo de Servicios que va en el cierre, de la sede de esa caja (0.18.28: salió de la pantalla)
+        'lib/features/cash/presentation/widgets/close_cash.dart',
         'lib/features/dashboard/data/home_data.dart',
         'lib/features/home/presentation/screens/main_navigation_screen.dart',
         'lib/features/profile/data/personal_data_export.dart',

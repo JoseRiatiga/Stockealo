@@ -2,6 +2,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../business/data/branch_repository.dart';
+import '../../cash/data/cash_days.dart';
 import '../../cash/data/cash_register_repository.dart';
 import '../../customers/data/branch_debts.dart';
 import '../../sales/data/sales_repository.dart';
@@ -290,7 +291,8 @@ class HomeRepository {
           ? await CashRegisterRepository.instance.openSessions(businessId)
           : [if (here != null) here];
       for (final session in sessions) {
-        if (!session.openedAt.isBefore(today)) continue;
+        // La misma regla de Vender y Caja (0.18.28): con la semanal no avisa a los dos días
+        if (!session.isStale(at, await CashDays.of(businessId, session: session))) continue;
         final name = branches.hasBranches ? 'Caja · ${branches.nameOf(session.branchId)}' : 'Caja';
         cash.add(AttentionItem(kind: AttentionKind.cashLeftOpen, refId: session.id, name: name, since: session.openedAt));
       }

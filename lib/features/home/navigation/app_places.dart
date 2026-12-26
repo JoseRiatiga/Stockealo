@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/permissions/permissions.dart';
+import '../../store/data/store_in_use.dart';
 
 /// Los lugares de la app: UNA lista para el menú del computador, el menú del
 /// celular (☰), los títulos del encabezado, el buscador, los accesos rápidos,
@@ -105,9 +106,12 @@ class AppPlace {
   static const AppPlace settings =
       AppPlace(id: ajustes, label: 'Ajustes', icon: Icons.settings_outlined, group: '', subtitle: 'Tu negocio, tu equipo y la app');
 
+  /// «Pedidos de la tienda» no se ve si el negocio no usa la tienda en línea (0.18.27)
+  static bool inUse(int id) => id != pedidos || StoreInUse.value.value;
+
   /// ¿Esta persona puede ver este lugar?
   bool visibleFor({required String role, required bool services}) =>
-      (perm == null || Permissions.can(role, perm!)) && (!needsServices || services);
+      (perm == null || Permissions.can(role, perm!)) && (!needsServices || services) && inUse(id);
 
   /// Los lugares del menú que ve esta persona, en orden
   static List<AppPlace> visible({required String role, required bool services}) =>

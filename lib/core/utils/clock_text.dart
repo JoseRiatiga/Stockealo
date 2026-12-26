@@ -7,6 +7,16 @@ String clockText(DateTime d) {
   return '$h:${d.minute.toString().padLeft(2, '0')} ${d.hour < 12 ? 'a.\u202Fm.' : 'p.\u202Fm.'}';
 }
 
+/// «las 2:40 p. m.» o «la 1:05 p. m.» (0.18.27): la hora dentro de una frase
+String atClockText(DateTime d) => '${d.hour % 12 == 1 ? 'la' : 'las'} ${clockText(d)}';
+
+/// Cuánto lleva algo (0.18.27): «45 minutos», «1 hora», «2 horas y media», «3 días»
+String spanText(Duration d) {
+  if (d.inMinutes < 60) return d.inMinutes == 1 ? '1 minuto' : '${d.inMinutes} minutos';
+  if (d.inHours >= 24) return d.inDays == 1 ? '1 día' : '${d.inDays} días';
+  return '${d.inHours} ${d.inHours == 1 ? 'hora' : 'horas'}${d.inMinutes % 60 >= 30 ? ' y media' : ''}';
+}
+
 /// Cuándo fue una venta (24 nov): «hoy 5:04 p. m.», «ayer 5:04 p. m.» o
 /// «11 nov · 5:04 p. m.». Con «Todas las fechas», solo la hora no decía de qué día era.
 String whenText(DateTime d, {DateTime? now}) {

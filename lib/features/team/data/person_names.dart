@@ -32,6 +32,16 @@ class PersonNames {
     }
   }
 
+  /// El nombre de quien tiene ese correo en el equipo; null si no está o no se sabe
+  static Future<String?> ofTeam(String businessId, String? email) async {
+    if ((email ?? '').trim().isEmpty) return null;
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query('business_members',
+        columns: ['name'], where: 'business_id = ? AND LOWER(email) = ?', whereArgs: [businessId, email!.trim().toLowerCase()], limit: 1);
+    final name = (rows.firstOrNull?['name'] as String?)?.trim() ?? '';
+    return name.isEmpty ? null : name;
+  }
+
   @visibleForTesting
   static set debugNames(Map<String, String> names) => _byEmail = names;
 

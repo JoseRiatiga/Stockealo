@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/permissions/permissions.dart';
+import '../navigation/app_places.dart';
 
 /// Una función de la app con su único lugar (0.12.0, «nada duplicado»).
 /// Esta lista alimenta el buscador y los accesos rápidos de Inicio (0.12.1):
@@ -150,6 +151,7 @@ List<AppFunction> findFunctions(String query, {required String role, required bo
     for (final f in kAppFunctions)
       if ((f.perm == null || Permissions.can(role, f.perm!)) &&
           (!f.needsServices || services) &&
+          AppPlace.inUse(f.tab) &&
           (q.isEmpty || foldText(f.title).contains(q) || f.keywords.any((k) => k.contains(q) || (k.length >= 4 && q.contains(k)))))
         f,
   ];

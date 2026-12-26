@@ -35,6 +35,11 @@ abstract final class OrderSale {
       AppToast.showWarning(context, 'Este pedido ya se vendió.');
       return false;
     }
+    if (q.isHeld) {
+      final message = await StoreOrdersRepository.instance.heldMessage(q.id, q.businessId);
+      if (context.mounted) AppToast.showWarning(context, message);
+      return false;
+    }
     if (q.isExpired) {
       AppToast.showWarning(context, 'Este pedido venció. Pídele al cliente que lo haga de nuevo.');
       return false;
@@ -72,6 +77,11 @@ abstract final class OrderSale {
           if (!retry) break;
           claim = await StoreOrdersRepository.instance.claim(q);
         }
+        if (claim == OrderClaim.held) {
+          final message = await StoreOrdersRepository.instance.heldMessage(q.id, q.businessId);
+          if (context.mounted) AppToast.showWarning(context, message);
+          return false;
+        }
         if (claim == OrderClaim.sold || claim == OrderClaim.rejected) {
           if (context.mounted) {
             AppToast.showWarning(context,
@@ -86,7 +96,7 @@ abstract final class OrderSale {
         paymentMethod: choice.paymentMethod,
         customerName: q.customerName,
         discountAmount: q.discountAmount,
-        notes: q.fromStore ? 'Pedido ${q.quotationNumber} de la tienda' : 'Facturada desde Cotización ${q.quotationNumber}',
+        notes: q.fromStore ? SalesRepository.storeNote(q.quotationNumber) : 'Facturada desde Cotización ${q.quotationNumber}',
         deliveryStatus: choice.deliveryStatus,
         deliveryNote: choice.deliveryNote,
         deliveryFee: choice.deliveryFee,

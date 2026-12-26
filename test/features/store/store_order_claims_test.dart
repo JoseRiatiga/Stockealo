@@ -34,21 +34,21 @@ void main() {
   });
 
   test('por vender: lo aparta y deja la marca', () async {
-    expect(await StoreOrderClaims.claim(client, 'o1', 'equipoA:1'), 'PENDIENTE');
+    expect((await StoreOrderClaims.claim(client, 'o1', 'equipoA:1'))?.status, 'PENDIENTE');
     expect(row, {'id': 'o1', 'status': 'CONFIRMADO', 'claimed_by': 'equipoA:1'});
   });
 
   test('vendido por otro equipo, o por una app vieja: no es de aquí', () async {
     for (final other in ['equipoB:9', null]) {
       row.addAll({'status': 'CONFIRMADO', 'claimed_by': other});
-      expect(await StoreOrderClaims.claim(client, 'o1', 'equipoA:1'), 'CONFIRMADO');
+      expect((await StoreOrderClaims.claim(client, 'o1', 'equipoA:1'))?.status, 'CONFIRMADO');
       expect(row['claimed_by'], other);
     }
   });
 
   test('apartado por este equipo con la respuesta perdida: al reintentar deja vender', () async {
     row.addAll({'status': 'CONFIRMADO', 'claimed_by': 'equipoA:1'});
-    expect(await StoreOrderClaims.claim(client, 'o1', 'equipoA:2'), 'PENDIENTE');
+    expect((await StoreOrderClaims.claim(client, 'o1', 'equipoA:2'))?.status, 'PENDIENTE');
     expect(row['claimed_by'], 'equipoA:2');
   });
 
@@ -67,7 +67,7 @@ void main() {
         row.addAll({'status': 'PENDIENTE', 'claimed_by': null});
       }
     };
-    expect(await StoreOrderClaims.claim(client, 'o1', 'equipoA:2'), 'PENDIENTE');
+    expect((await StoreOrderClaims.claim(client, 'o1', 'equipoA:2'))?.status, 'PENDIENTE');
     expect(row, {'id': 'o1', 'status': 'CONFIRMADO', 'claimed_by': 'equipoA:2'});
   });
 
@@ -75,7 +75,7 @@ void main() {
     await StoreOrderClaims.claim(client, 'o1', 'equipoA:1');
     await StoreOrderClaims.confirm(client, 'o1');
     expect(row, {'id': 'o1', 'status': 'CONFIRMADO', 'claimed_by': null});
-    expect(await StoreOrderClaims.claim(client, 'o1', 'equipoA:2'), 'CONFIRMADO');
+    expect((await StoreOrderClaims.claim(client, 'o1', 'equipoA:2'))?.status, 'CONFIRMADO');
     await StoreOrderClaims.release(client, 'o1', ['equipoA:1']);
     expect(row['status'], 'CONFIRMADO');
   });
@@ -90,16 +90,29 @@ void main() {
     expect(row, {'id': 'o1', 'status': 'PENDIENTE', 'claimed_by': null});
   });
 
+  test('apartado no es vendido: dice quién y desde cuándo; sin marca ya es venta (0.18.27)', () async {
+    row.addAll({'status': 'CONFIRMADO', 'claimed_by': 'equipoB:9', 'claimed_email': 'juan@x.com', 'claimed_at': '2026-12-26T19:40:00+00:00'});
+    final held = (status: 'CONFIRMADO', hold: (mark: 'equipoB:9', by: 'juan@x.com', at: DateTime.utc(2026, 12, 26, 19, 40)));
+    expect(await StoreOrderClaims.claim(client, 'o1', 'equipoA:1'), held);
+    expect(await StoreOrderClaims.reject(client, 'o1', 'equipoA'), held);
+    expect(row['status'], 'CONFIRMADO');
+    // El que lo apartó lo sigue viendo por vender
+    expect(StoreOrderClaims.stateOf(row, 'equipoB'), (status: 'PENDIENTE', hold: null));
+
+    await StoreOrderClaims.confirm(client, 'o1');
+    expect(await StoreOrderClaims.claim(client, 'o1', 'equipoA:1'), (status: 'CONFIRMADO', hold: null));
+  });
+
   test('eliminar: uno que apartó este equipo sí; uno que vendió otro no', () async {
     row.addAll({'status': 'CONFIRMADO', 'claimed_by': 'equipoB:9'});
-    expect(await StoreOrderClaims.reject(client, 'o1', 'equipoA'), 'CONFIRMADO');
+    expect((await StoreOrderClaims.reject(client, 'o1', 'equipoA'))?.status, 'CONFIRMADO');
     expect(row['status'], 'CONFIRMADO');
 
     row['claimed_by'] = 'equipoA:1';
-    expect(await StoreOrderClaims.reject(client, 'o1', 'equipoA'), 'RECHAZADO');
+    expect((await StoreOrderClaims.reject(client, 'o1', 'equipoA'))?.status, 'RECHAZADO');
     expect(row['status'], 'RECHAZADO');
 
     row.addAll({'status': 'PENDIENTE', 'claimed_by': null});
-    expect(await StoreOrderClaims.reject(client, 'o1', 'equipoA'), 'RECHAZADO');
+    expect((await StoreOrderClaims.reject(client, 'o1', 'equipoA'))?.status, 'RECHAZADO');
   });
 }

@@ -46,6 +46,9 @@ abstract final class ActivityAction {
   static const transferReceive = 'transfer_receive';
   static const transferCancel = 'transfer_cancel';
   static const shiftLead = 'shift_lead';
+
+  /// Soltó un pedido de la tienda que tenía apartado otro equipo (0.18.27)
+  static const orderRelease = 'order_release';
 }
 
 

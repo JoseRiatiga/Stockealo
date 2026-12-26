@@ -34,4 +34,24 @@ void main() {
     expect(find.text('\$20.000'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('una cifra larga queda en un renglón, también con la ganancia (0.18.27)', (tester) async {
+    tester.view.physicalSize = const Size(320, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<double> heightOf(double total) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: SalesSummaryCard(sales: const [], showProfit: true, summary: {'count': 3, 'totalAmount': total, 'netProfit': total}),
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      return tester.getSize(find.byType(SalesSummaryCard)).height;
+    }
+
+    expect(await heightOf(123456789000), lessThanOrEqualTo(await heightOf(1000)));
+  });
 }

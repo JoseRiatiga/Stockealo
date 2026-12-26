@@ -6,6 +6,7 @@ import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/coupons.dart';
 import '../../../core/utils/business_clock.dart';
+import 'store_in_use.dart';
 
 /// Dirección pública de las tiendas
 const storeBaseUrl = 'https://stockealo.online/tienda';
@@ -971,7 +972,9 @@ class OnlineStoreService {
     await SupabaseService.instance.ensureFreshSession();
     try {
       final data = await client.rpc('get_my_store', params: {'p_business_id': businessId});
-      return data == null ? null : OnlineStoreConfig.fromJson(Map<String, dynamic>.from(data as Map));
+      final store = data == null ? null : OnlineStoreConfig.fromJson(Map<String, dynamic>.from(data as Map));
+      await StoreInUse.remember(businessId, enabled: store?.enabled ?? false);
+      return store;
     } on PostgrestException catch (e) {
       throw OnlineStoreException(errorMessage(e.message));
     }
@@ -1012,7 +1015,9 @@ class OnlineStoreService {
     for (var i = 0; i < tries.length; i++) {
       try {
         final data = await client.rpc('save_my_store', params: tries[i]);
-        return OnlineStoreConfig.fromJson(Map<String, dynamic>.from(data as Map));
+        final store = OnlineStoreConfig.fromJson(Map<String, dynamic>.from(data as Map));
+        await StoreInUse.remember(businessId, enabled: store.enabled);
+        return store;
       } on PostgrestException catch (e) {
         if (e.code == 'PGRST202' && i < tries.length - 1) continue;
         throw OnlineStoreException(errorMessage(e.message));

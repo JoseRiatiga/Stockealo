@@ -84,7 +84,15 @@ class Quotation {
   static const shipping = 'ENVIO';
   bool get isShipping => deliveryMethod == shipping;
 
-  bool get isNew => fromStore && openedAt == null && status == 'PENDIENTE';
+  /// Lo tiene apartado otro equipo (0.18.27): su marca, el correo de quién y desde cuándo.
+  /// Correo y hora son null si no se sabe.
+  final String? heldMark;
+  final String? heldBy;
+  final DateTime? heldAt;
+
+  bool get isHeld => fromStore && heldMark != null && status == 'PENDIENTE';
+
+  bool get isNew => fromStore && openedAt == null && status == 'PENDIENTE' && !isHeld;
 
   /// Ya pasó la fecha y nadie la confirmó (los pedidos de la tienda vencen a los 7 días)
   bool get isExpired => status == 'PENDIENTE' && validUntil != null && DateTime.now().isAfter(validUntil!);
@@ -108,6 +116,9 @@ class Quotation {
     this.deliveryMethod,
     this.deliveryAddress,
     this.deliveryFee,
+    this.heldMark,
+    this.heldBy,
+    this.heldAt,
   });
 
   Map<String, dynamic> toMap() => {
@@ -148,5 +159,8 @@ class Quotation {
     deliveryMethod: map['delivery_method'] as String?,
     deliveryAddress: map['delivery_address'] as String?,
     deliveryFee: (map['delivery_fee'] as num?)?.toDouble(),
+    heldMark: map['held_mark'] as String?,
+    heldBy: map['held_by'] as String?,
+    heldAt: DateTime.tryParse('${map['held_at'] ?? ''}'),
   );
 }

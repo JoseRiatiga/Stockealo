@@ -259,6 +259,9 @@ class Permissions {
   /// El rol de la persona en el negocio activo (lo pone el menú principal)
   static String current = owner;
 
+  /// Dueño o Administrador, sin los roles propios
+  static bool isManager(String? role) => role == owner || role == admin;
+
   /// Encargado de turno vigente (0.18.5): hasta cuándo; null = no lo es. Lo pone ShiftLead
   static DateTime? leadUntil;
 

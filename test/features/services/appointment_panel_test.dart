@@ -243,4 +243,28 @@ void main() {
     expect(tester.takeException(), isNull);
     await finish(tester);
   });
+
+  testWidgets('«Nueva cita» desde un día que ya pasó propone el que sigue, y la Agenda pasa a ese día (0.18.27)', (tester) async {
+    await open(tester, status: Appointment.arrived);
+    await tester.tap(find.text('Nueva cita').first);
+    for (var i = 0; i < 20 && find.text('Agendar cita').evaluate().isEmpty; i++) {
+      await settle(tester);
+    }
+    await tester.enterText(find.widgetWithText(TextField, 'Cliente').first, 'Marta Nueva');
+    await tester.tap(find.byType(FilterChip).first);
+    await tester.pump();
+    await tester.ensureVisible(find.text('Agendar cita'));
+    await tester.tap(find.text('Agendar cita'));
+    for (var i = 0; i < 20 && (find.text('Agendar cita').evaluate().isNotEmpty || find.textContaining('Marta Nueva').evaluate().isEmpty); i++) {
+      await settle(tester);
+    }
+    expect(find.textContaining('Marta Nueva'), findsOneWidget, reason: 'se ve la cita recién agendada');
+    expect(find.textContaining('Pedro Prueba'), findsNothing);
+    final row = (await tester.runAsync(() async => (await appDb.database).query('appointments', where: "customer_name = 'Marta Nueva'")))!.single;
+    final at = Appointment.fromMap(row).startsAt;
+    expect(at.isBefore(DateTime.now()), isFalse);
+    expect(at.hour, inInclusiveRange(8, 17));
+    expect(tester.takeException(), isNull);
+    await finish(tester);
+  });
 }

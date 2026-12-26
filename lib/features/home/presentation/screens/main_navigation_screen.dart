@@ -46,6 +46,8 @@ import '../../../../core/widgets/sync_banner.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../store/data/online_store_service.dart';
+import '../../../store/data/store_in_use.dart';
 import '../../../store/data/store_orders_repository.dart';
 import 'package:intl/intl.dart';
 import '../../../services/data/appointments_repository.dart';
@@ -191,8 +193,23 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     });
     _ordersTimer = Timer.periodic(const Duration(minutes: 2), (_) => _pullOrders());
     StoreOrdersRepository.instance.unseen.addListener(_onUnseenChanged);
+    StoreInUse.value.addListener(_onStoreInUseChanged);
     // En el celular, la primera vez: «Activa los avisos» (0.13.5)
     Future.delayed(const Duration(seconds: 3), _askForAlerts);
+  }
+
+  /// La tienda se prendió o se apagó: el menú muestra o quita «Pedidos de la tienda»
+  void _onStoreInUseChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Pregunta a la nube si la tienda está activa; sin internet queda lo último que se supo
+  Future<void> _checkStore(String businessId) async {
+    try {
+      await OnlineStoreService.instance.getMine(businessId);
+    } catch (e) {
+      debugPrint('Tienda en línea: $e');
+    }
   }
 
   void _onUnseenChanged() {
@@ -236,6 +253,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
       );
       PhoneAlertsService.instance.showOrderReminder(id: o.id, code: o.code, name: o.name);
     };
+    OrderAlerts.onSoldTwice = (code) => NotificationService.instance.addNotification(
+          title: 'El pedido $code se vendió dos veces',
+          message: 'Mira cuál venta sobra y anúlala en Pedidos de la tienda.',
+          type: NotificationType.order,
+          data: {'business_id': businessId, 'order_code': code},
+        );
     // Reserva en línea nueva: campana y celular («Nueva reserva de Ana · sáb 3:00 p. m.»)
     AppointmentsRepository.onNewBooking = (a) {
       final when = DateFormat("EEE d, h:mm a", 'es_CO').format(a.startsAt);
@@ -383,6 +406,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     _webUpdateTimer?.cancel();
     _ordersTimer?.cancel();
     StoreOrdersRepository.instance.unseen.removeListener(_onUnseenChanged);
+    StoreInUse.value.removeListener(_onStoreInUseChanged);
     ProService.instance.status.removeListener(_onProChanged);
     NotificationService.instance.stopRealtimeSalesListening();
     super.dispose();
@@ -417,6 +441,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
         ProService.instance.refresh(biz.id).then((_) => PhoneAlertsService.instance.refreshDebtReminders());
         // Pedidos de la tienda: aviso al llegar y número en Ventas (0.13.5)
         _wireOrderAlerts(biz.id);
+        await StoreInUse.open(biz.id);
+        unawaited(_checkStore(biz.id));
         StoreOrdersRepository.instance.pull(biz.id);
         // Autorizaciones (0.15.0): a quien puede autorizar le llegan al instante
         _wireAuthorizations(biz.id, role);

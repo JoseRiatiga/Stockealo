@@ -7,9 +7,13 @@ import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../../core/permissions/permissions.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../sales/data/sales_repository.dart';
 import '../../sales/models/quotation.dart';
+import '../../team/data/person_names.dart';
 import '../../../core/utils/business_clock.dart';
+import 'store_in_use.dart';
 import 'store_order_claims.dart';
 
 /// Un pedido que acaba de llegar
@@ -23,6 +27,9 @@ enum OrderClaim {
   /// Otro equipo ya lo vendió
   sold,
 
+  /// Otro equipo lo tiene apartado y todavía no lo vende (0.18.27)
+  held,
+
   /// Otro equipo ya lo eliminó
   rejected,
 
@@ -33,11 +40,33 @@ enum OrderClaim {
   slow,
 }
 
+/// Lo que pasó al soltar un pedido que tenía apartado otro equipo (0.18.27)
+enum HeldRelease {
+  done('RELEASED'),
+  tooSoon('TOO_SOON'),
+
+  /// Lo vendieron mientras tanto
+  sold('SOLD'),
+
+  /// Ya no está apartado, o lo apartó alguien más
+  changed('CHANGED'),
+
+  /// Sin internet, o la nube no respondió
+  failed('');
+
+  /// Como lo dice la nube
+  final String code;
+  const HeldRelease(this.code);
+}
+
 /// Quién avisa de los pedidos (la campana y el celular). Lo conecta la navegación
 /// de la app; así este repositorio no depende de las pantallas ni de los avisos.
 abstract final class OrderAlerts {
   static void Function(NewStoreOrder order)? onNewOrder;
   static void Function(({String id, String code, String? name}) order)? onReminder;
+
+  /// Un pedido que terminó con dos ventas (0.18.27)
+  static void Function(String code)? onSoldTwice;
 }
 
 /// Pedidos de la tienda en línea (0.13.4): el comprador los crea en la nube con su
@@ -57,6 +86,9 @@ class StoreOrdersRepository {
   /// Pedidos sin ver: el número de «Pedidos de la tienda» en el menú. Se pone en 0 al abrirlo.
   final ValueNotifier<int> unseen = ValueNotifier(0);
 
+  /// Sube cuando los pedidos se ponen al día con la nube: la lista abierta se refresca
+  final ValueNotifier<int> changes = ValueNotifier(0);
+
   /// Si un pedido lleva este tiempo sin abrir, se recuerda una vez
   static const remindAfter = Duration(hours: 2);
 
@@ -69,8 +101,10 @@ class StoreOrdersRepository {
     final seen = await AppDatabase.instance.getSetting(_seenKey(businessId)) ?? '';
     final now = appNow().toIso8601String();
     final n = Sqflite.firstIntValue(await db.rawQuery(
-          "SELECT COUNT(*) FROM quotations WHERE business_id = ? AND source = ? AND status = 'PENDIENTE' "
-          'AND created_at > ? AND (valid_until IS NULL OR valid_until > ?)',
+          "SELECT COUNT(*) FROM quotations WHERE business_id = ? AND source = ? AND status = 'PENDIENTE' AND held_mark IS NULL "
+          // Cuenta desde que llegó a este equipo: uno hecho antes de abrir la lista pero
+          // que bajó después también es nuevo (0.18.27)
+          'AND COALESCE(arrived_at, created_at) > ? AND (valid_until IS NULL OR valid_until > ?)',
           [businessId, Quotation.sourceStore, seen, now],
         )) ??
         0;
@@ -98,7 +132,7 @@ class StoreOrdersRepository {
     final at = now ?? appNow();
     final rows = await db.rawQuery(
       "SELECT id, quotation_number, customer_name FROM quotations WHERE business_id = ? AND source = ? AND status = 'PENDIENTE' "
-      'AND opened_at IS NULL AND created_at <= ? AND (valid_until IS NULL OR valid_until > ?)',
+      'AND held_mark IS NULL AND opened_at IS NULL AND created_at <= ? AND (valid_until IS NULL OR valid_until > ?)',
       [businessId, Quotation.sourceStore, at.subtract(remindAfter).toIso8601String(), at.toIso8601String()],
     );
     final reminded = {...?(await AppDatabase.instance.getSetting(_remindedKey))?.split(',')};
@@ -119,29 +153,64 @@ class StoreOrdersRepository {
   /// Trae los pedidos nuevos de la nube y avisa: cada pedido nuevo, y una vez los que
   /// llevan 2 horas sin abrir. Devuelve cuántos llegaron. Sin conexión no hace nada.
   Future<int> pull(String businessId) async {
+    // Los avisos de este negocio: si cambian a otro mientras se baja, los suyos no se le pegan
+    final (onNew, onReminder, onSoldTwice) = (OrderAlerts.onNewOrder, OrderAlerts.onReminder, OrderAlerts.onSoldTwice);
+    final manager = Permissions.isManager(Permissions.viewAs.value ?? Permissions.current);
     final arrived = await _download(businessId);
+    // Antes de avisar: el aviso lleva a «Pedidos de la tienda» y tiene que estar a la vista
+    await StoreInUse.refresh(businessId);
     for (final o in arrived) {
-      OrderAlerts.onNewOrder?.call(o);
+      onNew?.call(o);
     }
     for (final r in await dueReminders(businessId)) {
-      OrderAlerts.onReminder?.call(r);
+      onReminder?.call(r);
     }
+    if (onSoldTwice != null && manager) await _tellSoldTwice(businessId, onSoldTwice);
     await refreshUnseen(businessId);
+    changes.value++;
     return arrived.length;
+  }
+
+  static String _soldTwiceKey(String businessId) => 'orders_sold_twice_$businessId';
+
+  /// Avisa una sola vez de cada pedido vendido dos veces, al dueño y al Administrador
+  Future<void> _tellSoldTwice(String businessId, void Function(String code) tell) async {
+    final told = (await AppDatabase.instance.getSetting(_soldTwiceKey(businessId)) ?? '').split(',');
+    final now = [for (final o in await SalesRepository.instance.ordersSoldTwice(businessId)) o.code];
+    final fresh = now.where((code) => !told.contains(code)).toList();
+    // Solo quedan anotados los que siguen así: si se arregla y vuelve a pasar, avisa otra vez
+    if (fresh.isNotEmpty || now.length != told.where((t) => t.isNotEmpty).length) {
+      await AppDatabase.instance.setSetting(_soldTwiceKey(businessId), now.join(','));
+    }
+    fresh.forEach(tell);
   }
 
   Future<List<NewStoreOrder>> _download(String businessId) async {
     final client = SupabaseService.instance.client;
     if (client == null || client.auth.currentSession == null) return const [];
     try {
-      final rows = await client.from('store_orders').select().eq('business_id', businessId).eq('status', cloudPending);
-      final added = await saveOrders(businessId, rows);
-      await _catchUp(client, businessId, {for (final r in rows) r['id'] as String});
-      return added;
+      return await downloadFrom(client, businessId);
     } catch (e) {
       debugPrint('Pedidos de la tienda: $e');
       return const [];
     }
+  }
+
+  /// Los que están por vender y los apartados (0.18.27): si este equipo estaba cerrado
+  /// cuando llegó el pedido, también tiene que ver quién lo tiene para poder soltarlo
+  @visibleForTesting
+  Future<List<NewStoreOrder>> downloadFrom(SupabaseClient client, String businessId) async {
+    final rows = await client
+        .from('store_orders')
+        .select()
+        .eq('business_id', businessId)
+        .or('status.eq.$cloudPending,and(status.eq.$cloudSold,claimed_by.not.is.null)');
+    final added = await saveOrders(businessId, rows);
+    await catchUp(client, businessId, {
+      for (final r in rows)
+        if (r['status'] == cloudPending) r['id'] as String,
+    });
+    return added;
   }
 
   /// Los que apartó este equipo: que la nube los dé por vendidos no quiere decir que los
@@ -166,19 +235,32 @@ class StoreOrdersRepository {
     return id;
   }
 
+  static const _noHold = {'held_mark': null, 'held_by': null, 'held_at': null};
+
+  static Map<String, Object?> _holdColumns(OrderHold hold) => {
+        'held_mark': hold.mark,
+        'held_by': hold.by,
+        'held_at': hold.at == null ? null : BusinessClock.wallOf(hold.at!).toIso8601String(),
+      };
+
   /// Pone al día los pedidos de este equipo con lo que hicieron los demás (0.18.23)
   @visibleForTesting
-  Future<void> applyCloudStatuses(String businessId, Map<String, String> statuses) async {
+  Future<void> applyCloudStatuses(String businessId, Map<String, CloudOrder> orders) async {
     final db = await AppDatabase.instance.database;
     // Solo los que aquí siguen sin vender: lo que ya es venta en este equipo no se toca
     const mine = 'id = ? AND business_id = ? AND source = ? AND status = ?';
     await db.transaction((txn) async {
-      for (final e in statuses.entries) {
+      for (final e in orders.entries) {
         final args = [e.key, businessId, Quotation.sourceStore, 'PENDIENTE'];
-        if (e.value == cloudSold) {
+        final (:status, :hold) = e.value;
+        if (status == cloudSold) {
           if (_claimedHere.contains(e.key)) continue;
-          await txn.update('quotations', {'status': 'FACTURADA'}, where: mine, whereArgs: args);
-        } else if (e.value == cloudRejected) {
+          // Apartado no es vendido (0.18.27): sigue sin vender aquí, para volver a mirarlo
+          await txn.update('quotations', hold == null ? {'status': 'FACTURADA', ..._noHold} : _holdColumns(hold),
+              where: mine, whereArgs: args);
+        } else if (status == cloudPending) {
+          await txn.update('quotations', _noHold, where: mine, whereArgs: args);
+        } else if (status == cloudRejected) {
           if (await txn.delete('quotations', where: mine, whereArgs: args) > 0) {
             await txn.delete('quotation_items', where: 'quotation_id = ?', whereArgs: [e.key]);
           }
@@ -188,30 +270,34 @@ class StoreOrdersRepository {
   }
 
   /// Los pedidos que aquí siguen sin vender pero la nube ya no tiene como pendientes:
-  /// los vendió o los eliminó otro equipo
-  Future<void> _catchUp(SupabaseClient client, String businessId, Set<String> stillPending) async {
+  /// los apartó, los vendió o los eliminó otro equipo. Los que se soltaron vuelven a
+  /// quedar por vender.
+  @visibleForTesting
+  Future<void> catchUp(SupabaseClient client, String businessId, Set<String> stillPending) async {
     final db = await AppDatabase.instance.database;
     final local = await db.query('quotations',
-        columns: ['id'],
+        columns: ['id', 'held_mark'],
         where: "business_id = ? AND source = ? AND status = 'PENDIENTE'",
         whereArgs: [businessId, Quotation.sourceStore],
         orderBy: 'created_at DESC');
+    await applyCloudStatuses(businessId, {
+      for (final r in local)
+        if (r['held_mark'] != null && stillPending.contains(r['id'])) r['id'] as String: (status: cloudPending, hold: null),
+    });
     // De a 100: los que queden se ponen al día en la próxima descarga
     final ids = [for (final r in local) r['id'] as String].where((id) => !stillPending.contains(id)).take(100).toList();
     if (ids.isEmpty) return;
-    final rows = await client.from('store_orders').select('id, status, claimed_by').eq('business_id', businessId).inFilter('id', ids);
+    final rows = await client.from('store_orders').select().eq('business_id', businessId).inFilter('id', ids);
     final device = await _device();
     await applyCloudStatuses(businessId, {
-      for (final r in rows)
-        // Lo apartó este equipo y aquí no es venta: sigue por vender
-        if (r['status'] != cloudSold || !StoreOrderClaims.isFrom(r['claimed_by'], device)) r['id'] as String: r['status'] as String,
+      for (final r in rows) r['id'] as String: StoreOrderClaims.stateOf(r, device),
     });
   }
 
   /// Aparta el pedido en la nube antes de venderlo: si dos equipos lo intentan a la vez,
   /// solo uno puede. Si otro ya lo vendió o lo eliminó, aquí también queda así.
   Future<OrderClaim> claim(Quotation q) async {
-    final String? status;
+    final CloudOrder? order;
     _claimedHere.add(q.id);
     final mark = '${await _device()}:${const Uuid().v4()}';
     var abandoned = false;
@@ -219,7 +305,7 @@ class StoreOrdersRepository {
     final attempts = _attempts[q.id] ??= {};
     attempts[mark] = null;
     try {
-      status = await request.timeout(claimTimeout);
+      order = await request.timeout(claimTimeout);
     } on TimeoutException {
       abandoned = true;
       attempts[mark] = request.then((_) {}, onError: (_) {});
@@ -228,14 +314,28 @@ class StoreOrdersRepository {
       debugPrint('No se pudo apartar el pedido: $e');
       return OrderClaim.unknown;
     }
-    if (status == null) return OrderClaim.unknown;
-    if (status != cloudSold && status != cloudRejected) return OrderClaim.mine;
+    if (order == null) return OrderClaim.unknown;
+    if (order.status == cloudPending) return OrderClaim.mine;
     _forget(q.id);
-    await applyCloudStatuses(q.businessId, {q.id: status});
-    return status == cloudSold ? OrderClaim.sold : OrderClaim.rejected;
+    await applyCloudStatuses(q.businessId, {q.id: order});
+    return _taken(order);
   }
 
-  static Future<String?> _claimInCloud(String id, String mark, bool Function() abandoned) async {
+  static OrderClaim _taken(CloudOrder order) => order.status == cloudRejected
+      ? OrderClaim.rejected
+      : order.hold == null
+          ? OrderClaim.sold
+          : OrderClaim.held;
+
+  /// «Juan tiene apartado este pedido…»: por qué no se puede vender ni eliminar
+  Future<String> heldMessage(String id, String businessId) async {
+    final db = await AppDatabase.instance.database;
+    final row = await db.query('quotations', columns: ['held_by'], where: 'id = ?', whereArgs: [id], limit: 1);
+    final name = await PersonNames.ofTeam(businessId, row.firstOrNull?['held_by'] as String?);
+    return '${name ?? 'Otra persona del equipo'} tiene apartado este pedido. Si no lo vende, vuelve a quedar por vender.';
+  }
+
+  static Future<CloudOrder?> _claimInCloud(String id, String mark, bool Function() abandoned) async {
     final client = SupabaseService.instance.client;
     if (client == null || client.auth.currentSession == null) return null;
     return StoreOrderClaims.claim(client, id, mark, abandoned: abandoned);
@@ -246,28 +346,35 @@ class StoreOrdersRepository {
     return _attempts.remove(id) ?? const {};
   }
 
-  /// Lo elimina en la nube si nadie lo ha vendido (0.18.24). Devuelve false si otro
-  /// equipo ya lo vendió: aquí también queda vendido. Sin conexión queda en la cola,
-  /// que tampoco tapa una venta.
-  Future<bool> reject(String id, String businessId) async {
-    String? status;
+  /// Lo elimina en la nube si nadie lo ha vendido (0.18.24): [OrderClaim.mine]. Si otro
+  /// equipo lo vendió o lo tiene apartado, aquí también queda así. Sin conexión queda en
+  /// la cola, que tampoco tapa una venta.
+  Future<OrderClaim> reject(String id, String businessId) async {
+    CloudOrder? order;
     try {
-      status = await (debugReject ?? _rejectInCloud)(id).timeout(const Duration(seconds: 6));
+      order = await (debugReject ?? _rejectInCloud)(id).timeout(const Duration(seconds: 6));
     } catch (e) {
       debugPrint('No se pudo eliminar el pedido en la nube: $e');
     }
     // Si lo apartó este equipo y la venta falló, no lo vendió otro
     final mine = _claimedHere.contains(id);
-    if (status == cloudSold && !mine) {
-      await applyCloudStatuses(businessId, {id: cloudSold});
-      return false;
+    if (order != null && order.status == cloudSold && !mine) {
+      await applyCloudStatuses(businessId, {id: order});
+      return _taken(order);
     }
-    if (status == null || status == cloudSold) await SupabaseService.instance.updateStoreOrderInCloud(id, cloudRejected);
-    return true;
+    // Sin respuesta, uno que ya se veía apartado no se elimina: se espera a saber qué pasó
+    if (order == null && !mine && await _isHeldHere(id)) return OrderClaim.held;
+    if (order == null || order.status == cloudSold) await SupabaseService.instance.updateStoreOrderInCloud(id, cloudRejected);
+    return OrderClaim.mine;
+  }
+
+  static Future<bool> _isHeldHere(String id) async {
+    final db = await AppDatabase.instance.database;
+    return (await db.query('quotations', columns: ['id'], where: 'id = ? AND held_mark IS NOT NULL', whereArgs: [id], limit: 1)).isNotEmpty;
   }
 
   /// Cómo quedó el pedido: [cloudRejected] si se eliminó; null si no se sabe
-  static Future<String?> _rejectInCloud(String id) async {
+  static Future<CloudOrder?> _rejectInCloud(String id) async {
     final client = SupabaseService.instance.client;
     if (client == null || client.auth.currentSession == null) return null;
     return StoreOrderClaims.reject(client, id, await instance._device());
@@ -293,25 +400,60 @@ class StoreOrdersRepository {
     await SupabaseService.instance.releaseStoreOrderInCloud(id, marks);
   }
 
+  /// Desde cuándo el dueño y el Administrador pueden soltar lo que apartó otro equipo. La
+  /// nube lo revisa con su propio reloj.
+  static const releaseAfter = Duration(hours: 1);
+
+  /// Suelta un pedido que tiene apartado otro equipo (0.18.27). Necesita internet: no
+  /// queda en la cola, porque para cuando salga ya podría estar vendido.
+  Future<HeldRelease> releaseHeld(Quotation q) async {
+    final mark = q.heldMark;
+    if (mark == null) return HeldRelease.changed;
+    final String? answer;
+    try {
+      answer = await (debugReleaseHeld ?? _releaseHeldInCloud)(q.id, mark).timeout(const Duration(seconds: 10));
+    } catch (e) {
+      debugPrint('No se pudo soltar el pedido: $e');
+      return HeldRelease.failed;
+    }
+    final result = HeldRelease.values.firstWhere((r) => r.code == answer, orElse: () => HeldRelease.failed);
+    if (result == HeldRelease.done || result == HeldRelease.sold) {
+      await applyCloudStatuses(q.businessId, {q.id: (status: result == HeldRelease.done ? cloudPending : cloudSold, hold: null)});
+    }
+    return result;
+  }
+
+  static Future<String?> _releaseHeldInCloud(String id, String mark) async {
+    final client = SupabaseService.instance.client;
+    if (client == null || client.auth.currentSession == null) return null;
+    return StoreOrderClaims.releaseHeld(client, id, mark);
+  }
+
   /// Ya es una venta: no queda nada por soltar
   void claimSold(String id) => _forget(id);
 
   /// Solo para pruebas: responde en lugar de la nube el estado que tenía el pedido
   @visibleForTesting
-  static Future<String?> Function(String id)? debugClaim;
+  static Future<CloudOrder?> Function(String id)? debugClaim;
   @visibleForTesting
-  static Future<String?> Function(String id)? debugReject;
+  static Future<CloudOrder?> Function(String id)? debugReject;
   @visibleForTesting
   static void Function(String id)? debugRelease;
+  @visibleForTesting
+  static Future<String?> Function(String id, String mark)? debugReleaseHeld;
 
   /// Guarda en el equipo los pedidos bajados de la nube y devuelve solo los nuevos
   @visibleForTesting
   Future<List<NewStoreOrder>> saveOrders(String businessId, List<dynamic> rows) async {
     final db = await AppDatabase.instance.database;
     final added = <NewStoreOrder>[];
+    final device = await _device();
     for (final raw in rows) {
       final o = Map<String, dynamic>.from(raw as Map);
       final id = o['id'] as String;
+      final hold = StoreOrderClaims.stateOf({'status': cloudPending, ...o}, device).hold;
+      // Lo que apartó este equipo ya está aquí
+      if (o['status'] == cloudSold && hold == null) continue;
       final lines = o['lines'] as List? ?? const [];
       final created = (DateTime.tryParse('${o['created_at']}') ?? appNow()).toLocal();
       // Se mira si ya está DENTRO de la transacción (0.18.22): Inicio y el menú bajan los
@@ -334,6 +476,7 @@ class StoreOrdersRepository {
               'status': 'PENDIENTE',
               'valid_until': created.add(const Duration(days: validDays)).toIso8601String(),
               'created_at': created.toIso8601String(),
+              'arrived_at': appNow().toIso8601String(),
               'source': Quotation.sourceStore,
               // Sede donde se pidió (0.18.3): el pedido sale en esa sede
               if ((o['branch_id'] as String?)?.isNotEmpty == true) 'branch_id': o['branch_id'],
@@ -341,6 +484,7 @@ class StoreOrdersRepository {
               'delivery_method': o['delivery_method'],
               'delivery_address': o['delivery_address'],
               'delivery_fee': (o['delivery_fee'] as num?)?.toDouble(),
+              if (hold != null) ..._holdColumns(hold),
             },
           );
         } else {
@@ -369,7 +513,8 @@ class StoreOrdersRepository {
         }
         return exists.isEmpty;
       });
-      if (!isNew) continue;
+      // Uno que ya apartó otro equipo no se anuncia como nuevo
+      if (!isNew || hold != null) continue;
       added.add((
         id: id,
         code: o['code'] as String,
@@ -405,7 +550,7 @@ class StoreOrdersRepository {
     final now = appNow().toIso8601String();
     return Sqflite.firstIntValue(await db.rawQuery(
           "SELECT COUNT(*) FROM quotations WHERE business_id = ? AND source = ? AND status = 'PENDIENTE' "
-          'AND (valid_until IS NULL OR valid_until > ?)',
+          'AND held_mark IS NULL AND (valid_until IS NULL OR valid_until > ?)',
           [businessId, Quotation.sourceStore, now],
         )) ??
         0;

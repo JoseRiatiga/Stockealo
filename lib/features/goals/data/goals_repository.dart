@@ -92,7 +92,7 @@ class GoalsRepository {
       whereArgs: [businessId],
     );
     for (final r in rows) {
-      final d = DateTime.tryParse('${r['date']}')?.toLocal();
+      final d = BusinessClock.parseWall(r['date']);
       if (d == null || d.isBefore(from) || !d.isBefore(to)) continue;
       final i = DateTime(d.year, d.month, d.day).difference(from).inDays;
       if (i >= 0 && i < out.length) out[i] += (r['total'] as num?)?.toDouble() ?? 0;

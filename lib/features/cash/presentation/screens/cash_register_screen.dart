@@ -1122,7 +1122,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         if (l.isReturn == s.isReturn && !l.isVoided && (!s.isReturn || l.date == sale.date)) l,
     ];
     if (!mounted) return;
-    await DigitalTicketModal.show(context, salesList: lines.isEmpty ? [sale] : lines);
+    await DigitalTicketModal.open(context, sale, lines: lines.isEmpty ? [sale] : lines);
   }
 
   /// Movimientos anulados y sus anulaciones (0.16.4)

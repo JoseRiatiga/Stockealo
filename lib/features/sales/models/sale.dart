@@ -1,3 +1,5 @@
+import '../../../core/utils/business_clock.dart';
+
 class Sale {
   final String id;
   final String businessId;
@@ -74,6 +76,11 @@ class Sale {
   final String? transferBank;
   final String? transferRef;
   bool get isReturn => returnOf != null;
+
+  /// «Cambiar por otra talla» (0.18.29): el número de la venta original. Lo llevan la que
+  /// volvió y la que se llevó; se lee de la nota de la venta
+  final String? exchangeOf;
+  bool get isExchange => exchangeOf != null;
 
   static const toDeliver = 'PENDIENTE';
   static const delivered = 'ENTREGADO';
@@ -164,6 +171,7 @@ class Sale {
     this.currentName,
     this.plate,
     this.returned = 0,
+    this.exchangeOf,
   });
 
   Map<String, dynamic> toMap() {
@@ -224,7 +232,7 @@ class Sale {
       paymentMethod: map['payment_method'] as String,
       customerName: map['customer_name'] as String?,
       sellerName: map['seller_name'] as String?,
-      date: DateTime.parse(map['date'] as String),
+      date: BusinessClock.parseWall(map['date'])!,
       isSynced: (map['is_synced'] as int?) == 1,
       variantId: map['variant_id'] as String?,
       variantName: map['variant_name'] as String?,
@@ -232,7 +240,7 @@ class Sale {
       workOrderId: map['work_order_id'] as String?,
       staffIds: map['staff_ids'] as String?,
       invoiceNumber: map['invoice_number'] as String?,
-      voidedAt: DateTime.tryParse('${map['voided_at'] ?? ''}'),
+      voidedAt: BusinessClock.parseWall(map['voided_at']),
       voidReason: map['void_reason'] as String?,
       voidedBy: map['voided_by'] as String?,
       paymentSplit: map['payment_split'] as String?,
@@ -242,9 +250,9 @@ class Sale {
       lineDiscount: (map['line_discount'] as num?)?.toDouble() ?? 0,
       deliveryStatus: map['delivery_status'] as String?,
       deliveryNote: map['delivery_note'] as String?,
-      deliveredAt: DateTime.tryParse('${map['delivered_at'] ?? ''}'),
+      deliveredAt: BusinessClock.parseWall(map['delivered_at']),
       deliveryFee: (map['delivery_fee'] as num?)?.toDouble() ?? 0,
-      paidAt: DateTime.tryParse('${map['paid_at'] ?? ''}'),
+      paidAt: BusinessClock.parseWall(map['paid_at']),
       returnOf: map['return_of'] as String?,
       branchId: map['branch_id'] as String?,
       transferBank: map['transfer_bank'] as String?,

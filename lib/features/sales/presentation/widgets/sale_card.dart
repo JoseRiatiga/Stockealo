@@ -14,7 +14,7 @@ import '../../models/payment_method.dart';
 import '../../models/transfer_info.dart';
 import '../../models/sale.dart';
 import 'digital_ticket_modal.dart';
-import '../../data/sales_repository.dart';
+import 'return_pieces.dart';
 import '../../../business/data/branch_repository.dart';
 
 /// Con «Todas las sedes», de qué sede es la venta (0.18.14); si no, nada
@@ -49,6 +49,9 @@ class _SaleRow extends StatelessWidget {
   final bool credit;
   final bool voided;
   final bool isReturn;
+
+  /// Una de las dos filas de un cambio de talla (0.18.29)
+  final bool isExchange;
   final bool pendingDelivery;
   final bool pendingUpload;
   final VoidCallback onTap;
@@ -62,6 +65,7 @@ class _SaleRow extends StatelessWidget {
     required this.credit,
     required this.voided,
     this.isReturn = false,
+    this.isExchange = false,
     required this.pendingDelivery,
     required this.pendingUpload,
     required this.onTap,
@@ -78,7 +82,8 @@ class _SaleRow extends StatelessWidget {
     final meta = details.join(' · ');
     List<Widget> pills({required bool wide}) => [
           if (voided) const StatusPill('Anulada', tone: AppTone.danger, compact: true),
-          if (isReturn && !voided) const StatusPill('Devolución', tone: AppTone.info, compact: true),
+          if (isExchange && !voided) const StatusPill('Cambio', tone: AppTone.info, compact: true),
+          if (isReturn && !isExchange && !voided) const StatusPill('Devolución', tone: AppTone.info, compact: true),
           // En el celular el fiado ya se nota por el color del renglón
           if (wide && credit && !isReturn && !voided) const StatusPill('Fiado', tone: AppTone.warning, compact: true),
           if (pendingDelivery) const StatusPill('Por entregar', tone: AppTone.warning, compact: true),
@@ -127,7 +132,7 @@ class _SaleRow extends StatelessWidget {
                   Text(
                     '${clockText(date)} · $meta',
                     // La devolución dice de qué venta viene: no cabe en un renglón
-                    maxLines: isReturn ? 4 : 1,
+                    maxLines: isReturn || isExchange ? 4 : 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppText.small(context, color: credit && !voided ? c.warning : c.inkMuted),
                   ),
@@ -222,16 +227,63 @@ class SaleCard extends StatelessWidget {
   /// Todavía no sube a la nube (se hizo sin conexión): «Pendiente de subir»
   final bool pendingUpload;
 
-  /// En una devolución, el renglón de la venta que se devolvió (si está en la lista)
+  /// En una devolución o un cambio, el renglón de la venta original (si está en la lista)
   final Sale? origin;
 
-  const SaleCard({super.key, required this.sale, required this.showProfit, this.onCancel, this.onReturn, this.pendingUpload = false, this.origin});
+  /// Cambiar por otra talla (0.18.29); null = el rol no puede
+  final VoidCallback? onExchange;
+
+  /// En un cambio, la otra fila: la que volvió o la que se llevó
+  final Sale? exchangedFor;
+
+  const SaleCard({
+    super.key,
+    required this.sale,
+    required this.showProfit,
+    this.onCancel,
+    this.onReturn,
+    this.onExchange,
+    this.pendingUpload = false,
+    this.origin,
+    this.exchangedFor,
+  });
 
   String get _title {
     final variant = sale.variantName;
     final name = withPlate(sale, variant == null || variant.isEmpty ? sale.listName : '${sale.listName} · $variant');
     // Una devolución se nombra como tal (0.16.4): antes parecía otra venta en negativo
-    return sale.isReturn ? 'Devolución · $name' : name;
+    return sale.isReturn && !sale.isExchange ? 'Devolución · $name' : name;
+  }
+
+  /// «Se la llevó por la M» o «Volvió · de la venta del 24 dic»
+  String? get _exchangeText {
+    if (!sale.isExchange) return null;
+    if (!sale.isReturn) return exchangedFor?.variantName == null ? 'Se la llevó en un cambio' : 'Se la llevó por la ${exchangedFor!.variantName}';
+    return origin == null ? 'Volvió' : 'Volvió · ${returnOriginText(sale, origin!)}';
+  }
+
+  /// Dentro del detalle: qué trajo y qué se llevó
+  Widget _exchangeNote(BuildContext context) {
+    const bold = TextStyle(fontWeight: FontWeight.w700);
+    final other = exchangedFor?.variantName;
+    final bought = origin == null ? '' : ', comprada el ${DateFormat("d 'de' MMMM", 'es_CO').format(origin!.date)}';
+    return SaleNote(
+      tone: AppTone.info,
+      icon: Icons.swap_horiz_outlined,
+      child: Text.rich(
+        TextSpan(children: sale.isReturn
+            ? [
+                TextSpan(text: 'Volvió en un cambio$bought.'),
+                if (other != null) ...[const TextSpan(text: ' Se llevó la '), TextSpan(text: other, style: bold), const TextSpan(text: '.')],
+              ]
+            : [
+                const TextSpan(text: 'Se la llevó a cambio de la '),
+                TextSpan(text: other ?? 'que trajo', style: bold),
+                TextSpan(text: '$bought.'),
+              ]),
+        style: AppText.body(context),
+      ),
+    );
   }
 
   Future<void> showDetail(BuildContext context) async {
@@ -258,6 +310,10 @@ class SaleCard extends StatelessWidget {
             AnulledNotice(sale: sale),
             const SizedBox(height: AppSpace.md),
           ],
+          if (sale.isExchange) ...[
+            _exchangeNote(ctx),
+            const SizedBox(height: AppSpace.md),
+          ],
           row('Cantidad', '${sale.quantity}'),
           row('Precio unitario', CurrencyFormatter.format(sale.unitPrice)),
           row('Forma de pago', PaymentMethod.label(sale.paymentMethod)),
@@ -268,6 +324,8 @@ class SaleCard extends StatelessWidget {
           if (sale.customerName != null && sale.customerName!.trim().isNotEmpty) row('Cliente', sale.customerName!),
           if (sale.sellerName != null && sale.sellerName!.trim().isNotEmpty) row('Vendió', sale.sellerName!),
           if ((sale.invoiceNumber ?? '').isNotEmpty) row('Venta', sale.invoiceNumber!),
+          if (sale.isExchange && !sale.isReturn && exchangedFor != null)
+            row('Diferencia', CurrencyFormatter.format(sale.totalAmount + exchangedFor!.totalAmount)),
           if (showProfit && !sale.isVoided)
             row('Ganancia', CurrencyFormatter.format(sale.netProfit), color: sale.netProfit < 0 ? c.danger : c.success),
           Divider(height: AppSpace.xl, color: c.line),
@@ -284,14 +342,24 @@ class SaleCard extends StatelessWidget {
           ),
           const SizedBox(height: AppSpace.xl),
           FilledButton.icon(
-            onPressed: () async {
+            onPressed: () {
               Navigator.pop(ctx);
-              final lines = await SalesRepository.instance.linesOf(sale);
-              if (context.mounted) DigitalTicketModal.show(context, salesList: lines);
+              DigitalTicketModal.open(context, sale);
             },
             icon: const Icon(Icons.receipt_long_outlined),
             label: const Text('Ver comprobante'),
           ),
+          if (onExchange != null && sale.variantId != null && !sale.isVoided && !sale.isReturn && !sale.isService && !sale.fullyReturned) ...[
+            const SizedBox(height: AppSpace.sm),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                onExchange!();
+              },
+              icon: const Icon(Icons.swap_horiz_outlined),
+              label: const Text('Cambiar por otra talla'),
+            ),
+          ],
           if (onReturn != null && !sale.isVoided && !sale.isReturn && !sale.isService) ...[
             const SizedBox(height: AppSpace.sm),
             OutlinedButton.icon(
@@ -326,16 +394,18 @@ class SaleCard extends StatelessWidget {
       title: sale.quantity.abs() > 1 ? '$_title  ×${sale.quantity.abs()}' : _title,
       date: sale.date,
       details: [
+        if (_exchangeText case final text?) text,
         TransferInfo.paymentLabel(sale.paymentMethod, sale.transferBank, null),
         if (credit && (sale.customerName ?? '').trim().isNotEmpty) sale.customerName!,
         if (_branchOf(sale.branchId) case final b?) b,
-        if (sale.isReturn && origin != null) returnOriginText(sale, origin!),
+        if (sale.isReturn && !sale.isExchange && origin != null) returnOriginText(sale, origin!),
       ],
       amount: sale.totalAmount,
       photo: sale.productPhotoPath,
       credit: credit,
       voided: sale.isVoided,
       isReturn: sale.isReturn,
+      isExchange: sale.isExchange,
       pendingDelivery: sale.pendingDelivery,
       pendingUpload: pendingUpload,
       onTap: () => showDetail(context),
@@ -345,7 +415,7 @@ class SaleCard extends StatelessWidget {
 
 /// El nombre con la placa adelante, si es un servicio de un vehículo
 @visibleForTesting
-String withPlate(Sale sale, String name) => (sale.plate ?? '').trim().isEmpty ? name : '${sale.plate!.trim()} · $name';
+String withPlate(Sale sale, String name) => !sale.isService || (sale.plate ?? '').trim().isEmpty ? name : '${sale.plate!.trim()} · $name';
 
 /// Una venta con varios productos en una sola tarjeta (0.16.4): «Arroz y 3 más».
 /// Antes cada producto salía como una venta aparte y la lista decía «9 ventas»
@@ -379,7 +449,7 @@ class SaleGroupCard extends StatelessWidget {
   /// «Arroz y 3 más»; un servicio, con su placa y lo que se hizo (0.18.22):
   /// «XYZ123 · Lavado completo y Aspirado»
   @visibleForTesting
-  String get title => _first.workOrderId == null
+  String get title => _first.workOrderId == null || !_first.isService
       ? '${_first.listName} y ${lines.length - 1} más'
       : withPlate(_first, joinNames([for (final l in lines) l.listName], max: 3));
 
@@ -438,7 +508,7 @@ class SaleGroupCard extends StatelessWidget {
           FilledButton.icon(
             onPressed: () {
               Navigator.pop(ctx);
-              DigitalTicketModal.show(context, salesList: lines);
+              DigitalTicketModal.open(context, _first, lines: lines);
             },
             icon: const Icon(Icons.receipt_long_outlined),
             label: const Text('Ver comprobante'),

@@ -15,6 +15,14 @@ String adminDate(DateTime? d) => d == null ? '—' : DateFormat('dd/MM/yyyy').fo
 /// «23/11/2026 · 11:26 p. m.»: la hora en 12 h, como en toda la app (re-diseño del panel)
 String adminDateTime(DateTime? d) => d == null ? '—' : '${DateFormat('dd/MM/yyyy').format(d)} · ${clockText(d)}';
 
+/// El día de un pago por fuera: «hoy», «ayer» o «el 26/11/2026»
+String adminPaidWhen(DateTime? d, {DateTime? now}) {
+  if (d == null) return '';
+  final n = now ?? DateTime.now();
+  final days = DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(d.year, d.month, d.day)).inDays;
+  return switch (days) { 0 => 'hoy', 1 => 'ayer', _ => 'el ${adminDate(d)}' };
+}
+
 /// «hoy 11:26 p. m.», «ayer 9:02 a. m.» o «23/11/2026»
 String adminWhen(DateTime? d, {DateTime? now}) {
   if (d == null) return '—';

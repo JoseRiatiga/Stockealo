@@ -13,6 +13,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../team/data/activity_repository.dart';
 import '../../products/models/product.dart';
+import '../../products/models/product_variant.dart';
 import '../../cash/data/cash_register_repository.dart';
 import '../models/sale.dart';
 import '../models/cart_item.dart';
@@ -25,6 +26,11 @@ import '../../../core/utils/business_clock.dart';
 
 /// Un pedido de la tienda con más de una venta
 typedef TwiceSoldOrder = ({String code, List<List<Sale>> sales});
+
+/// Un cambio de talla (0.18.29): la que volvió, la que se llevó y la diferencia (positiva:
+/// la paga el cliente; negativa: se le devuelve). [handBack] es lo que hay que entregarle a
+/// mano porque su deuda ya no alcanza para descontarlo.
+typedef SaleExchange = ({Sale back, Sale taken, double difference, double handBack});
 
 class SalesRepository {
   static final SalesRepository instance = SalesRepository();
@@ -293,6 +299,9 @@ class SalesRepository {
     /// Pedido o cotización que se vende (0.18.25): queda vendido en el mismo paso que la
     /// venta. Si ya no está por vender, no se guarda nada.
     String? quotationId,
+
+    /// Productos cobrados con un servicio (0.18.29): el trabajo al que pertenecen
+    String? workOrderId,
   }) async {
     final tx = TransferInfo.appliesTo(paymentMethod, paymentSplit) && !(transfer?.isEmpty ?? true) ? transfer : null;
     if (items.isEmpty) {
@@ -496,6 +505,7 @@ class SalesRepository {
           'delivery_status': deliveryStatus,
           'delivery_note': deliveryNote,
           'delivery_fee': li == 0 ? deliveryFee : 0.0,
+          'work_order_id': workOrderId,
           'created_at': now.toIso8601String(),
           'branch_id': branch,
           if (tx != null) ...tx.columns,
@@ -539,6 +549,7 @@ class SalesRepository {
           deliveryStatus: deliveryStatus,
           deliveryNote: deliveryNote,
           deliveryFee: li == 0 ? deliveryFee : 0,
+          workOrderId: workOrderId,
           branchId: branch,
           transferBank: tx?.bank,
           transferRef: tx?.ref,
@@ -1136,7 +1147,7 @@ class SalesRepository {
       paymentMethod: map['payment_method'] as String,
       customerName: map['customer_name'] as String?,
       sellerName: map['seller_name'] as String?,
-      date: DateTime.parse(map['date'] as String),
+      date: BusinessClock.parseWall(map['date'])!,
       isSynced: (map['is_synced'] as int?) == 1,
       // Sin la talla, anular la venta no le devolvía la unidad a la variante
       variantId: map['variant_id'] as String?,
@@ -1145,7 +1156,7 @@ class SalesRepository {
       workOrderId: map['work_order_id'] as String?,
       staffIds: map['staff_ids'] as String?,
       invoiceNumber: map['invoice_number'] as String?,
-      voidedAt: DateTime.tryParse('${map['voided_at'] ?? ''}'),
+      voidedAt: BusinessClock.parseWall(map['voided_at']),
       voidReason: map['void_reason'] as String?,
       voidedBy: map['voided_by'] as String?,
       paymentSplit: map['payment_split'] as String?,
@@ -1155,9 +1166,9 @@ class SalesRepository {
       promotionDiscount: (map['promotion_discount'] as num?)?.toDouble() ?? 0,
       deliveryStatus: map['delivery_status'] as String?,
       deliveryNote: map['delivery_note'] as String?,
-      deliveredAt: DateTime.tryParse('${map['delivered_at'] ?? ''}'),
+      deliveredAt: BusinessClock.parseWall(map['delivered_at']),
       deliveryFee: (map['delivery_fee'] as num?)?.toDouble() ?? 0,
-      paidAt: DateTime.tryParse('${map['paid_at'] ?? ''}'),
+      paidAt: BusinessClock.parseWall(map['paid_at']),
       returnOf: map['return_of'] as String?,
       branchId: map['branch_id'] as String?,
       transferBank: map['transfer_bank'] as String?,
@@ -1165,12 +1176,14 @@ class SalesRepository {
       currentName: map['current_name'] as String?,
       plate: map['order_plate'] as String?,
       returned: (map['returned_quantity'] as num?)?.toInt() ?? 0,
+      exchangeOf: _exchangeNote.firstMatch(map['notes'] as String? ?? '')?.group(1),
     );
   }
 
   /// Cuántas unidades ya se devolvieron de una línea de venta (0.15.0)
-  Future<int> returnedQuantity(String saleId) async {
-    final db = await _dbProvider.database;
+  Future<int> returnedQuantity(String saleId) async => _returnedIn(await _dbProvider.database, saleId);
+
+  static Future<int> _returnedIn(DatabaseExecutor db, String saleId) async {
     final rows = await db.rawQuery(
       'SELECT COALESCE(SUM(-quantity), 0) AS q FROM sales WHERE return_of = ? AND voided_at IS NULL',
       [saleId],
@@ -1237,40 +1250,7 @@ class SalesRepository {
         if (method == PaymentMethod.transfer) 'transfer_bank': line.transferBank,
         'is_synced': 0,
       });
-      if (restock && line.productId.isNotEmpty && line.branchId != null) {
-        // Sede extra: vuelve al stock de la sede de la venta
-        await BranchRepository.addStock(txn,
-            businessId: line.businessId, branchId: line.branchId!, productId: line.productId, variantId: line.variantId, delta: quantity);
-        await txn.insert('stock_movements', {
-          'id': const Uuid().v4(),
-          'business_id': line.businessId,
-          'product_id': line.productId,
-          'type': 'AJUSTE',
-          'quantity': quantity,
-          'resulting_stock': 0,
-          'reason': 'Devolución ${line.invoiceNumber ?? ''}'.trim(),
-          'date': at.toIso8601String(),
-          'branch_id': line.branchId,
-        });
-      } else if (restock && line.productId.isNotEmpty) {
-        await txn.rawUpdate('UPDATE products SET stock = stock + ? WHERE id = ? AND business_id = ?',
-            [quantity, line.productId, line.businessId]);
-        if (line.variantId != null) {
-          await txn.rawUpdate('UPDATE product_variants SET stock = stock + ?, updated_at = ? WHERE id = ?',
-              [quantity, at.toIso8601String(), line.variantId]);
-        }
-        final p = await txn.query('products', columns: ['stock'], where: 'id = ?', whereArgs: [line.productId], limit: 1);
-        await txn.insert('stock_movements', {
-          'id': const Uuid().v4(),
-          'business_id': line.businessId,
-          'product_id': line.productId,
-          'type': 'AJUSTE',
-          'quantity': quantity,
-          'resulting_stock': p.isEmpty ? 0 : p.first['stock'] as int,
-          'reason': 'Devolución ${line.invoiceNumber ?? ''}'.trim(),
-          'date': at.toIso8601String(),
-        });
-      }
+      if (restock) await _moveStock(txn, line, delta: quantity, at: at, reason: 'Devolución ${line.invoiceNumber ?? ''}'.trim());
       // Fiado: lo devuelto baja la deuda (en la sede de la venta, 0.18.12)
       if (method == PaymentMethod.credit && customerId != null) {
         await txn.rawUpdate('UPDATE customers SET debt_balance = MAX(0, debt_balance - ?) WHERE id = ?', [amount, customerId]);
@@ -1301,12 +1281,7 @@ class SalesRepository {
     );
     final cloud = SupabaseService.instance;
     await cloud.insertSaleToCloud({...sale.toMap(), 'customer_id': customerId, 'notes': null});
-    if (restock && line.productId.isNotEmpty && line.branchId != null) {
-      await cloud.adjustBranchStockInCloud(line.branchId!, line.productId, line.variantId, quantity);
-    } else if (restock && line.productId.isNotEmpty) {
-      await cloud.adjustProductStockInCloud(line.productId, quantity);
-      if (line.variantId != null) await cloud.adjustVariantStockInCloud(line.variantId!, quantity);
-    }
+    if (restock) await _moveStockInCloud(line, quantity);
     if (method == PaymentMethod.credit && customerId != null) {
       await cloud.adjustCustomerDebtInCloud(customerId, -amount, branchId: line.branchId);
     }
@@ -1319,6 +1294,325 @@ class SalesRepository {
     );
     DataEvents.instance.salesChanged();
     return sale;
+  }
+
+  /// Suma o resta unidades de una línea en el inventario de su sede y deja el movimiento
+  static Future<void> _moveStock(DatabaseExecutor txn, Sale line,
+      {required int delta, required DateTime at, required String reason, String type = 'AJUSTE'}) async {
+    if (line.productId.isEmpty) return;
+    var resulting = 0;
+    if (line.branchId != null) {
+      // Sede extra: el stock es el de la sede de la venta
+      await BranchRepository.addStock(txn,
+          businessId: line.businessId, branchId: line.branchId!, productId: line.productId, variantId: line.variantId, delta: delta);
+    } else {
+      await txn.rawUpdate('UPDATE products SET stock = stock + ? WHERE id = ? AND business_id = ?', [delta, line.productId, line.businessId]);
+      if (line.variantId != null) {
+        await txn.rawUpdate('UPDATE product_variants SET stock = stock + ?, updated_at = ? WHERE id = ?',
+            [delta, at.toIso8601String(), line.variantId]);
+      }
+      final p = await txn.query('products', columns: ['stock'], where: 'id = ?', whereArgs: [line.productId], limit: 1);
+      if (p.isNotEmpty) resulting = p.first['stock'] as int;
+    }
+    await txn.insert('stock_movements', {
+      'id': const Uuid().v4(),
+      'business_id': line.businessId,
+      'product_id': line.productId,
+      'type': type,
+      'quantity': delta.abs(),
+      'resulting_stock': resulting,
+      'reason': reason,
+      'date': at.toIso8601String(),
+      if (line.branchId != null) 'branch_id': line.branchId,
+    });
+  }
+
+  static Future<void> _moveStockInCloud(Sale line, int delta) async {
+    if (line.productId.isEmpty) return;
+    final cloud = SupabaseService.instance;
+    if (line.branchId != null) {
+      await cloud.adjustBranchStockInCloud(line.branchId!, line.productId, line.variantId, delta);
+      return;
+    }
+    await Future.wait([
+      cloud.adjustProductStockInCloud(line.productId, delta),
+      if (line.variantId != null) cloud.adjustVariantStockInCloud(line.variantId!, delta),
+    ]);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Cambiar por otra talla (0.18.29)
+  // ---------------------------------------------------------------------------
+
+  /// La nota de las dos líneas de un cambio: dice de qué venta salió. Sube a la nube.
+  static String exchangeNote(String invoice) => 'Cambio de la venta $invoice';
+  static final _exchangeNote = RegExp(r'^Cambio de la venta (\S+)$');
+
+  static String _numberOf(Sale sale) => (sale.invoiceNumber ?? '').isEmpty ? sale.id : sale.invoiceNumber!;
+
+  /// Por qué esta línea no se puede cambiar por otra talla; null si se puede
+  String? exchangeBlock(Sale line) {
+    if (line.isVoided || line.isReturn || line.isService) return 'Esa venta no se puede cambiar.';
+    if (line.variantId == null) return 'Este producto no tiene tallas.';
+    if (line.paymentMethod.toUpperCase() == PaymentMethod.mixed) {
+      return 'Una venta de pago mixto no se puede cambiar. Usa «Devolver» y vende la otra talla.';
+    }
+    if (line.deliveryStatus == Sale.toDeliver) return 'Aún no se la has entregado. Usa «Devolver» y vende la otra talla.';
+    final branches = BranchRepository.instance;
+    if (branches.viewAll.value || line.branchId != BranchRepository.active) {
+      return 'Esta venta es de la sede ${branches.nameOf(line.branchId)}. Cámbiate a esa sede para hacer el cambio.';
+    }
+    if (!branches.activeUsable) return 'Esta sede no está disponible para vender. Revisa tu plan en Stockealo Pro.';
+    return null;
+  }
+
+  /// Lo que vale el cambio: lo que pagó por esas unidades y la diferencia, que es solo la
+  /// del valor adicional entre las dos tallas. Así se respeta la promoción o el descuento.
+  static ({double paid, double difference}) exchangeAmounts(Sale line, {ProductVariant? from, required ProductVariant to, required int quantity}) {
+    final paid = _round(line.totalAmount / line.quantity * quantity);
+    // Si la talla que trajo ya no existe no se sabe cuánto valía de más: vale lo mismo
+    final difference = from == null ? 0.0 : _round((to.additionalPrice - from.additionalPrice) * quantity);
+    return (paid: paid, difference: difference < -paid ? -paid : difference);
+  }
+
+  /// La que se llevó en un cambio de esta venta, si sigue vigente (sin anular ni devolver).
+  /// Si esa también se cambió, la última que se llevó.
+  Future<Sale?> liveExchangeOf(Sale sale) async => _liveExchange(await _dbProvider.database, sale);
+
+  static Future<Sale?> _liveExchange(DatabaseExecutor db, Sale sale) async {
+    final rows = await db.rawQuery(
+        'SELECT s.*, r.returned_quantity FROM sales s $_returnedJoin '
+        'WHERE s.business_id = ? AND s.notes = ? AND s.return_of IS NULL AND s.voided_at IS NULL ORDER BY s.date DESC',
+        [sale.businessId, exchangeNote(_numberOf(sale))]);
+    for (final taken in [for (final r in rows) saleFromRow(r)]) {
+      final live = taken.fullyReturned ? await _liveExchange(db, taken) : taken;
+      if (live != null) return live;
+    }
+    return null;
+  }
+
+  /// Las dos líneas del cambio al que pertenece [line] (la que volvió o la que se llevó),
+  /// para su recibo; null si alguna no está en este equipo
+  Future<({Sale back, Sale taken})?> exchangePair(Sale line) async {
+    if (!line.isExchange) return null;
+    final db = await _dbProvider.database;
+    final rows = await db.query('sales',
+        where: 'business_id = ? AND notes = ?', whereArgs: [line.businessId, exchangeNote(line.exchangeOf!)]);
+    // Las dos se guardan con la misma hora: así no se mezclan dos cambios de la misma venta
+    final lines = [for (final r in rows) saleFromRow(r)].where((s) => s.date.isAtSameMomentAs(line.date));
+    final back = lines.where((s) => s.isReturn).firstOrNull;
+    final taken = lines.where((s) => !s.isReturn).firstOrNull;
+    return back == null || taken == null ? null : (back: back, taken: taken);
+  }
+
+  /// Cambia [quantity] unidades de [line] por la talla [to]. Guarda la devolución y la venta
+  /// nueva en la misma operación: o quedan las dos o ninguna. La plata, la deuda y la caja
+  /// solo cambian en la diferencia; si el cliente paga de más, [extraMethod] dice cómo.
+  Future<SaleExchange> exchangeSale(
+    Sale line, {
+    required ProductVariant to,
+    required int quantity,
+    required bool restock,
+    String? reason,
+    String? extraMethod,
+    TransferInfo? extraTransfer,
+    String? authRequestId,
+    DateTime? now,
+  }) async {
+    if (exchangeBlock(line) case final why?) throw StateError(why);
+    if (to.id == line.variantId || to.productId != line.productId) throw StateError('Escoge otra talla del mismo producto.');
+    final db = await _dbProvider.database;
+    await CashRegisterRepository.instance.requireOpen(line.businessId);
+    final at = now ?? appNow();
+    final user = AuthRepository.instance.currentUser;
+    final by = (user?.name ?? '').trim().isNotEmpty ? user!.name!.trim() : (user?.email.split('@').first ?? 'Vendedor');
+    final method = line.paymentMethod.toUpperCase();
+    final isCredit = method == PaymentMethod.credit;
+    final note = exchangeNote(_numberOf(line));
+    final invoice = '#INV-${at.millisecondsSinceEpoch.toString().substring(5)}';
+    final branch = line.branchId;
+
+    late Sale back, taken;
+    late double difference;
+    String? customerId;
+    var debtDelta = 0.0, handBack = 0.0;
+
+    await db.transaction((txn) async {
+      // Todo se lee adentro: dos toques casi a la vez no cambian dos veces lo mismo
+      final original = (await txn.query('sales', where: 'id = ? AND voided_at IS NULL', whereArgs: [line.id], limit: 1)).firstOrNull;
+      if (original == null) throw StateError('Esa venta ya no se puede cambiar.');
+      final left = line.quantity - await _returnedIn(txn, line.id);
+      if (quantity < 1 || quantity > left) throw StateError(left <= 0 ? 'Ya se cambió o se devolvió todo lo de esta venta.' : 'Solo quedan $left por cambiar.');
+      final product = (await txn.query('products', where: 'id = ?', whereArgs: [line.productId], limit: 1)).firstOrNull;
+      final variants = {
+        for (final r in await txn.query('product_variants', where: 'product_id = ?', whereArgs: [line.productId]))
+          r['id'] as String: ProductVariant.fromMap(r),
+      };
+      final target = variants[to.id];
+      if (product == null || target == null) throw StateError('Esa talla ya no está en el inventario.');
+      final available = branch == null
+          ? target.stock
+          : ((await txn.query('branch_stock',
+                      columns: ['stock'], where: 'branch_id = ? AND product_id = ? AND variant_key = ?', whereArgs: [branch, line.productId, to.id]))
+                  .firstOrNull?['stock'] as int? ??
+              0);
+      if (available < quantity) throw StateError(available <= 0 ? 'La ${target.label} está agotada.' : 'De la ${target.label} solo quedan $available.');
+
+      final amounts = exchangeAmounts(line, from: variants[line.variantId], to: target, quantity: quantity);
+      difference = amounts.difference;
+      final paid = amounts.paid;
+      final total = _round(paid + difference);
+      customerId = original['customer_id'] as String?;
+
+      // Con qué queda pagada la nueva: igual que la original y, si paga de más por otro
+      // medio, un pago mixto
+      var takenMethod = method;
+      String? split;
+      if (difference > 0 && !isCredit) {
+        final extra = extraMethod?.toUpperCase();
+        if (extra == null || !PaymentMethod.forMixed.contains(extra)) throw StateError('Escoge cómo paga la diferencia.');
+        if (paid <= 0) {
+          takenMethod = extra;
+        } else if (extra != method) {
+          takenMethod = PaymentMethod.mixed;
+          split = PaymentMethod.encodeSplit({method: paid, extra: difference});
+        }
+      }
+      final bank = method == PaymentMethod.transfer ? line.transferBank : null;
+      final tx = method == PaymentMethod.transfer
+          ? TransferInfo.of(line.transferBank, line.transferRef)
+          : (extraMethod?.toUpperCase() == PaymentMethod.transfer && difference > 0 ? extraTransfer : null);
+
+      // El costo nuevo es el mayor entre el de ese día y el de hoy, como lo pone la nube
+      final costNow = (product['purchase_price'] as num?)?.toDouble() ?? 0;
+      final takenCost = costNow > line.unitCost ? costNow : line.unitCost;
+      back = Sale(
+        id: const Uuid().v4(),
+        businessId: line.businessId,
+        productId: line.productId,
+        productName: line.productName,
+        productPhotoPath: line.productPhotoPath,
+        quantity: -quantity,
+        unitPrice: line.unitPrice,
+        unitCost: line.unitCost,
+        totalAmount: -paid,
+        netProfit: -(paid - _round(line.unitCost * quantity)),
+        paymentMethod: method,
+        customerName: line.customerName,
+        sellerName: by,
+        date: at,
+        variantId: line.variantId,
+        variantName: line.variantName,
+        invoiceNumber: line.invoiceNumber,
+        returnOf: line.id,
+        branchId: branch,
+        transferBank: bank,
+        exchangeOf: _numberOf(line),
+      );
+      taken = Sale(
+        id: const Uuid().v4(),
+        businessId: line.businessId,
+        productId: line.productId,
+        productName: '${product['name']} (${target.label})',
+        productPhotoPath: line.productPhotoPath,
+        quantity: quantity,
+        unitPrice: total / quantity,
+        unitCost: takenCost,
+        totalAmount: total,
+        netProfit: total - _round(takenCost * quantity),
+        paymentMethod: takenMethod,
+        paymentSplit: split,
+        customerName: line.customerName,
+        sellerName: by,
+        date: at,
+        variantId: target.id,
+        variantName: target.label,
+        invoiceNumber: invoice,
+        branchId: branch,
+        transferBank: tx?.bank,
+        transferRef: tx?.ref,
+        exchangeOf: _numberOf(line),
+      );
+      for (final s in [back, taken]) {
+        await txn.insert('sales', {
+          'id': s.id,
+          'business_id': s.businessId,
+          'product_id': s.productId,
+          'product_name': s.productName,
+          'product_photo_path': s.productPhotoPath,
+          'quantity': s.quantity,
+          'customer_id': customerId,
+          'customer_name': s.customerName,
+          'seller_name': by,
+          'date': at.toIso8601String(),
+          'total': s.totalAmount,
+          'total_cost': s.totalAmount - s.netProfit,
+          'net_profit': s.netProfit,
+          'payment_method': s.paymentMethod,
+          // Un fiado sigue pendiente en la venta original: aquí se contaría dos veces
+          'payment_status': 'PAGADO',
+          'payment_split': s.paymentSplit,
+          'notes': note,
+          'invoice_number': s.invoiceNumber,
+          'variant_id': s.variantId,
+          'variant_name': s.variantName,
+          'return_of': s.returnOf,
+          'created_at': at.toIso8601String(),
+          'branch_id': branch,
+          'transfer_bank': s.transferBank,
+          'transfer_ref': s.transferRef,
+          'is_synced': 0,
+        });
+      }
+      final from = line.variantName ?? '';
+      if (restock) await _moveStock(txn, back, delta: quantity, at: at, reason: 'Cambio: volvió la $from');
+      await _moveStock(txn, taken, delta: -quantity, at: at, reason: 'Cambio: se llevó la ${target.label}', type: 'SALIDA_VENTA');
+
+      // Fiado: la deuda cambia solo en la diferencia y no baja de cero
+      if (isCredit && customerId != null && difference != 0) {
+        final owes = ((await txn.query('customers', columns: ['debt_balance'], where: 'id = ?', whereArgs: [customerId], limit: 1))
+                    .firstOrNull?['debt_balance'] as num?)
+                ?.toDouble() ??
+            0;
+        final extras = {
+          for (final r in await txn.query('customer_branch_debts', where: 'customer_id = ? AND balance > 0', whereArgs: [customerId]))
+            r['branch_id'] as String: (r['balance'] as num).toDouble(),
+        };
+        final here = BranchDebts.inBranch(BranchDebts.split(owes, extras), branch);
+        debtDelta = difference < -here ? -here : difference;
+        handBack = _round(debtDelta - difference);
+        await txn.rawUpdate('UPDATE customers SET debt_balance = MAX(0, debt_balance + ?) WHERE id = ?', [debtDelta, customerId]);
+        await BranchDebts.add(txn, businessId: line.businessId, customerId: customerId!, branchId: branch, delta: debtDelta);
+      }
+    });
+
+    final cloud = SupabaseService.instance;
+    // Todos los pasos se anotan de una, en este orden: si se esperara a que suba uno para
+    // anotar el siguiente, al cerrar la app a mitad quedaría la venta sin su inventario
+    await Future.wait([
+      for (final s in [back, taken])
+        cloud.insertSaleToCloud({
+          ...s.toMap(),
+          'customer_id': customerId,
+          'notes': note,
+          if (authRequestId != null && !s.isReturn) 'auth_request_id': authRequestId,
+        }),
+      if (restock) _moveStockInCloud(back, quantity),
+      _moveStockInCloud(taken, -quantity),
+      if (debtDelta != 0) cloud.adjustCustomerDebtInCloud(customerId!, debtDelta, authRequestId: authRequestId, branchId: branch),
+    ]);
+
+    final why = (reason ?? '').trim();
+    ActivityRepository.instance.log(
+      businessId: line.businessId,
+      action: ActivityAction.saleCancel,
+      summary: 'Cambió $quantity × ${line.productName} por ${taken.productName}'
+          '${difference == 0 ? '' : difference > 0 ? ' y cobró ${CurrencyFormatter.format(difference)}' : ' y devolvió ${CurrencyFormatter.format(-difference)}'}'
+          '${restock ? '' : ' (la que trajo no volvió al inventario)'}${why.isEmpty ? '' : ' ($why)'}',
+      data: {'sale_id': line.id, 'return_id': back.id, 'new_sale_id': taken.id},
+    );
+    DataEvents.instance.salesChanged();
+    return (back: back, taken: taken, difference: difference, handBack: handBack);
   }
 
   /// Medios por los que se puede devolver una línea: el suyo, o los del pago mixto
@@ -1477,6 +1771,11 @@ class SalesRepository {
         whereArgs: invoice == null ? [sale.id, sale.id, sale.businessId] : [invoice, sale.businessId],
       );
       if (rows.isEmpty) return;
+      // Con un cambio vigente no se anula la vieja (0.18.29): la caja de hoy esperaría una
+      // plata que entró otro día. Se anula o se devuelve la que se llevó
+      if (await _liveExchange(txn, sale) != null) {
+        throw StateError('Esta venta tiene un cambio. Para devolver la plata, hazlo desde la que se llevó.');
+      }
       lines = [for (final r in rows) saleFromRow(r)];
 
       // Se suma todo el comprobante antes de tocar nada (0.16.6, hallazgo 63): una

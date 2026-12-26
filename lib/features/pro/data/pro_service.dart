@@ -74,12 +74,15 @@ String proKindLabel(String? kind) => switch (kind) {
 String proPeriodLabel(String? period) => switch (period) {
       'week' => 'Semanal',
       'month' => 'Mensual',
+      'quarter' => '3 meses',
       'year' => 'Anual',
       _ => 'Permanente',
     };
 
 /// «Pro · Mensual»: el plan y su periodo
-String proPlanName(String? kind, String? period) => '${proKindLabel(kind)} · ${proPeriodLabel(period)}';
+/// ('other': un plan dado por otra duración, se nombra solo)
+String proPlanName(String? kind, String? period) =>
+    period == 'other' ? proKindLabel(kind) : '${proKindLabel(kind)} · ${proPeriodLabel(period)}';
 
 /// El nombre legible de un id de plan («business_month_cop» → «Pro · Mensual»)
 String proPlanIdLabel(String? planId) {

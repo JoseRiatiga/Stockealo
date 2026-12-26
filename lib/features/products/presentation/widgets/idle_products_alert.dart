@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/utils/business_clock.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/stat_card.dart';
@@ -45,7 +46,7 @@ abstract final class IdleProducts {
           name: r['name'] as String? ?? 'Producto',
           stock: (r['stock'] as num?)?.toInt() ?? 0,
           cost: (r['cost'] as num?)?.toDouble() ?? 0,
-          lastSale: DateTime.tryParse('${r['last_sale'] ?? ''}'),
+          lastSale: BusinessClock.parseWall(r['last_sale']),
         ),
     ]..sort((a, b) => b.value.compareTo(a.value));
     return list;

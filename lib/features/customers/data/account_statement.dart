@@ -57,13 +57,13 @@ class AccountStatement {
     final raw = <StatementEntry>[
       for (final s in fiadoSales)
         StatementEntry(
-          date: DateTime.tryParse(s['date'] as String? ?? '') ?? appNow(),
+          date: BusinessClock.parseWall(s['date']) ?? appNow(),
           description: _saleDescription(s),
           charge: (s['total'] as num?)?.toDouble() ?? 0,
         ),
       for (final p in payments)
         StatementEntry(
-          date: DateTime.tryParse(p['date'] as String? ?? '') ?? appNow(),
+          date: BusinessClock.parseWall(p['date']) ?? appNow(),
           description: _paymentDescription(p),
           payment: (p['amount'] as num?)?.toDouble() ?? 0,
         ),

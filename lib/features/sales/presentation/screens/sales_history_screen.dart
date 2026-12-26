@@ -1,4 +1,6 @@
 import '../widgets/sales_summary_card.dart';
+import '../widgets/exchange_sheet.dart';
+import '../widgets/return_pieces.dart';
 import '../widgets/void_sale.dart';
 import '../../../../core/design/app_date_range_picker.dart';
 import '../widgets/quotations_list_modal.dart';
@@ -253,29 +255,9 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(child: Text('¿Cuántas?', style: AppText.body(ctx, weight: FontWeight.w600))),
-                  IconButton.outlined(
-                    tooltip: 'Una menos',
-                    onPressed: qty > 1 ? () => setLocal(() => qty--) : null,
-                    icon: const Icon(Icons.remove_outlined, size: 18),
-                  ),
-                  SizedBox(width: 36, child: Text('$qty', textAlign: TextAlign.center, style: AppText.title(ctx))),
-                  IconButton.outlined(
-                    tooltip: 'Una más',
-                    onPressed: qty < left ? () => setLocal(() => qty++) : null,
-                    icon: const Icon(Icons.add_outlined, size: 18),
-                  ),
-                ],
-              ),
+              ReturnQuantity(label: '¿Cuántas?', value: qty, max: left, onChanged: (v) => setLocal(() => qty = v)),
               const SizedBox(height: AppSpace.md),
-              FilterTabs<bool>(
-                wrap: true,
-                options: const {true: 'Vuelve al inventario', false: 'Llegó dañado'},
-                value: restock,
-                onChanged: (v) => setLocal(() => restock = v),
-              ),
+              RestockTabs(value: restock, onChanged: (v) => setLocal(() => restock = v)),
               const SizedBox(height: AppSpace.md),
               if (refundOptions.length > 1) ...[
                 Text('Se pagó en pago mixto. ¿Cómo le devuelves la plata?', style: AppText.body(ctx, weight: FontWeight.w600)),
@@ -318,8 +300,27 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
   }
 
   Future<void> _cancelSale(Sale sale) async {
-    if (await VoidSale.run(context, sale) && mounted) await _loadSales();
+    final done = await VoidSale.run(context, sale, onExchange: (taken) => _lineCard(taken).showDetail(context));
+    if (done && mounted) await _loadSales();
   }
+
+  /// Cambiar por otra talla en un solo paso (0.18.29)
+  Future<void> _exchangeSale(Sale sale) async {
+    if (await ExchangeSale.run(context, sale) && mounted) await _loadSales();
+  }
+
+  /// La venta original de una devolución o de un cambio
+  Sale? _originOf(Sale sale) {
+    final back = sale.isReturn ? sale : _otherOf(sale);
+    return back == null ? null : _sales.where((s) => s.id == back.returnOf).firstOrNull;
+  }
+
+  /// En un cambio, la otra fila: se guardan juntas, con la misma hora
+  Sale? _otherOf(Sale sale) => !sale.isExchange
+      ? null
+      : _sales
+          .where((s) => s.exchangeOf == sale.exchangeOf && s.isReturn != sale.isReturn && s.date.isAtSameMomentAs(sale.date))
+          .firstOrNull;
 
   Future<void> _pickCustomDateRange() async {
     final now = appNow();
@@ -546,8 +547,10 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
         // restaba una unidad que nunca entró. Se anula junto con su venta.
         onCancel: canCancelSale && !sale.isReturn ? () => _cancelSale(sale) : null,
         onReturn: Permissions.can(_effectiveRole, Perm.refund) ? () => _returnSale(sale) : null,
+        onExchange: Permissions.can(_effectiveRole, Perm.refund) ? () => _exchangeSale(sale) : null,
         pendingUpload: _pendingIds.contains(sale.id),
-        origin: sale.isReturn ? _sales.where((s) => s.id == sale.returnOf).firstOrNull : null,
+        origin: _originOf(sale),
+        exchangedFor: _otherOf(sale),
       );
 
   /// Lee el código de barras de un tiquete (su número) y abre esa venta
@@ -560,7 +563,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
       AppToast.showWarning(context, 'No hay ninguna venta con el número $clean.');
       return;
     }
-    await DigitalTicketModal.show(context, salesList: match);
+    final first = match.where((s) => !s.isReturn).firstOrNull ?? match.first;
+    await DigitalTicketModal.open(context, first, lines: match);
   }
 
   void _clearFilters() {

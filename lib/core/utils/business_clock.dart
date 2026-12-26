@@ -77,6 +77,14 @@ class BusinessClock {
     return wallAt(instant, location);
   }
 
+  /// La hora del reloj guardada en una fila: «17:04», o «17:04+00:00» si bajó de la nube.
+  /// Es la misma hora en los dos casos; nunca se convierte con `toLocal()` (0.18.29)
+  static DateTime? parseWall(Object? v) {
+    final d = DateTime.tryParse('${v ?? ''}');
+    if (d == null || !d.isUtc) return d;
+    return DateTime(d.year, d.month, d.day, d.hour, d.minute, d.second, d.millisecond, d.microsecond);
+  }
+
   /// Una hora del reloj del negocio como la guarda la nube: los mismos números
   /// escritos como UTC («17:04+00» = las 5:04 p. m. en el negocio). Para enviar
   /// rangos de fechas a la nube.

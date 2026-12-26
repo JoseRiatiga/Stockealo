@@ -8,6 +8,7 @@ import '../core/utils/currency_formatter.dart';
 import '../core/widgets/app_toast.dart';
 import '../features/pro/data/pro_admin_service.dart';
 import '../features/pro/data/pro_service.dart' show proKindLabel, proPlanIdLabel;
+import 'admin_payment_sheets.dart';
 import 'admin_widgets.dart';
 
 /// Ficha de soporte de una cuenta: sus datos, sus negocios, su Pro, los códigos que
@@ -185,55 +186,13 @@ class _AdminUserDetailDialogState extends State<AdminUserDetailDialog> {
     }
   }
 
-  /// Dar Pro (prueba del 24 nov): antes siempre daba Pro normal, y a un negocio con Pro
-  /// Servicios le creaba un Pro aparte que no le sumaba nada. Ahora se elige el plan
-  /// (por defecto el que tiene) y se dice claro que es un periodo desde hoy, no que se suma.
+  /// Dar Pro: la misma ventana de Suscripciones, con el negocio ya escogido (0.18.29)
   Future<void> _giveProTo(AdminUserBusiness b) async {
-    final kind = await adminChoose<String>(
+    final given = await GiveProForm.show(
       context,
-      title: 'Dar Pro',
-      subtitle: b.name,
-      icon: Icons.workspace_premium_outlined,
-      info: Text(
-        b.pro
-            ? 'Hoy tiene ${b.planLabel}${b.proUntil == null ? '' : ' hasta el ${adminDate(b.proUntil)}'}. '
-                'Lo que des empieza hoy y corre aparte; no se suma al final del plan actual.'
-            : 'Hoy no tiene Pro.',
-        style: AppText.small(context, color: context.colors.inkMuted),
-      ),
-      options: [
-        if (b.services) ...const [
-          AdminChoice('services', 'Pro Servicios', detail: 'El plan que tiene ahora'),
-          AdminChoice('business', 'Pro', detail: 'Sin el módulo de Servicios'),
-        ] else ...const [
-          AdminChoice('business', 'Pro', detail: 'Inventario, ventas y tienda'),
-          AdminChoice('services', 'Pro Servicios', detail: 'Pro más el módulo de Servicios y 2 sedes'),
-        ],
-      ],
+      business: AdminBusiness(id: b.id, name: b.name, ownerEmail: _detail?.email, pro: b.pro),
     );
-    if (kind == null || !mounted) return;
-    final days = await adminChoose<int>(
-      context,
-      title: kind == 'services' ? 'Pro Servicios por…' : 'Pro por…',
-      subtitle: b.name,
-      icon: Icons.schedule_outlined,
-      // Sin permanente (0.17.0): lo más largo es 1 año
-      options: const [
-        AdminChoice(7, '1 semana'),
-        AdminChoice(30, '1 mes'),
-        AdminChoice(90, '3 meses'),
-        AdminChoice(365, '1 año'),
-      ],
-    );
-    if (days == null || !mounted) return;
-    try {
-      await ProAdminService.instance.grantPro(b.id, days, kind: kind);
-      if (!mounted) return;
-      AppToast.show(context, message: '${b.name} ahora tiene ${kind == 'services' ? 'Pro Servicios' : 'Pro'}', type: ToastType.success);
-      _load();
-    } catch (e) {
-      if (mounted) AppToast.show(context, message: '$e', type: ToastType.error);
-    }
+    if (given && mounted) _load();
   }
 
   @override
@@ -449,7 +408,13 @@ class _AdminUserDetailDialogState extends State<AdminUserDetailDialog> {
       final start = date(s['starts_at']) ?? DateTime(2000);
       final end = date(s['ends_at']);
       final active = s['active'] == true;
-      final how = switch (s['source']) { 'manual' => 'a mano', 'code' => 'con código', _ => 'pagado' };
+      final how = switch (s['source']) {
+        'manual' || 'code' when s['manual_paid'] == true => 'pagado por fuera',
+        'manual' when s['gift'] == true => 'de regalo',
+        'manual' => 'a mano',
+        'code' => 'con código',
+        _ => 'pagado',
+      };
       items.add((
         start,
         AdminTimelineRow(
@@ -471,14 +436,15 @@ class _AdminUserDetailDialogState extends State<AdminUserDetailDialog> {
       ));
     }
     for (final p in d.payments) {
-      final at = date(p['created_at']);
+      final manual = p['source'] == 'manual';
+      final at = (manual ? date(p['paid_on']) : null) ?? date(p['created_at']);
       final state = adminPaymentState('${p['status']}', at, now: now);
       final amount = CurrencyFormatter.formatIn(((p['amount_in_cents'] as num?) ?? 0) / 100, '${p['currency'] ?? 'COP'}');
       items.add((
         at ?? DateTime(2000),
         AdminTimelineRow(
           tone: state.tone,
-          text: 'Pago $amount · ${proPlanIdLabel(p['plan_id'] as String?)} · ${state.label.toLowerCase()}',
+          text: 'Pago $amount${manual ? ' por fuera' : ''} · ${proPlanIdLabel(p['plan_id'] as String?)} · ${state.label.toLowerCase()}',
           trailing: adminDate(at),
         ),
       ));

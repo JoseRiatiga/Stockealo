@@ -106,6 +106,9 @@ class SaleDocument {
   /// Renglones antes de las líneas (cierre de caja: base, ventas en efectivo…)
   final List<TicketRow> before;
 
+  /// Renglones de arriba, después del cliente (la placa de un servicio, 0.18.29)
+  final List<TicketRow> header;
+
   /// La sede, solo si el negocio tiene sedes (0.18.1)
   final TicketBranch? branch;
 
@@ -128,6 +131,7 @@ class SaleDocument {
     this.stamp,
     this.after = const [],
     this.before = const [],
+    this.header = const [],
     this.branch,
   });
 
@@ -157,9 +161,12 @@ class SaleDocument {
     if (stamp != null) b.writeln('*${stamp!.label}*${stamp!.detail == null ? '' : ' · ${stamp!.detail}'}');
     if (validUntil != null) b.writeln('Válida hasta el ${day.format(validUntil!)}');
     if (customerName?.isNotEmpty == true) b.writeln('$customerLabel: $customerName');
+    for (final r in header) {
+      b.writeln('${r.label}: ${r.value}');
+    }
     b.writeln('--------------------------------');
     for (final r in before) {
-      b.writeln('${r.label}: ${r.value}');
+      b.writeln(r.value.isEmpty ? r.label : '${r.label}: ${r.value}');
     }
     for (final l in lines) {
       b.writeln('• ${l.quantity} x ${l.name}  ${money(l.total)}');
@@ -231,6 +238,8 @@ class TicketPaper extends StatelessWidget {
       // Un precio nunca se parte (0.18.21, hallazgo 68): si el valor es plata, la
       // que se acomoda en dos renglones es la etiqueta
       final amount = _isAmount(b);
+      // Un renglón sin valor usa todo el ancho (0.18.29)
+      if (b.isEmpty) return Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(a, style: style));
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
@@ -318,6 +327,7 @@ class TicketPaper extends StatelessWidget {
                   if (time != null) pair('HORA', time),
                   if (doc.validUntil != null) pair('VÁLIDA HASTA', DateFormat('dd MMM yyyy', 'es_CO').format(doc.validUntil!).toUpperCase()),
                   if (doc.customerName?.isNotEmpty == true) pair(doc.customerLabel.toUpperCase(), doc.customerName!),
+                  for (final r in doc.header) pair(r.label.toUpperCase(), r.value, bold: r.bold),
                   if (doc.sellerName?.isNotEmpty == true) pair('ATENDIÓ', doc.sellerName!),
                   const _Dashes(),
                   for (final r in doc.before) pair(r.label, r.value, bold: r.bold),

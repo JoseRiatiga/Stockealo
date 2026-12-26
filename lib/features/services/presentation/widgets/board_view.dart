@@ -12,6 +12,8 @@ import '../../data/service_board.dart';
 import '../../data/services_repository.dart';
 import '../../models/phase_messages.dart';
 import '../../models/service_models.dart';
+import '../../../sales/data/sales_repository.dart';
+import 'service_receipt.dart';
 import 'checkout_sheet.dart';
 import 'receive_sheet.dart';
 import 'service_picker_sheet.dart';
@@ -355,9 +357,13 @@ actions: [
     );
     if (paid == true) {
       await _load();
-      if (mounted) AppToast.showSuccess(context, 'Cobrado. ${order.title} se entregó.');
+      // Sale el recibo; desde ahí se le escribe al cliente (0.18.29)
       final delivered = await _repo.getOrder(order.id);
-      if (delivered != null) await _offerPhase(delivered, MessagePhase.delivered);
+      final sale = delivered == null || delivered.saleIds.isEmpty ? null : await SalesRepository.instance.getSaleById(delivered.saleIds.first);
+      final receipt = sale == null ? null : await ServiceReceipt.of(sale);
+      if (!mounted) return;
+      if (receipt == null) return AppToast.showSuccess(context, 'Cobrado. ${order.title} se entregó.');
+      await receipt.show(context, justPaid: true);
     }
   }
 

@@ -332,9 +332,10 @@ class ProService {
     try {
       final data = await client.rpc('pro_status', params: {'p_business_id': businessId});
       final result = _fromMap(Map<String, dynamic>.from(data as Map));
-      if (_statusBusinessId == businessId) status.value = result;
-      // Se recuerda por negocio: avisa cuándo vence y pausa los recordatorios sin Pro (0.15.0)
+      // Se recuerda por negocio: avisa cuándo vence y pausa los recordatorios sin Pro (0.15.0).
+      // Antes de avisar, para que quien escucha ya lea lo nuevo (la caja semanal, 0.18.28)
       await _remember(businessId, result);
+      if (_statusBusinessId == businessId) status.value = result;
       return result;
     } catch (e) {
       // Todavía no es miembro en la nube (el negocio sigue subiendo): sin Pro por ahora

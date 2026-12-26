@@ -1,3 +1,4 @@
+import '../app_version.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -43,8 +44,10 @@ class UpdateService {
   static const String releasesUrl =
       'https://api.github.com/repos/$repoOwner/$repoName/releases/latest';
 
-  /// Obtiene la versión actual instalada de la aplicación (ej: 1.0.0)
+  /// La versión que está abierta. En la web, PackageInfo dice la publicada, no la que está
+  /// corriendo (0.18.28)
   Future<String> getCurrentVersion() async {
+    if (kIsWeb) return kAppVersion;
     try {
       final info = await PackageInfo.fromPlatform();
       return info.version;

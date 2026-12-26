@@ -259,23 +259,26 @@ class SellCart extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// «Guardar para después»: la cuenta pasa a En espera y Vender queda libre
-  void hold() {
-    if (lines.isEmpty || practice) return;
+  /// «Guardar para después»: la cuenta pasa a En espera y Vender queda libre. Termina
+  /// cuando ya quedó guardada (0.18.28): antes de recargar la web hay que esperarla.
+  /// Falso si no se pudo guardar.
+  Future<bool> hold() async {
+    if (lines.isEmpty || practice) return true;
     held.add(HeldSale(lines: List.of(lines), discount: discount, customer: customer, at: appNow()));
     lines.clear();
     discount = 0;
     customer = '';
-    _saveHeld();
+    final saving = _saveHeld();
     notifyListeners();
+    return saving;
   }
 
   static String _key(String businessId) => 'held_sales_$businessId';
 
   /// Guarda las ventas en espera en el celular: no se pierden al cerrar la app (0.15.0)
-  void _saveHeld() {
+  Future<bool> _saveHeld() async {
     final b = businessId;
-    if (b == null) return;
+    if (b == null) return false;
     final data = [
       for (final h in held)
         {
@@ -297,9 +300,13 @@ class SellCart extends ChangeNotifier {
           ],
         },
     ];
-    AppDatabase.instance.setSetting(_key(b), data.isEmpty ? null : jsonEncode(data)).catchError((Object e) {
+    try {
+      await AppDatabase.instance.setSetting(_key(b), data.isEmpty ? null : jsonEncode(data));
+      return true;
+    } catch (e) {
       debugPrint('Ventas en espera sin guardar: $e');
-    });
+      return false;
+    }
   }
 
   /// Carga las ventas en espera guardadas del negocio. Un producto que ya no existe se

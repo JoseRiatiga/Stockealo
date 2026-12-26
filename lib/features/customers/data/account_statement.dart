@@ -1,14 +1,12 @@
-import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:share_plus/share_plus.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/currency_formatter.dart';
+import '../../../core/utils/share_pdf.dart';
 import '../../business/models/business.dart';
 import '../../reports/data/catalog_pdf_service.dart';
 import '../models/customer.dart';
@@ -318,17 +316,9 @@ class AccountStatementService {
   /// Arma el PDF y abre el menú de compartir (WhatsApp, correo…) con un mensaje listo
   Future<void> share({required Business business, required Customer customer}) async {
     final pdf = await generatePdf(business: business, customer: customer);
-    final XFile xfile;
-    if (kIsWeb) {
-      // En la web no hay carpetas: se comparte (o se descarga) desde la memoria
-      xfile = XFile.fromData(pdf.bytes, name: pdf.fileName, mimeType: 'application/pdf');
-    } else {
-      final file = File('${(await getTemporaryDirectory()).path}/${pdf.fileName}');
-      await file.writeAsBytes(pdf.bytes, flush: true);
-      xfile = XFile(file.path, name: pdf.fileName, mimeType: 'application/pdf');
-    }
-    await Share.shareXFiles(
-      [xfile],
+    await sharePdf(
+      pdf.bytes,
+      fileName: pdf.fileName,
       subject: 'Estado de cuenta · ${business.name}',
       text: shareMessage(
         customerName: customer.name,

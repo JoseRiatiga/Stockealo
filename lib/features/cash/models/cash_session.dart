@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../../../core/utils/business_clock.dart';
 import '../../sales/models/payment_method.dart';
 import '../../sales/models/transfer_info.dart';
 
@@ -44,10 +45,17 @@ class CashSession {
   double? get difference =>
       (countedAmount != null && expectedAmount != null) ? countedAmount! - expectedAmount! : null;
 
-  /// Días de calendario que lleva abierta (0 = se abrió hoy)
+  /// El día de la caja empieza a las 5 a. m. (0.18.28): quien vende hasta tarde no se
+  /// frena a medianoche
+  static const dayStartsAt = 5;
+
+  /// El día de caja al que pertenece una hora: a las 2 a. m. todavía es el día anterior
+  static DateTime dayOf(DateTime d) => d.hour < dayStartsAt ? DateTime(d.year, d.month, d.day - 1) : DateTime(d.year, d.month, d.day);
+
+  /// Días de caja que lleva abierta (0 = se abrió hoy)
   int daysOpen([DateTime? now]) {
-    final n = now ?? DateTime.now();
-    return DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(openedAt.year, openedAt.month, openedAt.day)).inDays;
+    final n = dayOf(now ?? appNow()), o = dayOf(openedAt);
+    return DateTime.utc(n.year, n.month, n.day).difference(DateTime.utc(o.year, o.month, o.day)).inDays;
   }
 
   /// Ya tocaba cerrarla: con caja diaria ([closeDays] 1), desde el día siguiente; con
@@ -330,6 +338,30 @@ class CashSummary {
   double get expected =>
       openingAmount + cashSales + cashPayments + tipsIn - tipsOut + entries - exits - cashPurchases;
 
+  /// Lo guardado al cerrar ([toJson]); lo que un cierre viejo no traía queda en 0
+  factory CashSummary.fromJson(Map<String, dynamic> m) {
+    double n(String key) => (m[key] as num?)?.toDouble() ?? 0;
+    Map<String, double> map(String key) =>
+        m[key] is Map ? {for (final e in (m[key] as Map).entries) if (e.value is num) '${e.key}': (e.value as num).toDouble()} : const {};
+    return CashSummary(
+      openingAmount: n('opening'),
+      cashSales: n('cash_sales'),
+      cashSalesCount: n('cash_sales_count').toInt(),
+      cashPayments: n('cash_payments'),
+      tipsIn: n('tips_in'),
+      tipsOut: n('tips_out'),
+      tipsByMethod: map('tips_by_method'),
+      returns: n('returns'),
+      cashReturns: n('cash_returns'),
+      entries: n('entries'),
+      exits: n('exits'),
+      cashPurchases: n('cash_purchases'),
+      byMethod: map('by_method'),
+      byBank: map('by_bank'),
+      deliveryFees: map('delivery_fees'),
+    );
+  }
+
   Map<String, dynamic> toJson() => {
         'opening': openingAmount,
         'cash_sales': cashSales,
@@ -344,6 +376,8 @@ class CashSummary {
         'exits': exits,
         'cash_purchases': cashPurchases,
         'by_method': byMethod,
+        // Por banco (0.18.28), para el resumen de la semana
+        if (byBank.isNotEmpty) 'by_bank': byBank,
         if (deliveryFees.isNotEmpty) 'delivery_fees': deliveryFees,
         'expected': expected,
       };

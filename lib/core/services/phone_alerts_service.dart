@@ -18,6 +18,7 @@ import '../database/app_database.dart';
 import '../utils/currency_formatter.dart';
 import 'data_events.dart';
 import '../../features/pro/data/pro_service.dart';
+import '../../features/cash/data/cash_days.dart';
 import '../../features/cash/data/cash_register_repository.dart';
 import '../../features/cash/models/cash_session.dart';
 import '../../features/reports/data/daily_close.dart';
@@ -329,7 +330,8 @@ class PhoneAlertsService {
   static DateTime cashReminderAt(CashSession open, DateTime now, int hour, {int closeDays = 1}) {
     var when = DateTime(now.year, now.month, now.day, hour);
     if (closeDays > 1) {
-      final due = DateTime(open.openedAt.year, open.openedAt.month, open.openedAt.day + closeDays, hour);
+      final day = CashSession.dayOf(open.openedAt);
+      final due = DateTime(day.year, day.month, day.day + closeDays, hour);
       if (due.isAfter(when)) when = due;
     }
     if (!when.isAfter(now)) when = when.add(const Duration(days: 1));
@@ -346,11 +348,12 @@ class PhoneAlertsService {
       final open = await CashRegisterRepository.instance.getOpenSession(business.id, anyBranch: true);
       if (open == null) return;
       final at = now ?? DateTime.now();
-      final when = cashReminderAt(open, at, await cashHour(), closeDays: business.cashCloseDays);
+      final closeDays = await CashDays.of(business.id, session: open);
+      final when = cashReminderAt(open, at, await cashHour(), closeDays: closeDays);
       await _plugin.zonedSchedule(
         _cashId,
         'Cierra la caja · ${business.name}',
-        business.cashCloseDays == 7
+        closeDays == 7
             ? 'La caja sigue abierta. Ciérrala para cuadrar la semana.'
             : 'La caja sigue abierta. Ciérrala para cuadrar el día.',
         tz.TZDateTime.from(when.toUtc(), tz.UTC),

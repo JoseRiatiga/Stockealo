@@ -29,11 +29,13 @@ const proBenefits = [
   (Icons.sell_outlined, 'Precio por mayor', 'Desde cierta cantidad, un precio más bajo; Vender y la tienda lo aplican solos.'),
   (Icons.flag_outlined, 'Metas por persona', 'Metas de ventas de cada persona del equipo, con su historial.'),
   (Icons.local_offer_outlined, 'Cupones de la tienda', 'Varios cupones activos a la vez para tus clientes.'),
+  // 0.18.28
+  (Icons.point_of_sale_outlined, 'Caja semanal', 'Una sola caja abierta hasta 7 días y el resumen de la semana para WhatsApp o PDF.'),
 ];
 
 /// Lo que ya trae el plan gratis (0.17.0: comparación de los tres planes)
 const freeBenefits = [
-  'Inventario, Vender y Caja',
+  'Inventario, Vender y caja diaria',
   'Fiados y abonos',
   'Reportes y Excel',
   'Contar inventario',

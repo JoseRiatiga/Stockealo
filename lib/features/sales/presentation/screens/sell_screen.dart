@@ -463,7 +463,7 @@ class _SellScreenState extends State<SellScreen> {
       if (!ok || !mounted) return;
     }
     // Caja obligatoria si el negocio la usa
-    if (!await CashGate.ensureOpen(context, business: widget.business, userName: _userName)) return;
+    if (!await CashGate.ensureOpen(context, business: widget.business, userName: _userName, pending: total)) return;
     if (!mounted) return;
 
     setState(() => _saving = true);

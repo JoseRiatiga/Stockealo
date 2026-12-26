@@ -1,3 +1,4 @@
+import '../app_version.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -124,7 +125,10 @@ class MaintenanceService {
     try {
       final info = await PackageInfo.fromPlatform();
       final platform = kIsWeb ? 'web' : defaultTargetPlatform.name.toLowerCase();
-      final version = info.buildNumber.isEmpty ? info.version : '${info.version}+${info.buildNumber}';
+      // En la web, la que está abierta de verdad (0.18.28)
+      final version = kIsWeb
+          ? '$kAppVersion+$kAppBuildNumber'
+          : info.buildNumber.isEmpty ? info.version : '${info.version}+${info.buildNumber}';
       await client.rpc('report_app_version', params: {'p_platform': platform, 'p_version': version});
     } catch (_) {
       _versionReported = false; // se reintenta en la próxima consulta

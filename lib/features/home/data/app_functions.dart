@@ -63,6 +63,8 @@ const kAppFunctions = <AppFunction>[
       keywords: ['caja', 'arqueo', 'efectivo', 'cierre', 'base', 'turno', 'abrir caja']),
   AppFunction(id: 'close_cash', title: 'Cerrar caja', where: 'Caja › Cerrar caja', tab: 7, icon: Icons.lock_clock_outlined,
       keywords: ['cerrar caja', 'cierre', 'cuadre', 'cuadrar', 'arqueo', 'fin del dia', 'caja']),
+  AppFunction(id: 'cash_week', title: 'Resumen de la semana', where: 'Caja › Resumen de la semana', tab: 7, icon: Icons.bar_chart_outlined,
+      keywords: ['resumen', 'semana', 'semanal', 'caja', 'cierres', 'contador', 'pdf'], perm: Perm.cashExpected),
   AppFunction(id: 'cash_in', title: 'Entrada de dinero', where: 'Caja › Entrada', tab: 7, icon: Icons.south_west_outlined,
       keywords: ['entrada', 'ingreso', 'meter plata', 'dinero', 'plata', 'caja', 'sencillo'], perm: Perm.cashMoves),
   AppFunction(id: 'cash_out', title: 'Salida de dinero', where: 'Caja › Salida', tab: 7, icon: Icons.north_east_outlined,

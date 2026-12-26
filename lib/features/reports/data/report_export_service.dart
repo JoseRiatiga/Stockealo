@@ -291,7 +291,7 @@ class ReportExportService {
       final payouts = await db.query('staff_payouts', columns: ['id', 'paid_at'], where: 'business_id = ?', whereArgs: [b.id]);
       paidAt = {
         for (final r in payouts)
-          if (DateTime.tryParse('${r['paid_at']}') != null) r['id'] as String: DateTime.parse('${r['paid_at']}').toLocal(),
+          if (BusinessClock.parseWall(r['paid_at']) case final at?) r['id'] as String: at,
       };
     } on DatabaseException {
       rows = const [];
@@ -471,9 +471,7 @@ class ReportExportService {
     final rows = await db.query('sales_ok', where: 'business_id = ?', whereArgs: [b.id], orderBy: 'date DESC');
     return [
       for (final s in rows)
-        if (p.from == null || (DateTime.tryParse(s['date'] as String? ?? '') != null &&
-            p.contains(DateTime.parse(s['date'] as String).toLocal())))
-          s,
+        if (p.from == null || switch (BusinessClock.parseWall(s['date'])) { final d? => p.contains(d), _ => false }) s,
     ];
   }
 
@@ -491,13 +489,13 @@ class ReportExportService {
       final t = (s['total'] as num?)?.toDouble() ?? 0;
       final c = (s['total_cost'] as num?)?.toDouble() ?? 0;
       final n = (s['net_profit'] as num?)?.toDouble() ?? (t - c);
-      final date = DateTime.tryParse(s['date'] as String? ?? '');
+      final date = BusinessClock.parseWall(s['date']);
       units += qty;
       total += t;
       cost += c;
       profit += n;
       sheet.appendRow([
-        TextCellValue(date == null ? '${s['date']}' : f.format(date.toLocal())),
+        TextCellValue(date == null ? '${s['date']}' : f.format(date)),
         TextCellValue(s['invoice_number'] as String? ?? ''),
         TextCellValue(s['product_name'] as String? ?? ''),
         TextCellValue(s['variant_name'] as String? ?? ''),
@@ -524,13 +522,13 @@ class ReportExportService {
     final f = DateFormat('yyyy-MM-dd');
     for (final c in rows) {
       final debt = (c['debt_balance'] as num?)?.toDouble() ?? 0;
-      final created = DateTime.tryParse(c['created_at'] as String? ?? '');
+      final created = BusinessClock.parseWall(c['created_at']);
       sheet.appendRow([
         TextCellValue(c['name'] as String? ?? ''),
         TextCellValue(c['phone'] as String? ?? ''),
         TextCellValue(c['address'] as String? ?? ''),
         DoubleCellValue(debt),
-        TextCellValue(created == null ? '' : f.format(created.toLocal())),
+        TextCellValue(created == null ? '' : f.format(created)),
         TextCellValue(debt > 0 ? 'Con saldo pendiente' : 'Al día'),
       ]);
     }
@@ -545,10 +543,10 @@ class ReportExportService {
     );
     final f = DateFormat('yyyy-MM-dd HH:mm');
     for (final m in rows) {
-      final date = DateTime.tryParse(m['date'] as String? ?? '');
-      if (p.from != null && (date == null || !p.contains(date.toLocal()))) continue;
+      final date = BusinessClock.parseWall(m['date']);
+      if (p.from != null && (date == null || !p.contains(date))) continue;
       sheet.appendRow([
-        TextCellValue(date == null ? '' : f.format(date.toLocal())),
+        TextCellValue(date == null ? '' : f.format(date)),
         TextCellValue(m['product_name'] as String? ?? '(producto borrado)'),
         TextCellValue(_movementLabel(m['type'] as String?)),
         IntCellValue((m['quantity'] as num?)?.toInt() ?? 0),

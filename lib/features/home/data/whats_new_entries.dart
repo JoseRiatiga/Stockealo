@@ -14,6 +14,17 @@ typedef WhatsNewEntry = ({String version, String date, String title, bool isNew,
 /// sin nada que contarle a la persona (0.18.17) puede no estar.
 const kWhatsNewEntries = <WhatsNewEntry>[
   (
+    version: '0.18.29',
+    date: '2026-12-26',
+    title: 'Ventas y servicios',
+    isNew: true,
+    items: [
+      'Si un cliente quiere otra talla, abre la venta y toca «Cambiar por otra talla». Solo cobras o devuelves la diferencia.',
+      'Al cobrar un servicio sale el recibo, con el descuento y la propina, listo para mandarlo al cliente.',
+      'Las ventas hechas después de medianoche ya cuentan en el día correcto, también en el Excel de Reportes.',
+    ],
+  ),
+  (
     version: '0.18.28',
     date: '2026-12-26',
     title: 'Caja',

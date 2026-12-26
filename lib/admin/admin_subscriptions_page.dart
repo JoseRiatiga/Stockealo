@@ -1,12 +1,10 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
-import '../core/design/primary_action_button.dart';
+import '../core/design/status_pill.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/widgets/app_toast.dart';
 import '../features/pro/data/pro_admin_service.dart';
-import '../features/pro/data/pro_service.dart' show proKindLabel;
+import 'admin_payment_sheets.dart';
 import 'admin_widgets.dart';
 import '../core/design/app_dialog.dart';
 import '../core/design/filter_tabs.dart';
@@ -68,8 +66,7 @@ class _AdminSubscriptionsPageState extends State<AdminSubscriptionsPage> {
   }
 
   Future<void> _grant() async {
-    final granted = await showDialog<bool>(context: context, builder: (_) => const _GrantDialog());
-    if (granted == true) _load();
+    if (await GiveProForm.show(context)) _load();
   }
 
   @override
@@ -122,21 +119,27 @@ class _AdminSubscriptionsPageState extends State<AdminSubscriptionsPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        Wrap(
+                          spacing: AppSpace.sm,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Flexible(
-                              child: Text(s.businessName ?? 'Todos los negocios de ${s.ownerEmail}',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontWeight: FontWeight.w600, color: c.ink)),
-                            ),
-                            const SizedBox(width: AppSpace.sm),
+                            Text(s.businessName ?? 'Todos los negocios de ${s.ownerEmail}',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontWeight: FontWeight.w600, color: c.ink)),
                             AdminBadge(
                               !s.active ? 'Terminada' : (s.endingSoon() ? 'Vence pronto' : 'Activa'),
                               tone: !s.active ? AdminTone.neutral : (s.endingSoon() ? AdminTone.warn : AdminTone.good),
                             ),
+                            StatusPill(s.sourceLabel, tone: s.manualPaid != null ? AppTone.info : AppTone.neutral, compact: true),
                           ],
                         ),
-                        Text('${s.kindLabel} · ${s.sourceLabel} · ${s.ownerEmail}',
+                        Text(
+                            [
+                              s.kindLabel,
+                              if (s.manualPaid != null) '${adminMoney(s.manualPaid!)} por fuera',
+                              s.ownerEmail,
+                            ].join(' · '),
                             overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
                         Text(
                           'Desde ${adminDate(s.startsAt)} · ${s.endsAt == null ? 'Permanente' : 'Hasta ${adminDate(s.endsAt)}'}',
@@ -154,191 +157,6 @@ class _AdminSubscriptionsPageState extends State<AdminSubscriptionsPage> {
                 ],
               ),
             ),
-      ],
-    );
-  }
-}
-
-/// Buscar un negocio y darle Pro por unos días (hasta 1 año)
-class _GrantDialog extends StatefulWidget {
-  const _GrantDialog();
-
-  @override
-  State<_GrantDialog> createState() => _GrantDialogState();
-}
-
-class _GrantDialogState extends State<_GrantDialog> {
-  List<AdminBusiness> _results = const [];
-  AdminBusiness? _selected;
-  int? _days = 30;
-
-  /// 'business' (Pro) o 'services' (Pro Servicios: Pro + módulo Servicios)
-  String _kind = 'business';
-  bool _searching = false;
-  bool _searched = false;
-  bool _saving = false;
-  Timer? _debounce;
-  int _searchId = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    // Al abrir se ven los negocios más recientes, para elegir sin escribir
-    _search('');
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    super.dispose();
-  }
-
-  /// Busca mientras se escribe (antes solo con Enter y, sin lista, "Dar Pro" no hacía nada)
-  void _onQueryChanged(String q) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () => _search(q));
-  }
-
-  Future<void> _search(String q) async {
-    final id = ++_searchId;
-    setState(() => _searching = true);
-    try {
-      final r = await ProAdminService.instance.findBusinesses(q.trim());
-      if (!mounted || id != _searchId) return; // llegó una búsqueda más nueva
-      setState(() {
-        _results = r;
-        _searched = true;
-        // Un solo resultado al buscar algo concreto: queda elegido
-        if (q.trim().isNotEmpty && r.length == 1) {
-          _selected = r.first;
-        } else if (_selected != null && !r.any((b) => b.id == _selected!.id)) {
-          _selected = null;
-        }
-      });
-    } catch (e) {
-      if (mounted) AppToast.show(context, message: '$e', type: ToastType.error);
-    } finally {
-      if (mounted && id == _searchId) setState(() => _searching = false);
-    }
-  }
-
-  Future<void> _save() async {
-    final b = _selected;
-    if (b == null) return;
-    setState(() => _saving = true);
-    try {
-      await ProAdminService.instance.grantPro(b.id, _days, kind: _kind);
-      if (!mounted) return;
-      AppToast.show(context, message: '${b.name} ahora tiene ${proKindLabel(_kind)}', type: ToastType.success);
-      Navigator.pop(context, true);
-    } catch (e) {
-      if (mounted) AppToast.show(context, message: '$e', type: ToastType.error);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return AppDialog(
-      title: 'Dar Pro',
-      content: SizedBox(
-        width: 460,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Para compensar un fallo, una cortesía o un pago recibido. Los días se suman a lo que ya tenga de ese plan.',
-                style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-            const SizedBox(height: AppSpace.md),
-            FilterTabs<String>(
-              options: const {'business': 'Pro', 'services': 'Pro Servicios'},
-              value: _kind,
-              onChanged: (v) => setState(() => _kind = v),
-            ),
-            if (_kind == 'services')
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpace.xs),
-                child: Text('Todo Pro más el módulo Servicios (lavaderos, barberías, talleres), con soporte.',
-                    style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkMuted)),
-              ),
-            const SizedBox(height: AppSpace.md),
-            TextField(
-              autofocus: true,
-              textInputAction: TextInputAction.search,
-              onChanged: _onQueryChanged,
-              onSubmitted: _search,
-              decoration: const InputDecoration(
-                hintText: 'Nombre del negocio o correo del dueño',
-                prefixIcon: Icon(Icons.search_outlined),
-              ),
-            ),
-            SizedBox(height: 3, child: _searching ? const LinearProgressIndicator() : null),
-            if (_searched && !_searching && _results.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
-                child: Text(
-                  'No encontramos ese negocio. Revisa el nombre o el correo del dueño '
-                  '(el negocio tiene que estar en la nube).',
-                  style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
-                ),
-              ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 220),
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final b in _results)
-                    ListTile(
-                      dense: true,
-                      selected: _selected?.id == b.id,
-                      selectedTileColor: c.successSoft,
-                      trailing: _selected?.id == b.id ? Icon(Icons.check_circle_outlined, color: c.accent) : null,
-                      title: Text(b.name),
-                      subtitle: Text([b.ownerEmail ?? 'sin dueño', if (b.pro) 'ya tiene Pro'].join(' · ')),
-                      onTap: () => setState(() => _selected = b),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpace.sm),
-            Text(
-              _selected == null ? 'Elige el negocio en la lista.' : 'Le darás ${proKindLabel(_kind)} a ${_selected!.name}.',
-              style: TextStyle(fontSize: AppText.sizeSmall, fontWeight: FontWeight.w600, color: _selected == null ? c.warning : c.ink),
-            ),
-            const SizedBox(height: AppSpace.md),
-            Wrap(
-              spacing: AppSpace.sm,
-              runSpacing: AppSpace.sm,
-              children: [
-                // Sin permanente (0.17.0): lo más largo es 1 año
-                for (final d in const <int?>[7, 30, 90, 365])
-                  ChoiceChip(
-                    label: Text(switch (d) {
-                      7 => '1 semana',
-                      30 => '1 mes',
-                      90 => '3 meses',
-                      _ => '1 año',
-                    }),
-                    selected: _days == d,
-                    onSelected: (_) => setState(() => _days = d),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-        SizedBox(
-          width: 180,
-          child: PrimaryActionButton(
-            label: _saving ? 'Guardando…' : 'Dar Pro',
-            icon: Icons.card_giftcard_outlined,
-            onPressed: _selected == null || _saving ? null : _save,
-          ),
-        ),
       ],
     );
   }

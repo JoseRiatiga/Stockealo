@@ -4,6 +4,7 @@ import '../core/theme/app_tokens.dart';
 import '../core/utils/clock_text.dart';
 import '../core/widgets/app_toast.dart';
 import '../features/pro/data/pro_admin_service.dart';
+import 'admin_payment_sheets.dart' show adminMoney;
 import 'admin_widgets.dart';
 import '../core/design/app_dialog.dart';
 
@@ -195,6 +196,7 @@ class _AdminTeamPageState extends State<AdminTeamPage> {
   /// Ícono de cada tipo de acción
   static IconData actionIcon(String action) => switch (action) {
         'grant_pro' || 'end_subscription' => Icons.workspace_premium_outlined,
+        'record_payment' || 'void_payment' => Icons.payments_outlined,
         'grant_branch_slots' => Icons.place_outlined,
         'create_codes' || 'disable_code' => Icons.confirmation_number_outlined,
         'set_plan' || 'set_setting' => Icons.tune_outlined,
@@ -221,7 +223,10 @@ class _AdminTeamPageState extends State<AdminTeamPage> {
         };
     String plan(Object? kind) => kind == 'services' ? 'Pro Servicios' : (kind == 'global' ? 'Pro Global' : 'Pro');
     return switch ('${a['action']}') {
-      'grant_pro' => 'Dio ${plan(d['kind'])} ${length(d['days'])} $to',
+      'grant_pro' => 'Dio ${plan(d['kind'])} ${length(d['days'])} $to'
+          '${d['gift'] == true ? ' de regalo' : ''}${d['amount'] == null ? '' : ' y anotó un pago de ${adminMoney(d['amount'] as num)}'}',
+      'record_payment' => 'Anotó un pago de ${adminMoney((d['amount'] as num?) ?? 0)} ${who == null ? 'de un negocio' : 'de $who'}',
+      'void_payment' => 'Anuló un pago de ${adminMoney((d['amount'] as num?) ?? 0)} ${who == null ? 'de un negocio' : 'de $who'}',
       'grant_branch_slots' =>
         'Dio ${d['slots'] ?? 1} ${d['slots'] == 1 || d['slots'] == null ? 'cupo' : 'cupos'} de sede $to (${length(d['days'])})',
       'feedback_update' => switch (d['status']) {

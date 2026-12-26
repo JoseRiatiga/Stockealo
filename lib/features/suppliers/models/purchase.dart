@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../../core/utils/business_clock.dart';
+
 /// Un renglón de la entrada: producto (y talla/color si tiene), cantidad y costo
 class PurchaseItem {
   final String productId;
@@ -190,10 +192,10 @@ class Purchase {
       supplierId: m['supplier_id'] as String?,
       supplierName: m['supplier_name'] as String?,
       invoiceNumber: m['invoice_number'] as String?,
-      date: DateTime.tryParse(m['date'] as String? ?? '') ?? DateTime.now(),
+      date: BusinessClock.parseWall(m['date']) ?? DateTime.now(),
       items: items,
       paymentTerms: (m['payment_terms'] as String?) ?? 'CONTADO',
-      dueDate: DateTime.tryParse(m['due_date'] as String? ?? ''),
+      dueDate: BusinessClock.parseWall(m['due_date']),
       isPaid: (m['is_paid'] as int? ?? 1) == 1,
       payments: payments,
       photoPath: m['photo_path'] as String?,

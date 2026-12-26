@@ -3,6 +3,7 @@ import 'core/widgets/tooltip_cleaner.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'admin/admin_access.dart';
 import 'admin/admin_login_screen.dart';
 import 'admin/admin_shell.dart';
 import 'core/services/supabase_service.dart';
@@ -46,20 +47,17 @@ class AdminApp extends StatelessWidget {
 
 /// Sin sesión: iniciar sesión. Con sesión: comprueba en el servidor que la cuenta
 /// sea administradora antes de mostrar el panel.
-class _AdminGate extends StatelessWidget {
+class _AdminGate extends StatefulWidget {
   const _AdminGate();
 
-  static String? _checkedFor;
-  static Future<bool>? _isAdmin;
+  @override
+  State<_AdminGate> createState() => _AdminGateState();
+}
 
-  /// «¿Es administradora?», una vez por cuenta (se vuelve a preguntar si cambia)
-  static Future<bool> _adminFor(String userId) {
-    if (_checkedFor != userId || _isAdmin == null) {
-      _checkedFor = userId;
-      _isAdmin = ProAdminService.instance.isAdmin();
-    }
-    return _isAdmin!;
-  }
+class _AdminGateState extends State<_AdminGate> {
+  /// Una sola consulta por cuenta: antes cada aviso de la sesión (renovar, dos pasos)
+  /// volvía a preguntar, rearmaba la verificación y entraba en bucle
+  final _access = AdminAccessCache(ProAdminService.instance.access);
 
   @override
   Widget build(BuildContext context) {
@@ -72,19 +70,20 @@ class _AdminGate extends StatelessWidget {
       builder: (context, _) {
         final session = client.auth.currentSession;
         if (session == null) return const AdminLoginScreen();
-        return FutureBuilder<bool>(
+        return FutureBuilder<AdminAccess>(
           key: ValueKey(session.user.id),
-          // Una sola consulta por persona: antes cada aviso de la sesión (renovar,
-          // dos pasos) volvía a preguntar, rearmaba la verificación y entraba en bucle
-          future: _adminFor(session.user.id),
+          future: _access.of(session.user.id, session.accessToken),
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
               return const Scaffold(body: Center(child: CircularProgressIndicator()));
             }
-            if (snapshot.data != true) {
-              return _Message(
-                text: 'La cuenta ${session.user.email ?? ''} no es administradora.',
+            final access = snapshot.data ?? AdminAccess.failed;
+            if (access != AdminAccess.granted) {
+              return AdminAccessMessage(
+                access: access,
+                email: session.user.email ?? '',
                 onSignOut: () => client.auth.signOut(),
+                onRetry: () => setState(_access.clear),
               );
             }
             // Verificación en dos pasos obligatoria (0.16.0, fase 6)
@@ -104,9 +103,8 @@ class _AdminGate extends StatelessWidget {
 
 class _Message extends StatelessWidget {
   final String text;
-  final VoidCallback? onSignOut;
 
-  const _Message({required this.text, this.onSignOut});
+  const _Message({required this.text});
 
   @override
   Widget build(BuildContext context) {
@@ -122,10 +120,6 @@ class _Message extends StatelessWidget {
               Icon(Icons.lock_outline, size: 40, color: c.inkMuted),
               const SizedBox(height: AppSpace.md),
               Text(text, textAlign: TextAlign.center, style: TextStyle(fontSize: AppText.sizeBodyLarge, color: c.ink)),
-              if (onSignOut != null) ...[
-                const SizedBox(height: AppSpace.lg),
-                OutlinedButton(onPressed: onSignOut, child: const Text('Cerrar sesión')),
-              ],
             ],
           ),
         ),

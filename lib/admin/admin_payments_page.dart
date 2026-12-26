@@ -1,12 +1,18 @@
 import 'package:flutter/material.dart';
 
+import '../core/design/app_dialog.dart';
+import '../core/design/status_pill.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/utils/currency_formatter.dart';
+import '../core/widgets/app_toast.dart';
 import '../features/pro/data/pro_admin_service.dart';
+import '../features/pro/data/pro_service.dart' show proKindLabel;
+import 'admin_payment_sheets.dart';
 import 'admin_user_detail.dart';
 import 'admin_widgets.dart';
 
-/// Pagos en línea con Wompi: quién pagó, qué plan, cuánto y cómo quedó
+/// Lo que Stockealo ha recibido: los pagos en línea con Wompi y los que llegaron por
+/// fuera (Nequi, efectivo o transferencia), con lo del mes y el total (0.18.29)
 class AdminPaymentsPage extends StatefulWidget {
   const AdminPaymentsPage({super.key});
 
@@ -16,9 +22,13 @@ class AdminPaymentsPage extends StatefulWidget {
 
 class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
   List<AdminPayment> _payments = const [];
+
+  /// Las sumas de la nube, sin y con los pagos de prueba. null = no se pudieron leer
+  ({AdminPaymentTotals clients, AdminPaymentTotals all})? _totals;
   Set<String> _team = const {};
   bool _hideNoise = true;
   bool _loading = true;
+  String? _voiding;
   String? _error;
 
   @override
@@ -33,27 +43,65 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
       _error = null;
     });
     try {
-      final payments = await ProAdminService.instance.listPayments();
+      final admin = ProAdminService.instance;
+      final payments = await admin.listPayments();
       // Correos del equipo del panel: sus pagos son de prueba. Si la lista no carga,
       // se muestran todos los pagos (mejor de más que esconder uno de un cliente)
       var team = <String>{};
       try {
         team = {
-          for (final a in await ProAdminService.instance.listAdmins()) '${a['email'] ?? ''}'.trim().toLowerCase(),
+          for (final a in await admin.listAdmins()) '${a['email'] ?? ''}'.trim().toLowerCase(),
         }..remove('');
       } catch (e) {
         debugPrint('Pagos: sin lista del equipo: $e');
+      }
+      ({AdminPaymentTotals clients, AdminPaymentTotals all})? totals;
+      try {
+        totals = (clients: await admin.paymentTotals(), all: await admin.paymentTotals(includeTeam: true));
+      } catch (e) {
+        debugPrint('Pagos: sin las sumas: $e');
       }
       if (mounted) {
         setState(() {
           _payments = payments;
           _team = team;
+          _totals = totals;
         });
       }
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _record() async {
+    final b = await RecordPaymentForm.show(context);
+    if (b == null || !mounted) return;
+    // Un pago de un negocio del equipo está oculto por el filtro: se muestra para que no
+    // parezca que no se guardó
+    if (_team.contains((b.ownerEmail ?? '').trim().toLowerCase())) _hideNoise = false;
+    _load();
+  }
+
+  Future<void> _void(AdminPayment p) async {
+    final ok = await AppDialog.confirm(
+      context: context,
+      title: '¿Anular este pago de ${adminMoney(p.amount)}?',
+      message: 'Deja de sumar. ${p.businessName ?? 'El cliente'} sigue con su ${proKindLabel(p.kind)}.',
+      confirmText: 'Anular pago',
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    setState(() => _voiding = p.reference);
+    try {
+      await ProAdminService.instance.voidPayment(p.reference);
+      if (mounted) AppToast.showSuccess(context, 'Pago anulado');
+      await _load();
+    } catch (e) {
+      if (mounted) AppToast.showError(context, '$e');
+    } finally {
+      if (mounted) setState(() => _voiding = null);
     }
   }
 
@@ -65,28 +113,56 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
         ? _payments.where((p) => !adminPaymentHidden(p.status, p.createdAt, p.userEmail, _team, now: now)).toList()
         : _payments;
     final hidden = _payments.length - shown.length;
-    // El total suma solo lo que se ve: con el filtro, no se infla con las pruebas
-    final approved = shown.where((p) => p.status == 'APPROVED');
-    final total = approved.fold<double>(0, (s, p) => s + p.amount);
+    final owner = ProAdminService.instance.isOwner;
+    // Las sumas siguen el filtro: con las pruebas ocultas, no se inflan con ellas
+    final totals = _hideNoise ? _totals?.clients : _totals?.all;
     final state = AdminLoadState(
       loading: _loading,
       error: _error,
       empty: _payments.isEmpty,
-      emptyText: 'Todavía no hay pagos en línea',
-      emptyDetail: 'Aquí aparecen los pagos con Wompi. Los pagos por Nequi con comprobante se ven en Códigos.',
+      emptyText: 'Todavía no hay pagos',
+      emptyDetail: 'Aquí aparecen los pagos con Wompi y los que registres por fuera.',
       emptyIcon: Icons.payments_outlined,
       onRetry: _load,
     );
     return AdminPage(
       title: 'Pagos',
-      subtitle: _loading
-          ? null
-          : '${approved.length} aprobados · ${CurrencyFormatter.formatIn(total, 'COP')} en total (antes de la comisión de Wompi)',
+      subtitle: 'Lo que has recibido por Stockealo',
       onRefresh: _load,
+      actions: [
+        if (owner)
+          FilledButton.icon(
+            onPressed: _record,
+            icon: const Icon(Icons.add_outlined, size: 18),
+            label: const Text('Registrar pago'),
+          ),
+        const SizedBox(width: AppSpace.sm),
+      ],
       children: [
+        if (!owner)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpace.md),
+            child: Text('Puedes ver los pagos, pero solo el dueño del panel los registra o los anula.',
+                style: AppText.small(context, color: c.inkMuted)),
+          ),
         if (state.blocking)
           state
         else ...[
+          if (totals != null)
+            LayoutBuilder(builder: (context, box) {
+              final cards = [
+                _total('Este mes', totals.monthGateway, totals.monthManual),
+                _total('En total', totals.totalGateway, totals.totalManual),
+              ];
+              return box.maxWidth < 520
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: cards)
+                  : Row(children: [Expanded(child: cards[0]), const SizedBox(width: AppSpace.sm), Expanded(child: cards[1])]);
+            })
+          else
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpace.md),
+              child: Text('No se pudieron sumar los pagos. Toca «Actualizar».', style: AppText.small(context, color: c.warning)),
+            ),
           Align(
             alignment: Alignment.centerLeft,
             child: Padding(
@@ -108,15 +184,45 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
                   style: AppText.small(context, color: c.inkMuted)),
             )
           else
-            for (final p in shown) _row(c, p),
+            for (final p in shown) _row(c, p, owner),
         ],
       ],
     );
   }
 
+  Widget _total(String title, double gateway, double manual) {
+    final c = context.colors;
+    Widget line(String label, double value) => Row(
+          children: [
+            Expanded(child: Text(label, style: AppText.small(context, color: c.inkMuted))),
+            Text(adminMoney(value), style: AppText.small(context, color: c.inkMuted)),
+          ],
+        );
+    return AdminCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: AppText.small(context, color: c.inkMuted)),
+          Text(adminMoney(gateway + manual), style: AppText.amount(context, size: 24, color: c.ink)),
+          const SizedBox(height: AppSpace.xs),
+          line('Por Wompi', gateway),
+          line('Por fuera', manual),
+        ],
+      ),
+    );
+  }
+
   /// Un pago: monto, estado, plan y negocio; tocarlo abre la ficha de quien pagó
-  Widget _row(StockealoColors c, AdminPayment p) {
+  Widget _row(StockealoColors c, AdminPayment p, bool owner) {
     final state = adminPaymentState(p.status, p.createdAt);
+    final voided = p.status == 'VOIDED';
+    final detail = p.manual
+        ? [
+            'Pagado ${adminPaidWhen(p.paidOn)}',
+            voided ? 'no suma' : (p.mine ? 'lo registraste tú' : 'lo registró ${p.recordedBy ?? 'otra persona'}'),
+            if ((p.note ?? '').isNotEmpty) p.note!,
+          ].join(' · ')
+        : '${p.userEmail} · ${adminWhen(p.createdAt)} · ${p.reference}';
     return AdminCard(
       padding: EdgeInsets.zero,
       child: InkWell(
@@ -135,25 +241,34 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text(CurrencyFormatter.formatIn(p.amount, p.currency), style: AppText.amount(context, size: 16, color: c.ink)),
+                        Text(
+                          CurrencyFormatter.formatIn(p.amount, p.currency),
+                          style: AppText.amount(context, size: 16, color: voided ? c.inkMuted : c.ink)
+                              .copyWith(decoration: voided ? TextDecoration.lineThrough : null),
+                        ),
                         AdminBadge(state.label, tone: state.tone),
+                        StatusPill(p.manual ? 'Por fuera' : 'Wompi', tone: p.manual ? AppTone.info : AppTone.neutral, compact: true),
                       ],
                     ),
                     Text(
                       [p.planLabel, p.businessName ?? 'negocio eliminado', if (p.paymentMethod != null) p.methodLabel].join(' · '),
-                      overflow: TextOverflow.ellipsis,
                       style: AppText.small(context, color: c.inkMuted),
                     ),
-                    Text('${p.userEmail} · ${adminWhen(p.createdAt)} · ${p.reference}',
-                        overflow: TextOverflow.ellipsis, style: AppText.caption(context, color: c.inkFaint)),
+                    Text(detail, maxLines: p.manual ? 3 : 1, overflow: TextOverflow.ellipsis, style: AppText.caption(context, color: c.inkFaint)),
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: 'Copiar referencia',
-                onPressed: () => adminCopy(context, p.reference, 'Referencia'),
-                icon: Icon(Icons.copy_outlined, size: 18, color: c.inkMuted),
-              ),
+              if (!p.manual)
+                IconButton(
+                  tooltip: 'Copiar referencia',
+                  onPressed: () => adminCopy(context, p.reference, 'Referencia'),
+                  icon: Icon(Icons.copy_outlined, size: 18, color: c.inkMuted),
+                )
+              else if (owner && !voided)
+                OutlinedButton(
+                  onPressed: _voiding == null ? () => _void(p) : null,
+                  child: Text(_voiding == p.reference ? 'Anulando…' : 'Anular pago'),
+                ),
             ],
           ),
         ),

@@ -22,6 +22,7 @@ import '../../../sales/presentation/widgets/transfer_fields.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
 import '../../../team/presentation/widgets/authorization_gate.dart';
+import 'service_receipt.dart';
 
 /// Cobrar un trabajo listo: efectivo, Nequi, transferencia o fiado, con descuento y
 /// propina. Cada servicio queda como una línea de venta; después se entrega.
@@ -186,7 +187,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
             businessId: widget.business.id,
             amount: _depositValue,
             paymentMethod: 'EFECTIVO',
-            notes: 'Abono al cobrar ${widget.order.title}',
+            notes: ServiceReceipt.depositNote(widget.order),
             // Servicios por sede (0.18.13): el abono es de la sede del trabajo
             debtBranchId: widget.order.branchId,
           );
@@ -201,6 +202,8 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
           transfer: _method == PaymentMethod.transfer ? _transfer.info : null,
           customerName: _customer.text.trim().isEmpty ? null : _customer.text.trim(),
           notes: 'Con la orden ${widget.order.title}',
+          // Para que salgan en el recibo del servicio (0.18.29)
+          workOrderId: widget.order.id,
         );
       }
       if (!mounted) return;
@@ -267,7 +270,10 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
               ),
             ),
             Divider(color: c.line),
+            const SizedBox(height: AppSpace.sm),
+            // La ayuda de Propina no baja la casilla de Descuento
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: TextField(

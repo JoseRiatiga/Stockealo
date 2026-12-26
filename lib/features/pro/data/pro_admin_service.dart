@@ -265,6 +265,16 @@ class AdminSubscription {
   final DateTime? endsAt;
   final bool active;
 
+  /// Dado como regalo (0.18.29)
+  final bool gift;
+
+  /// Lo que pagó por fuera y el día, si ya se anotó (0.18.29)
+  final double? manualPaid;
+  final DateTime? manualPaidOn;
+
+  /// Desde qué día cubre: los planes que se suman empiezan donde termina el anterior
+  final DateTime? coversFrom;
+
   const AdminSubscription({
     required this.id,
     required this.kind,
@@ -275,6 +285,10 @@ class AdminSubscription {
     this.startsAt,
     this.endsAt,
     this.active = false,
+    this.gift = false,
+    this.manualPaid,
+    this.manualPaidOn,
+    this.coversFrom,
   });
 
   factory AdminSubscription.fromRow(Map<String, dynamic> r) => AdminSubscription(
@@ -287,11 +301,20 @@ class AdminSubscription {
         startsAt: _date(r['starts_at']),
         endsAt: _date(r['ends_at']),
         active: r['active'] == true,
+        gift: r['gift'] == true,
+        manualPaid: r['manual_paid_in_cents'] == null ? null : _int(r['manual_paid_in_cents']) / 100,
+        manualPaidOn: _date(r['manual_paid_on']),
+        coversFrom: _date(r['covers_from']) ?? _date(r['starts_at']),
       );
+
+  /// Cuántos días dio este plan (30, 365…); 0 si es permanente
+  int get coveredDays => endsAt == null || coversFrom == null ? 0 : (endsAt!.difference(coversFrom!).inHours / 24).round();
 
   String get kindLabel => proKindLabel(kind);
 
   String get sourceLabel => switch (source) {
+        'manual' || 'code' when manualPaid != null => 'Pagado por fuera',
+        'manual' when gift => 'Regalo',
         'manual' => 'Dado a mano',
         'gateway' => 'Pago en línea',
         _ => 'Código',
@@ -304,7 +327,28 @@ class AdminSubscription {
   }
 }
 
-/// Un pago en línea (Wompi)
+/// Un pago recibido por fuera: valor en pesos, medio ('NEQUI', 'EFECTIVO' o
+/// 'TRANSFERENCIA') y el día en que llegó
+typedef ManualPayment = ({double amount, String method, DateTime paidOn});
+
+/// Lo recibido este mes y en total, separado en Wompi y por fuera (en pesos)
+class AdminPaymentTotals {
+  final double monthGateway;
+  final double monthManual;
+  final double totalGateway;
+  final double totalManual;
+
+  const AdminPaymentTotals({this.monthGateway = 0, this.monthManual = 0, this.totalGateway = 0, this.totalManual = 0});
+
+  factory AdminPaymentTotals.fromJson(Map<String, dynamic> j) => AdminPaymentTotals(
+        monthGateway: _int(j['month_gateway']) / 100,
+        monthManual: _int(j['month_manual']) / 100,
+        totalGateway: _int(j['total_gateway']) / 100,
+        totalManual: _int(j['total_manual']) / 100,
+      );
+}
+
+/// Un pago de Stockealo Pro: en línea (Wompi) o registrado por fuera ([manual])
 class AdminPayment {
   final String reference;
   final String? businessName;
@@ -318,6 +362,15 @@ class AdminPayment {
   final String? transactionId;
   final DateTime? createdAt;
 
+  /// Llegó por fuera y lo anotó el dueño del panel (0.18.29)
+  final bool manual;
+  final DateTime? paidOn;
+  final String? note;
+  final String? recordedBy;
+
+  /// Lo registró quien está mirando
+  final bool mine;
+
   const AdminPayment({
     required this.reference,
     required this.userEmail,
@@ -330,6 +383,11 @@ class AdminPayment {
     this.paymentMethod,
     this.transactionId,
     this.createdAt,
+    this.manual = false,
+    this.paidOn,
+    this.note,
+    this.recordedBy,
+    this.mine = false,
   });
 
   factory AdminPayment.fromRow(Map<String, dynamic> r) => AdminPayment(
@@ -344,6 +402,11 @@ class AdminPayment {
         paymentMethod: r['payment_method'] as String?,
         transactionId: r['wompi_transaction_id'] as String?,
         createdAt: _date(r['created_at']),
+        manual: r['source'] == 'manual',
+        paidOn: _date(r['paid_on']),
+        note: r['note'] as String?,
+        recordedBy: r['recorded_by'] as String?,
+        mine: r['mine'] == true,
       );
 
   double get amount => amountInCents / 100;
@@ -364,6 +427,8 @@ class AdminPayment {
         'CARD' => 'Tarjeta',
         'BANCOLOMBIA_TRANSFER' => 'Bancolombia',
         'BANCOLOMBIA_QR' => 'QR Bancolombia',
+        'EFECTIVO' => 'Efectivo',
+        'TRANSFERENCIA' => 'Transferencia',
         null || '' => '—',
         final other => other,
       };
@@ -424,6 +489,9 @@ class AdminConfig {
       [settings['nequi_number'], settings['nequi_name'], settings['whatsapp']].any((v) => v == null || v.trim().isEmpty);
 }
 
+/// Lo que se sabe de la cuenta que abre el panel
+enum AdminAccess { granted, denied, expired, failed }
+
 /// Administración de Stockealo (solo cuentas de app_admins). El servidor
 /// comprueba el permiso en cada llamada.
 class ProAdminService {
@@ -435,23 +503,37 @@ class ProAdminService {
     return client?.auth.currentSession == null ? null : client;
   }
 
-  Future<bool> isAdmin() async {
+  Future<bool> isAdmin() async => await access() == AdminAccess.granted;
+
+  /// ¿La cuenta es administradora? Distingue el «no» de una sesión vencida y de un fallo
+  Future<AdminAccess> access() async {
     final client = _client;
-    if (client == null) return false;
+    if (client == null) return AdminAccess.expired;
     try {
       // 0.16.0: «está en la lista» (sin pedir todavía el código de dos pasos); si la
       // nube aún no lo tiene, la de siempre
+      Object? listed;
       try {
-        return await client.rpc('is_app_admin_listed') == true;
+        listed = await client.rpc('is_app_admin_listed');
       } on PostgrestException catch (e) {
         if (e.code != 'PGRST202') rethrow;
-        return await client.rpc('is_app_admin') == true;
+        listed = await client.rpc('is_app_admin');
       }
+      return listed == true ? AdminAccess.granted : AdminAccess.denied;
     } catch (e) {
       debugPrint('Administración no disponible: $e');
-      return false;
+      return accessOnError(e);
     }
   }
+
+  /// La nube solo responde a una sesión viva: «sin permiso» aquí es que se venció
+  @visibleForTesting
+  static AdminAccess accessOnError(Object e) => switch (e) {
+        AuthRetryableFetchException() => AdminAccess.failed,
+        AuthException() => AdminAccess.expired,
+        PostgrestException(code: '42501' || 'PGRST301' || 'PGRST303') => AdminAccess.expired,
+        _ => AdminAccess.failed,
+      };
 
   /// Solo pruebas: responde las llamadas a la nube con datos de ejemplo, para dibujar las
   /// pantallas del panel sin conexión (re-diseño del panel). Solo cuenta en modo de
@@ -588,14 +670,40 @@ class ProAdminService {
 
   // --- Suscripciones ---------------------------------------------------------
 
-  Future<List<AdminSubscription>> listSubscriptions({bool onlyActive = true}) async =>
-      _rows(await _rpc('admin_list_subscriptions', {'p_only_active': onlyActive}))
+  /// [businessId]: solo los de ese negocio
+  Future<List<AdminSubscription>> listSubscriptions({bool onlyActive = true, String? businessId}) async =>
+      _rows(await _rpc('admin_list_subscriptions', {
+        'p_only_active': onlyActive,
+        if (businessId != null) 'p_business_id': businessId,
+      }))
           .map(AdminSubscription.fromRow)
           .toList();
 
-  /// Pro o Pro Servicios a mano ([kind] 'business' o 'services'); [days] null = permanente
-  Future<void> grantPro(String businessId, int? days, {String kind = 'business'}) =>
-      _rpc('admin_grant_pro', {'p_business_id': businessId, 'p_days': days, 'p_kind': kind});
+  /// Pro o Pro Servicios a mano ([kind] 'business' o 'services'), con su [payment] en la
+  /// misma operación o como regalo ([gift]). [requestId] (uuid) identifica la petición:
+  /// repetirla no da los días dos veces.
+  Future<void> givePro(
+    String businessId, {
+    required int days,
+    required String kind,
+    required String requestId,
+    bool gift = false,
+    ManualPayment? payment,
+  }) =>
+      _rpc('admin_give_pro', {
+        'p_business_id': businessId,
+        'p_days': days,
+        'p_kind': kind,
+        'p_request_id': requestId,
+        'p_gift': gift,
+        if (payment != null) ..._paymentParams(payment),
+      });
+
+  static Map<String, dynamic> _paymentParams(ManualPayment p) => {
+        'p_amount': p.amount,
+        'p_method': p.method,
+        'p_paid_on': p.paidOn.toIso8601String().substring(0, 10),
+      };
 
   /// Cupos de sedes extra (0.18.0), hasta 1 año. Devuelve cuántas sedes extra puede tener
   /// Cupos de sede de un negocio (0.18.1): cuántas sedes extra puede tener, cuántas
@@ -675,6 +783,22 @@ class ProAdminService {
   Future<List<AdminPayment>> listPayments() async =>
       _rows(await _rpc('admin_list_payments', {'p_limit': 200})).map(AdminPayment.fromRow).toList();
 
+  /// Este mes y en total, sumado en la nube; sin los pagos de prueba del equipo salvo [includeTeam]
+  Future<AdminPaymentTotals> paymentTotals({bool includeTeam = false}) async => AdminPaymentTotals.fromJson(
+      Map<String, dynamic>.from(await _rpc('admin_payment_totals', {'p_include_team': includeTeam}) as Map));
+
+  /// Anota un pago ya recibido de un plan que ya se dio. No da más días.
+  Future<void> recordPayment(String subscriptionId, {required String requestId, required ManualPayment payment, String note = ''}) =>
+      _rpc('admin_record_payment', {
+        'p_request_id': requestId,
+        'p_subscription_id': subscriptionId,
+        ..._paymentParams(payment),
+        'p_note': note.isEmpty ? null : note,
+      });
+
+  /// Deja de sumar; no se borra ni se quita el plan
+  Future<void> voidPayment(String reference) => _rpc('admin_void_payment', {'p_reference': reference});
+
   // --- Configuración ---------------------------------------------------------
 
   Future<AdminConfig> config() async =>
@@ -707,7 +831,7 @@ class ProAdminService {
     if (serverMessage.contains('too_long')) return 'El mantenimiento puede durar máximo 48 horas.';
     if (serverMessage.contains('confirm_required')) return 'Para el cierre total escribe MANTENIMIENTO.';
     if (RegExp(r'admin_(user_detail|health|me|search|funnel|ai_usage|app_versions|list_notes|list_contacts|'
-            r'get_maintenance|list_admins|list_actions)')
+            r'get_maintenance|list_admins|list_actions|give_pro|record_payment|void_payment|payment_totals)')
         .hasMatch(serverMessage)) {
       return 'Falta actualizar el servidor para esta función.';
     }
@@ -717,6 +841,12 @@ class ProAdminService {
     if (serverMessage.contains('invalid_max_uses')) return 'Los usos por código deben ser de 1 a 1000.';
     if (serverMessage.contains('invalid_kind')) return 'Elige un plan válido: Pro o Pro Servicios.';
     if (serverMessage.contains('business_not_found')) return 'Ese negocio no existe o fue eliminado.';
+    if (serverMessage.contains('invalid_amount')) return 'Revisa el valor del pago.';
+    if (serverMessage.contains('invalid_method')) return 'Elige cómo te pagó.';
+    if (serverMessage.contains('invalid_paid_on')) return 'Revisa la fecha del pago.';
+    if (serverMessage.contains('invalid_request')) return 'Cierra esta ventana y vuelve a intentarlo.';
+    if (serverMessage.contains('payment_not_found')) return 'Ese pago no se puede anular desde aquí.';
+    if (serverMessage.contains('subscription_not_found')) return 'A ese plan no se le puede anotar un pago.';
     if (serverMessage.contains('invalid_price')) return 'Revisa el precio.';
     if (serverMessage.contains('invalid_setting')) return 'Ese ajuste no se puede cambiar desde aquí.';
     return 'No se pudo completar. Inténtalo de nuevo.';

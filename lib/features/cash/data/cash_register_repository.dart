@@ -298,7 +298,7 @@ class CashRegisterRepository {
       final variant = '${first['variant_name'] ?? ''}'.trim();
       out.add(CashShiftSale(
         id: e.key,
-        date: DateTime.parse('${first['date']}'),
+        date: BusinessClock.parseWall(first['date'])!,
         // El nombre guardado ya trae la talla y el color (0.18.21): no se repiten
         title: lines.length > 1 ? '${lines.length} productos' : (variant.isEmpty || name.contains(variant) ? name : '$name · $variant'),
         total: total,
@@ -317,7 +317,7 @@ class CashRegisterRepository {
       final amount = (r['amount'] as num).toDouble();
       out.add(CashShiftSale(
         id: 'A|${r['id']}',
-        date: DateTime.parse('${r['date']}'),
+        date: BusinessClock.parseWall(r['date'])!,
         title: '${r['customer'] ?? ''}'.trim(),
         total: amount,
         byMethod: {'${r['method'] ?? 'OTRO'}'.toUpperCase(): amount},

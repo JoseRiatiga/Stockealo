@@ -6,6 +6,8 @@ import '../../../business/data/branch_repository.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../business/presentation/active_business_scope.dart';
+import '../../../services/presentation/widgets/service_receipt.dart';
+import '../../data/sales_repository.dart';
 import '../../models/payment_method.dart';
 import '../../models/transfer_info.dart';
 import '../../models/sale.dart';
@@ -70,6 +72,79 @@ class DigitalTicketModal {
       headlineTone: first.isVoided ? AppTone.danger : AppTone.success,
       subline: first.isVoided ? null : '${CurrencyFormatter.format(charged)} ${PaymentMethod.phrase(first.paymentMethod)}',
       closeLabel: justSold ? 'Nueva venta' : 'Cerrar',
+    );
+  }
+
+  /// El comprobante de una venta ya hecha, el que le toque (0.18.29): el de un cambio de
+  /// talla, el de un servicio o el de la venta. [lines]: sus líneas, si ya se tienen.
+  static Future<void> open(BuildContext context, Sale sale, {List<Sale>? lines}) async {
+    final repo = SalesRepository.instance;
+    final pair = await repo.exchangePair(sale);
+    final service = pair == null ? await ServiceReceipt.of(sale) : null;
+    final items = pair != null || service != null ? const <Sale>[] : lines ?? await repo.linesOf(sale);
+    if (!context.mounted) return;
+    if (pair != null) return showExchange(context, back: pair.back, taken: pair.taken);
+    if (service != null) return service.show(context);
+    return show(context, salesList: items);
+  }
+
+  /// El recibo de «Cambiar por otra talla» (0.18.29)
+  static Future<void> showExchange(BuildContext context, {required Sale back, required Sale taken, bool justDone = false}) {
+    final business = ActiveBusinessScope.read(context);
+    final difference = taken.totalAmount + back.totalAmount;
+    final amount = CurrencyFormatter.format(difference.abs());
+    final how = PaymentMethod.phrase(_differenceMethod(back, taken));
+    return TicketViewer.show(
+      context,
+      business: business,
+      businessName: business?.name ?? 'Mi negocio',
+      doc: buildExchange(back: back, taken: taken),
+      headline: taken.isVoided ? 'Cambio anulado' : justDone ? 'Cambio registrado' : 'Comprobante de cambio',
+      headlineTone: taken.isVoided ? AppTone.danger : AppTone.success,
+      subline: taken.isVoided
+          ? null
+          : difference == 0
+              ? 'No pagó diferencia'
+              : taken.paymentMethod == PaymentMethod.credit
+                  ? '$amount ${difference > 0 ? 'más' : 'menos'} · fiado'
+                  : difference > 0
+                      ? '$amount $how'
+                      : 'Le devolviste $amount $how',
+    );
+  }
+
+  /// Con qué se pagó o se devolvió la diferencia
+  static String _differenceMethod(Sale back, Sale taken) =>
+      PaymentMethod.decodeSplit(taken.paymentSplit).keys.where((m) => m != back.paymentMethod).firstOrNull ?? taken.paymentMethod;
+
+  /// Lo que trajo, lo que se lleva y la diferencia
+  static SaleDocument buildExchange({required Sale back, required Sale taken}) {
+    String line(Sale s) => '${s.quantity.abs() > 1 ? '${s.quantity.abs()} x ' : ''}${s.productName}';
+    final difference = taken.totalAmount + back.totalAmount;
+    String day(DateTime d) => DateFormat('dd MMM yyyy', 'es_CO').format(d).toUpperCase();
+    return SaleDocument(
+      title: 'Cambio',
+      number: (taken.invoiceNumber ?? taken.id).replaceFirst('#', ''),
+      date: taken.date,
+      lines: const [],
+      before: [
+        TicketRow('TRAJO', CurrencyFormatter.format(back.totalAmount), bold: true),
+        TicketRow(line(back), ''),
+        TicketRow('SE LLEVA', CurrencyFormatter.format(taken.totalAmount), bold: true),
+        TicketRow(line(taken), ''),
+      ],
+      total: difference,
+      totalLabel: 'Diferencia',
+      paymentMethod: difference == 0 ? null : TransferInfo.paymentLabel(_differenceMethod(back, taken), taken.transferBank, taken.transferRef),
+      customerName: taken.customerName,
+      sellerName: taken.sellerName,
+      notice: taken.isVoided ? 'Cambio anulado${(taken.voidReason ?? '').isEmpty ? '' : ': ${taken.voidReason}'}' : null,
+      closing: '¡Gracias por tu compra!',
+      stamp: taken.isVoided
+          ? TicketStamp('ANULADA', detail: day(taken.voidedAt!), tone: AppTone.danger)
+          : TicketStamp('CAMBIO', detail: day(taken.date), tone: AppTone.info),
+      branch: BranchRepository.instance.ticketBranch(taken.branchId),
+      after: [TicketRow('Venta original', (taken.exchangeOf ?? '').replaceFirst('#', ''))],
     );
   }
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/danger_button.dart';
@@ -6,6 +7,7 @@ import '../../../../core/design/status_pill.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/business_clock.dart';
+import '../../../../core/utils/clock_text.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../cash/data/cash_register_repository.dart';
@@ -16,8 +18,15 @@ import '../../models/sale.dart';
 /// Anular una venta: el límite del rol, el motivo y qué se anula. Lo usan Ventas y el
 /// aviso de un pedido vendido dos veces (0.18.27).
 abstract final class VoidSale {
-  /// Devuelve true si se anuló
-  static Future<bool> run(BuildContext context, Sale sale) async {
+  /// Devuelve true si se anuló. [onExchange] abre la que se llevó el cliente si esta venta
+  /// tiene un cambio vigente (0.18.29)
+  static Future<bool> run(BuildContext context, Sale sale, {void Function(Sale taken)? onExchange}) async {
+    final taken = await SalesRepository.instance.liveExchangeOf(sale);
+    if (!context.mounted) return false;
+    if (taken != null) {
+      await _showExchanged(context, sale, taken, onExchange);
+      return false;
+    }
     // Anular solo ventas recientes (límite del rol, 0.15.0)
     final hours = Permissions.myLimit(RoleLimit.voidHours);
     final age = appNow().difference(sale.date).inMinutes / 60;
@@ -122,5 +131,41 @@ abstract final class VoidSale {
     await SalesRepository.instance.voidSale(sale, reason: reason, onlyThisLine: onlyThis, voidAuthRequestId: voidAuth);
     if (context.mounted) AppToast.showSuccess(context, 'Venta anulada. El stock volvió al inventario.');
     return true;
+  }
+
+  /// Con un cambio vigente la vieja no se anula: se dice desde dónde devolver la plata
+  static Future<void> _showExchanged(BuildContext context, Sale sale, Sale taken, void Function(Sale taken)? onExchange) async {
+    final back = (await SalesRepository.instance.exchangePair(taken))?.back;
+    if (!context.mounted) return;
+    final day = dayTitle(taken.date, now: appNow());
+    final when = day == 'Hoy' || day == 'Ayer' ? day.toLowerCase() : 'el $day';
+    const bold = TextStyle(fontWeight: FontWeight.w700);
+    final go = await AppSheet.show<bool>(
+      context: context,
+      title: 'Esta venta tiene un cambio',
+      subtitle: '${taken.listName} · ${DateFormat("d 'de' MMMM", 'es_CO').format(sale.date)}',
+      builder: (ctx) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text.rich(
+            TextSpan(children: [
+              const TextSpan(text: 'El cliente cambió la '),
+              TextSpan(text: back?.variantName ?? sale.variantName ?? 'que compró', style: bold),
+              const TextSpan(text: ' por la '),
+              TextSpan(text: taken.variantName ?? 'otra', style: bold),
+              TextSpan(text: ' $when. Para devolverle la plata, hazlo desde la que se llevó.'),
+            ]),
+            style: AppText.body(ctx),
+          ),
+          const SizedBox(height: AppSpace.lg),
+          if (onExchange != null) ...[
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Ir a la que se llevó')),
+            const SizedBox(height: AppSpace.sm),
+          ],
+          OutlinedButton(onPressed: () => Navigator.pop(ctx), child: const Text('Volver')),
+        ],
+      ),
+    );
+    if (go == true) onExchange!(taken);
   }
 }

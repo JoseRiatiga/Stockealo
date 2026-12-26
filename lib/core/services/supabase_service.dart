@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../utils/business_clock.dart';
 import '../../features/products/models/price_tier.dart';
 import '../database/app_database.dart';
 import '../../features/products/models/product_variant.dart';
@@ -1383,8 +1384,13 @@ class SupabaseService {
     }
   }
 
+  /// Solo pruebas: reemplaza el envío, para probar con una nube que no responde
+  @visibleForTesting
+  Future<int> Function()? flushForTest;
+
   /// Envía los cambios pendientes. Devuelve cuántos siguen sin enviarse (-1 si falló).
   Future<int> flushPendingSync() async {
+    if (flushForTest case final f?) return f();
     try {
       if (!(await isCloudSyncEnabled())) return 0;
       // En mantenimiento los cambios quedan en la cola y salen al terminar
@@ -2013,9 +2019,13 @@ class SupabaseService {
   /// Columnas de la venta que la nube puede no tener todavía (0.18.11, 0.18.12 y 0.18.27)
   static const _saleNewColumns = ['line_discount', 'transfer_bank', 'transfer_ref', 'notes'];
 
-  /// «Pedido T-0008 de la tienda»: la única nota de la venta que sube. Con ella los demás
-  /// equipos saben si un mismo pedido se vendió dos veces (0.18.27).
-  static final _storeOrderNote = RegExp(r'^Pedido \S+ de la tienda$');
+  /// Las únicas notas de la venta que suben, porque las usan los demás equipos: «Pedido
+  /// T-0008 de la tienda» (saber si un pedido se vendió dos veces, 0.18.27) y «Cambio de la
+  /// venta #INV-1» (0.18.29). Son textos fijos: lo que escribe la persona no sube.
+  static final _sharedNotes = RegExp(r'^(Pedido \S+ de la tienda|Cambio de la venta \S+)$');
+
+  /// La nota que sube con la venta, o null si es solo de este equipo
+  static String? cloudSaleNote(String? note) => note != null && _sharedNotes.hasMatch(note) ? note : null;
 
   @visibleForTesting
   Future<void> sendSaleForTest(SupabaseClient db, Map<String, dynamic> s) => _sendSale(db, s);
@@ -2064,8 +2074,8 @@ class SupabaseService {
     for (final k in const ['transfer_bank', 'transfer_ref']) {
       if ((s[k] as String?)?.trim().isNotEmpty == true) payload[k] = s[k];
     }
-    final note = s['notes'] as String?;
-    if (note != null && _storeOrderNote.hasMatch(note)) payload['notes'] = note;
+    final note = cloudSaleNote(s['notes'] as String?);
+    if (note != null) payload['notes'] = note;
     if (_saleNewColumns.any(payload.containsKey)) {
       try {
         await db.from('sales').upsert(payload, onConflict: 'id');
@@ -2430,10 +2440,7 @@ class SupabaseService {
   /// cajas ya guardadas.
   static String? wallClockIso(Object? v) {
     if (v == null) return null;
-    final d = DateTime.tryParse('$v');
-    if (d == null) return '$v';
-    if (!d.isUtc) return d.toIso8601String();
-    return DateTime(d.year, d.month, d.day, d.hour, d.minute, d.second, d.millisecond, d.microsecond).toIso8601String();
+    return BusinessClock.parseWall(v)?.toIso8601String() ?? '$v';
   }
 
   /// Fecha de la nube (UTC) en la hora del equipo, como la guarda la app

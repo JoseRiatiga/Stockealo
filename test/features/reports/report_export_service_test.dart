@@ -108,6 +108,36 @@ void main() {
     await db.close();
   });
 
+  test('una venta bajada de la nube sale con su hora y en su día (0.18.29)', () async {
+    final db = await _db();
+    addTearDown(db.close);
+    await db.insert('sales', {
+      'id': 's3', 'business_id': 'b1', 'product_name': 'Madrugada', 'quantity': 1, 'total': 1000, 'total_cost': 0,
+      'net_profit': 1000, 'payment_method': 'EFECTIVO', 'date': '2026-11-20T02:15:00+00:00',
+    });
+    Future<List<String>> soldOn(int day) async {
+      final files = await ReportExportService.instance.buildFiles(
+        db: db,
+        business: _biz,
+        sections: ReportSection.values,
+        period: ReportPeriod.range(DateTime(2026, 11, day), DateTime(2026, 11, day)),
+        singleFile: true,
+      );
+      final rows = _rows(Excel.decodeBytes(files.single.bytes).tables['Ventas']!);
+      return [for (final r in rows) if (r.contains('Madrugada')) r.first];
+    }
+
+    expect(await soldOn(20), ['2026-11-20 02:15']);
+    expect(await soldOn(19), isEmpty);
+
+    // Un cliente creado de madrugada también conserva su día
+    await db.insert('customers', {'id': 'c9', 'business_id': 'b1', 'name': 'Luna', 'debt_balance': 0, 'created_at': '2026-11-20T02:15:00+00:00'});
+    final files = await ReportExportService.instance.buildFiles(
+        db: db, business: _biz, sections: ReportSection.values, period: ReportPeriod.range(DateTime(2026, 11, 20), DateTime(2026, 11, 20)), singleFile: true);
+    final clients = _rows(Excel.decodeBytes(files.single.bytes).tables['Clientes y fiados']!);
+    expect(clients.firstWhere((r) => r.first == 'Luna')[4], '2026-11-20');
+  });
+
   test('un archivo por cada parte, con su propio nombre', () async {
     final db = await _db();
     final files = await ReportExportService.instance.buildFiles(

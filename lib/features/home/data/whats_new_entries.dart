@@ -14,6 +14,17 @@ typedef WhatsNewEntry = ({String version, String date, String title, bool isNew,
 /// sin nada que contarle a la persona (0.18.17) puede no estar.
 const kWhatsNewEntries = <WhatsNewEntry>[
   (
+    version: '0.18.30',
+    date: '2026-12-26',
+    title: 'Servicios y devoluciones',
+    isNew: true,
+    items: [
+      '«Anular cobro» ahora también anula los productos que cobraste con ese servicio y los regresa al inventario. Antes te muestra qué va a anular.',
+      'Si se cierra la app mientras devuelves, anulas o fías, no queda nada a medias: lo que falte sube cuando la vuelvas a abrir.',
+      'Algunos errores corregidos: un servicio ya no se puede cobrar dos veces por error, e Inicio y Ventas cuentan igual.',
+    ],
+  ),
+  (
     version: '0.18.29',
     date: '2026-12-26',
     title: 'Ventas y servicios',

@@ -4,6 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/widgets/app_toast.dart';
 import '../features/feedback/data/feedback_service.dart';
+import '../features/pro/data/pro_admin_service.dart';
+import 'admin_inbox.dart';
 import 'admin_widgets.dart';
 import '../core/design/app_dialog.dart';
 import '../core/design/filter_tabs.dart';
@@ -37,10 +39,11 @@ class _AdminFeedbackPageState extends State<AdminFeedbackPage> {
       _error = null;
     });
     try {
-      final items = await _service.adminList(status: _status, kind: _kind);
+      final rows = await ProAdminService.instance.feedback(status: _status, kind: _kind);
+      final items = [for (final r in rows) AppFeedback.fromRow(r)];
       if (mounted) setState(() => _items = items);
     } catch (e) {
-      if (mounted) setState(() => _error = FeedbackService.errorMessage(e));
+      if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -128,6 +131,7 @@ class _AdminFeedbackPageState extends State<AdminFeedbackPage> {
     try {
       await _service.adminUpdate(f.id, status: status, reply: text);
       if (mounted) AppToast.show(context, message: 'Guardado', type: ToastType.success);
+      AdminInbox.instance.load();
       await _load();
     } catch (e) {
       if (mounted) AppToast.show(context, message: e.toString().replaceFirst('Exception: ', ''), type: ToastType.error);
@@ -147,7 +151,7 @@ class _AdminFeedbackPageState extends State<AdminFeedbackPage> {
       onRetry: _load,
     );
     return AdminPage(
-      title: 'Sugerencias y fallos',
+      title: 'Mensajes',
       subtitle: 'Lo que escriben los usuarios desde Ajustes › Ayuda',
       onRefresh: _load,
       children: [

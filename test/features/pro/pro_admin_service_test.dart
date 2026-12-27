@@ -79,10 +79,10 @@ void main() {
     expect(summary.storesLive, 2);
     expect(summary.businessesPro, 0);
 
-    final store = AdminStore.fromRow({'business_id': 'b1', 'business_name': 'Ana', 'slug': 'ana', 'enabled': true, 'pro': false});
-    expect(store.live, isFalse);
-    expect(store.statusLabel, 'Sin Pro (no se ve)');
-    expect(store.url, 'https://stockealo.online/tienda/ana');
+    expect(adminStoreLabel(slug: 'ana', enabled: true, pro: false), 'Sin Pro (no se ve)');
+    expect(adminStoreLabel(slug: 'ana', enabled: true, pro: true), 'Publicada');
+    expect(adminStoreLabel(slug: 'ana', enabled: false, pro: true), 'Apagada');
+    expect(adminStoreLabel(slug: null, enabled: false, pro: true), 'No tiene');
 
     final sub = AdminSubscription.fromRow({
       'id': 's1',

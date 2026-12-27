@@ -446,6 +446,12 @@ class SaleGroupCard extends StatelessWidget {
   bool get _voided => lines.every((l) => l.isVoided);
   double get _total => lines.where((l) => !l.isVoided || _voided).fold(0.0, (s, l) => s + l.totalAmount);
   int get _units => lines.fold(0, (s, l) => s + l.quantity);
+  bool get _services => lines.every((l) => l.workOrderId != null && l.isService);
+
+  /// «3 productos · 5 unidades»; los servicios no son productos ni tienen unidades (0.18.30)
+  @visibleForTesting
+  String get detailTitle => _services ? '${lines.length} servicios' : '${lines.length} productos · $_units unidades';
+
   /// «Arroz y 3 más»; un servicio, con su placa y lo que se hizo (0.18.22):
   /// «XYZ123 · Lavado completo y Aspirado»
   @visibleForTesting
@@ -457,7 +463,7 @@ class SaleGroupCard extends StatelessWidget {
     final c = context.colors;
     await AppSheet.show<void>(
       context: context,
-      title: '${lines.length} productos · $_units unidades',
+      title: detailTitle,
       subtitle: '${DateFormat("d 'de' MMMM, h:mm a", 'es_CO').format(_first.date)}'
           '${(_first.invoiceNumber ?? '').isEmpty ? '' : ' · ${_first.invoiceNumber}'}',
       builder: (ctx) => Column(
@@ -467,7 +473,7 @@ class SaleGroupCard extends StatelessWidget {
             AnulledNotice(sale: _first),
             const SizedBox(height: AppSpace.md),
           ],
-          Text('Toca un producto para ver su detalle o devolverlo.', style: AppText.caption(ctx)),
+          Text(_services ? 'Toca un servicio para ver su detalle.' : 'Toca un producto para ver su detalle o devolverlo.', style: AppText.caption(ctx)),
           const SizedBox(height: AppSpace.sm),
           for (final l in lines)
             InkWell(

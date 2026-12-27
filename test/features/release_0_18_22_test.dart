@@ -231,13 +231,17 @@ void main() {
     await sale('c', invoice: 'V-2', name: 'Arroz');
     await sale('d', invoice: 'V-2', name: 'Panela');
     final all = await SalesRepository.instance.getSales(businessId: businessId);
-    String title(List<String> ids) => SaleGroupCard(
+    SaleGroupCard card(List<String> ids) => SaleGroupCard(
           lines: [for (final id in ids) all.firstWhere((s) => s.id == id)],
           showProfit: false,
           lineCard: (s) => SaleCard(sale: s, showProfit: false),
-        ).title;
+        );
+    String title(List<String> ids) => card(ids).title;
     expect(title(['a', 'b']), 'XYZ123 · Lavado completo y Aspirado');
     expect(title(['c', 'd']), 'Arroz y 1 más', reason: 'una venta normal sigue igual');
+    // Al abrirlo (0.18.30)
+    expect(card(['a', 'b']).detailTitle, '2 servicios');
+    expect(card(['c', 'd']).detailTitle, '2 productos · 2 unidades');
   });
 
   test('36: el pago de comisión dice «Empleado»; lo demás, «Cliente»', () {

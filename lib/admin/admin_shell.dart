@@ -1,46 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/design/status_pill.dart';
 import '../core/theme/app_tokens.dart';
-import 'admin_feedback_page.dart';
-import 'admin_codes_screen.dart';
-import 'admin_config_page.dart';
-import 'admin_payments_page.dart';
-import 'admin_stores_page.dart';
-import 'admin_subscriptions_page.dart';
-import 'admin_summary_page.dart';
-import 'admin_users_page.dart';
-import 'admin_maintenance_page.dart';
-import 'admin_search_dialog.dart';
-import 'admin_team_page.dart';
 import '../features/pro/data/pro_admin_service.dart';
 import 'admin_businesses_page.dart';
-import '../core/design/status_pill.dart';
+import 'admin_cloud_page.dart';
+import 'admin_codes_screen.dart';
+import 'admin_config_page.dart';
 import 'admin_errors_page.dart';
+import 'admin_feedback_page.dart';
+import 'admin_home_page.dart';
+import 'admin_inbox.dart';
+import 'admin_log_page.dart';
+import 'admin_maintenance_page.dart';
+import 'admin_payments_page.dart';
+import 'admin_search_dialog.dart';
+import 'admin_section.dart';
+import 'admin_subscriptions_page.dart';
+import 'admin_team_page.dart';
+import 'admin_users_page.dart';
 
-/// Secciones del panel, en grupos como el menú de la app (re-diseño 2026-11)
-enum AdminSection {
-  summary('Resumen', Icons.dashboard_outlined, 'Operación'),
-  users('Usuarios', Icons.people_outline_outlined, 'Operación'),
-  businesses('Negocios', Icons.store_mall_directory_outlined, 'Operación'),
-  stores('Tiendas', Icons.storefront_outlined, 'Operación'),
-  subscriptions('Suscripciones', Icons.workspace_premium_outlined, 'Ingresos'),
-  payments('Pagos', Icons.payments_outlined, 'Ingresos'),
-  codes('Códigos', Icons.confirmation_number_outlined, 'Ingresos'),
-  feedback('Sugerencias y fallos', Icons.feedback_outlined, 'Soporte'),
-  errors('Errores', Icons.bug_report_outlined, 'Soporte'),
-  maintenance('Mantenimiento', Icons.construction_outlined, 'Soporte'),
-  team('Equipo y registro', Icons.badge_outlined, 'Sistema'),
-  config('Configuración', Icons.tune_outlined, 'Sistema');
-
-  final String label;
-  final IconData icon;
-  final String group;
-
-  const AdminSection(this.label, this.icon, this.group);
-}
-
-/// Marco del panel: menú lateral (o desplegable en pantallas angostas) y sección activa
+/// Marco del panel: menú lateral (o desplegable en pantallas angostas) y la pestaña abierta
 class AdminShell extends StatefulWidget {
   final String email;
   final VoidCallback onSignOut;
@@ -52,23 +33,25 @@ class AdminShell extends StatefulWidget {
 }
 
 class _AdminShellState extends State<AdminShell> {
-  AdminSection _section = AdminSection.summary;
+  AdminTab _tab = AdminTab.home;
 
-  void _go(AdminSection s) => setState(() => _section = s);
+  void _go(AdminTab t) => setState(() => _tab = t);
 
-  Widget _page() => switch (_section) {
-        AdminSection.summary => AdminSummaryPage(onOpen: _go),
-        AdminSection.users => const AdminUsersPage(),
-        AdminSection.businesses => const AdminBusinessesPage(),
-        AdminSection.stores => const AdminStoresPage(),
-        AdminSection.subscriptions => const AdminSubscriptionsPage(),
-        AdminSection.payments => const AdminPaymentsPage(),
-        AdminSection.codes => const AdminCodesPage(),
-        AdminSection.feedback => const AdminFeedbackPage(),
-        AdminSection.errors => const AdminErrorsPage(),
-        AdminSection.maintenance => const AdminMaintenancePage(),
-        AdminSection.team => const AdminTeamPage(),
-        AdminSection.config => const AdminConfigPage(),
+  Widget _page() => switch (_tab) {
+        AdminTab.home => AdminHomePage(onOpen: _go),
+        AdminTab.businesses => const AdminBusinessesPage(),
+        AdminTab.people => const AdminUsersPage(),
+        AdminTab.payments => const AdminPaymentsPage(),
+        AdminTab.subscriptions => const AdminSubscriptionsPage(),
+        AdminTab.plans => const AdminPlansPage(),
+        AdminTab.codes => const AdminCodesPage(),
+        AdminTab.messages => const AdminFeedbackPage(),
+        AdminTab.errors => const AdminErrorsPage(),
+        AdminTab.maintenance => const AdminMaintenancePage(),
+        AdminTab.cloud => const AdminCloudPage(),
+        AdminTab.contact => const AdminContactPage(),
+        AdminTab.team => const AdminTeamPage(),
+        AdminTab.log => const AdminLogPage(),
       };
 
   @override
@@ -76,6 +59,7 @@ class _AdminShellState extends State<AdminShell> {
     super.initState();
     // El rol decide qué botones se ven (el servidor igual lo hace cumplir)
     ProAdminService.instance.loadMe();
+    AdminInbox.instance.load();
     // Ctrl K en cualquier parte (prueba del 24 nov): con el atajo atado al foco, tras
     // tocar una zona sin foco (el fondo de una lista) no hacía nada
     HardwareKeyboard.instance.addHandler(_onKey);
@@ -100,7 +84,7 @@ class _AdminShellState extends State<AdminShell> {
   Future<void> _search() async {
     _searching = true;
     try {
-      await AdminSearchDialog.show(context, onOpenSection: _go);
+      await AdminSearchDialog.show(context);
     } finally {
       _searching = false;
     }
@@ -109,115 +93,66 @@ class _AdminShellState extends State<AdminShell> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final wide = MediaQuery.of(context).size.width >= 900;
-    final menu = _Menu(selected: _section, email: widget.email, showSearch: !wide, onSelect: (s) {
-      _go(s);
-      if (!wide) Navigator.of(context).maybePop();
-    }, onSignOut: widget.onSignOut, onSearch: () {
-      if (!wide) Navigator.of(context).maybePop();
-      _search();
-    });
-
-    return CallbackShortcuts(
-      bindings: const {},
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-      backgroundColor: c.paper,
-      appBar: wide
-          ? null
-          : AppBar(
-              title: Text('Stockealo · ${_section.label}'),
-              backgroundColor: c.paper,
-              actions: [
-                IconButton(tooltip: 'Buscar', onPressed: _search, icon: const Icon(Icons.search_outlined)),
-              ],
-            ),
-      drawer: wide ? null : Drawer(backgroundColor: c.surface, child: SafeArea(child: menu)),
-      body: wide
-          ? Row(
-              children: [
-                Container(
-                  width: 248,
-                  decoration: BoxDecoration(color: c.surface, border: Border(right: BorderSide(color: c.line))),
-                  child: SafeArea(child: menu),
-                ),
-                Expanded(
-                  child: Column(
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    return ListenableBuilder(
+      listenable: AdminInbox.instance,
+      builder: (context, _) {
+        final inbox = AdminInbox.instance;
+        final menu = Builder(
+          builder: (context) => _Menu(
+            selected: _tab.section,
+            email: widget.email,
+            pending: inbox.count,
+            onSelect: (s) {
+              if (!wide) Navigator.of(context).maybePop();
+              // Tocar la sección donde ya estás no te saca de tu pestaña
+              if (s != _tab.section) _go(s.tabs.first);
+            },
+            onSignOut: widget.onSignOut,
+            onSearch: () {
+              if (!wide) Navigator.of(context).maybePop();
+              _search();
+            },
+          ),
+        );
+        final page = AdminTabScope(
+          tab: _tab,
+          onOpen: _go,
+          pending: {AdminTab.messages: inbox.messages?.length ?? 0, AdminTab.errors: inbox.errors?.length ?? 0},
+          child: KeyedSubtree(key: ValueKey(_tab), child: _page()),
+        );
+        return Scaffold(
+          backgroundColor: c.paper,
+          appBar: wide
+              ? null
+              : AppBar(
+                  backgroundColor: c.paper,
+                  title: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _TopBar(section: _section, onSearch: _search),
-                      Expanded(child: KeyedSubtree(key: ValueKey(_section), child: _page())),
+                      Text(_tab.section.label, style: AppText.title(context)),
+                      Text('Panel de administración', style: AppText.caption(context, color: c.inkMuted)),
                     ],
                   ),
+                  actions: [
+                    IconButton(tooltip: 'Buscar', onPressed: _search, icon: const Icon(Icons.search_outlined)),
+                  ],
                 ),
-              ],
-            )
-          : KeyedSubtree(key: ValueKey(_section), child: _page()),
-        ),
-      ),
-    );
-  }
-}
-
-/// Barra de arriba (computador): dónde estás, el buscador con Ctrl K y tu rol
-class _TopBar extends StatelessWidget {
-  final AdminSection section;
-  final VoidCallback onSearch;
-
-  const _TopBar({required this.section, required this.onSearch});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Container(
-      height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
-      decoration: BoxDecoration(color: c.surface, border: Border(bottom: BorderSide(color: c.line))),
-      child: Row(
-        children: [
-          Text(section.group, style: AppText.small(context)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
-            child: Icon(Icons.chevron_right_outlined, size: 16, color: c.inkFaint),
-          ),
-          Text(section.label, style: AppText.body(context, weight: FontWeight.w700)),
-          const Spacer(),
-          SizedBox(
-            width: 320,
-            child: Material(
-              color: c.surfaceMuted,
-              borderRadius: BorderRadius.circular(AppRadius.control),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                onTap: onSearch,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm + 2),
-                  child: Row(
-                    children: [
-                      Icon(Icons.search_outlined, size: 18, color: c.inkMuted),
-                      const SizedBox(width: AppSpace.sm),
-                      Expanded(
-                        child: Text('Buscar correo, negocio, código o pago',
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.small(context)),
-                      ),
-                      const StatusPill('Ctrl K', tone: AppTone.neutral, compact: true),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: AppSpace.md),
-          ValueListenableBuilder<String>(
-            valueListenable: ProAdminService.instance.role,
-            builder: (context, role, _) => StatusPill(
-              switch (role) { 'OWNER' => 'Dueño', 'SUPPORT' => 'Soporte', _ => 'Solo lectura' },
-              tone: role == 'OWNER' ? AppTone.accent : AppTone.neutral,
-              compact: true,
-            ),
-          ),
-        ],
-      ),
+          drawer: wide ? null : Drawer(backgroundColor: c.surface, child: SafeArea(child: menu)),
+          body: wide
+              ? Row(
+                  children: [
+                    Container(
+                      width: 248,
+                      decoration: BoxDecoration(color: c.surface, border: Border(right: BorderSide(color: c.line))),
+                      child: SafeArea(child: menu),
+                    ),
+                    Expanded(child: page),
+                  ],
+                )
+              : page,
+        );
+      },
     );
   }
 }
@@ -225,17 +160,17 @@ class _TopBar extends StatelessWidget {
 class _Menu extends StatelessWidget {
   final AdminSection selected;
   final String email;
+
+  /// Mensajes y errores sin revisar, junto a «Ayuda»
+  final int pending;
   final ValueChanged<AdminSection> onSelect;
   final VoidCallback onSignOut;
   final VoidCallback onSearch;
 
-  /// En el computador el buscador está en la barra de arriba (sin repetirlo)
-  final bool showSearch;
-
   const _Menu({
-    this.showSearch = true,
     required this.selected,
     required this.email,
+    required this.pending,
     required this.onSelect,
     required this.onSignOut,
     required this.onSearch,
@@ -271,13 +206,27 @@ class _Menu extends StatelessWidget {
           ),
         ),
         // Búsqueda global: correo, negocio, código Pro o referencia de pago
-        if (showSearch) Padding(
+        Padding(
           padding: const EdgeInsets.fromLTRB(AppSpace.sm, 0, AppSpace.sm, AppSpace.sm),
-          child: OutlinedButton.icon(
-            onPressed: onSearch,
-            icon: const Icon(Icons.search_outlined, size: 18),
-            label: const Align(alignment: Alignment.centerLeft, child: Text('Buscar…')),
-            style: OutlinedButton.styleFrom(foregroundColor: c.inkMuted, alignment: Alignment.centerLeft),
+          child: Material(
+            color: c.surfaceMuted,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              onTap: onSearch,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm + 2),
+                child: Row(
+                  children: [
+                    Icon(Icons.search_outlined, size: 18, color: c.inkMuted),
+                    const SizedBox(width: AppSpace.sm),
+                    Expanded(child: Text('Buscar', style: AppText.small(context, color: c.inkMuted))),
+                    // El atajo solo sirve con teclado
+                    if (MediaQuery.sizeOf(context).width >= 900) Text('Ctrl K', style: AppText.caption(context, color: c.inkFaint)),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
         Expanded(
@@ -285,13 +234,6 @@ class _Menu extends StatelessWidget {
             padding: EdgeInsets.zero,
             children: [
         for (final s in AdminSection.values) ...[
-          // Nombre del grupo antes de su primera sección
-          if (s.index == 0 || AdminSection.values[s.index - 1].group != s.group)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.lg, AppSpace.xs),
-              child: Text(s.group.toUpperCase(),
-                  style: AppText.caption(context, weight: FontWeight.w700).copyWith(letterSpacing: 0.8)),
-            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm, vertical: 1),
             child: Material(
@@ -316,6 +258,12 @@ class _Menu extends StatelessWidget {
                                   weight: s == selected ? FontWeight.w600 : FontWeight.w500,
                                   color: s == selected ? c.onAccent : c.ink)),
                         ),
+                        if (s == AdminSection.help && pending > 0)
+                          Semantics(
+                            label: '$pending sin revisar',
+                            excludeSemantics: true,
+                            child: StatusPill('$pending', tone: AppTone.warning, compact: true),
+                          ),
                       ],
                     ),
                   ),

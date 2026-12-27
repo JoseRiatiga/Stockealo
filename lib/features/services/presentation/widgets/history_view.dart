@@ -8,6 +8,9 @@ import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../business/models/business.dart';
+import '../../../sales/data/sales_repository.dart';
+import '../../../sales/models/sale.dart';
+import '../../../../core/utils/join_names.dart';
 import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
 import '../../../../core/design/app_dialog.dart';
@@ -69,6 +72,11 @@ class _HistoryViewState extends State<HistoryView> {
   }
 
   Future<void> _reopen(WorkOrder o) async {
+    // Lo que se anula con el cobro se dice antes (0.18.30)
+    final products = await SalesRepository.instance.productSalesOf(o.id);
+    final loose = await SalesRepository.instance.looseProductSalesOf(o);
+    if (!mounted) return;
+    String names(List<Sale> sales) => joinNames([for (final s in sales) '${s.quantity} × ${s.listName}'], max: 3);
     final note = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
@@ -78,6 +86,15 @@ content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text('Se anulan sus ventas (y el fiado, si lo hubo) y vuelve al tablero como listo para cobrar.'),
+            if (products.isNotEmpty) ...[
+              const SizedBox(height: AppSpace.sm),
+              Text('También se anula y vuelve al inventario: ${names(products)}.'),
+            ],
+            if (loose.isNotEmpty) ...[
+              const SizedBox(height: AppSpace.sm),
+              Text('Esto se cobró en otra venta y no se anula aquí: ${names(loose)}. Anúlalo en Ventas.'),
+            ],
+            const SizedBox(height: AppSpace.md),
             TextField(
               controller: note,
               textCapitalization: TextCapitalization.sentences,
@@ -99,7 +116,7 @@ actions: [
       if (mounted) AppToast.showSuccess(context, 'Cobro anulado. ${o.title} volvió al tablero.');
       await _search(_query.text);
     } catch (e) {
-      if (mounted) AppToast.showError(context, '$e');
+      if (mounted) AppToast.showError(context, '$e'.replaceFirst('Bad state: ', '').replaceFirst('Exception: ', ''));
     }
   }
 

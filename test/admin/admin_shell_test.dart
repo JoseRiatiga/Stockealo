@@ -4,10 +4,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stockealo/admin/admin_section.dart';
 import 'package:stockealo/admin/admin_shell.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 
-/// Re-diseño del panel admin: menú en grupos como el de la app y barra de arriba con Ctrl K
+/// El marco del panel: cinco secciones y el buscador en el menú (0.18.30)
 void main() {
   for (final size in const [Size(1300, 820), Size(390, 820)]) {
     testWidgets('marco del panel a ${size.width.toInt()} px', (tester) async {
@@ -22,8 +23,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
       if (size.width >= 900) {
-        expect(find.text('OPERACIÓN'), findsOneWidget);
-        expect(find.text('INGRESOS'), findsOneWidget);
+        for (final s in AdminSection.values) {
+          expect(find.text(s.label), s == AdminSection.home ? findsNWidgets(2) : findsOneWidget);
+        }
         expect(find.text('Ctrl K'), findsOneWidget);
       }
       final out = Platform.environment['PREVIEW_OUT'];

@@ -349,13 +349,20 @@ actions: [
   }
 
   Future<void> _checkout(WorkOrder order) async {
+    // Ya estaba cobrado y no se había marcado (0.18.30): no se cobra otra vez
+    if (await _repo.settleIfCharged(order) != null) {
+      await _load();
+      if (mounted) AppToast.showInfo(context, '${order.title} ya estaba cobrado. Quedó en el historial.');
+      return;
+    }
+    if (!mounted) return;
     final paid = await CheckoutSheet.show(
       context,
       order: order,
       business: widget.business,
       staffNames: {for (final s in _board?.staff ?? const <StaffMember>[]) s.id: s.name},
     );
-    if (paid == true) {
+    if (paid) {
       await _load();
       // Sale el recibo; desde ahí se le escribe al cliente (0.18.29)
       final delivered = await _repo.getOrder(order.id);
@@ -618,7 +625,7 @@ actions: [
               decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
               child: Text(
                 '${s.name.split(' ').first} · ${active.isNotEmpty && state == StaffState.available ? 'Con ${active.length}' : state.label}'
-                '${active.isEmpty ? '' : ' (${active.map((r) => r.order.title).join(', ')})'}'
+                '${active.isEmpty ? '' : ' (${{for (final r in active) r.order.title}.join(', ')})'}'
                 '${board.outOfShift(s.id, appNow()) ? ' · fuera de turno' : ''}',
                 style: TextStyle(fontSize: AppText.sizeSmall, fontWeight: FontWeight.w600, color: fg),
               ),

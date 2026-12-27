@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../core/design/filter_tabs.dart';
 import '../core/theme/app_tokens.dart';
 import '../features/pro/data/pro_admin_service.dart';
 import 'admin_user_detail.dart';
 import 'admin_widgets.dart';
 
-/// Cuentas registradas: correo, nombre, celular, negocios y si tienen Pro
+/// Clientes › Personas: las cuentas, con o sin negocio. En su ficha van el contacto y las notas
 class AdminUsersPage extends StatefulWidget {
   const AdminUsersPage({super.key});
 
@@ -16,6 +17,9 @@ class AdminUsersPage extends StatefulWidget {
 class _AdminUsersPageState extends State<AdminUsersPage> {
   List<AdminUser> _users = const [];
   String _search = '';
+
+  /// all, new (esta semana) o none (sin negocio)
+  String _show = 'all';
   bool _loading = true;
   String? _error;
 
@@ -43,18 +47,26 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final week = DateTime.now().subtract(const Duration(days: 7));
+    final visible = [
+      for (final u in _users)
+        if (switch (_show) { 'new' => u.createdAt?.isAfter(week) == true, 'none' => u.businesses == 0, _ => true }) u,
+    ];
     final state = AdminLoadState(
       loading: _loading,
       error: _error,
-      empty: _users.isEmpty,
-      emptyText: _search.isEmpty ? 'Todavía no hay cuentas' : 'No hay cuentas con «$_search»',
+      empty: visible.isEmpty,
+      emptyText: _search.isNotEmpty
+          ? 'No hay cuentas con «$_search»'
+          : switch (_show) { 'new' => 'Nadie nuevo esta semana', 'none' => 'Todas las cuentas tienen negocio', _ => 'Todavía no hay cuentas' },
       emptyDetail: _search.isEmpty ? null : 'Busca por correo, nombre o celular.',
       emptyIcon: Icons.people_outline,
       onRetry: _load,
     );
     return AdminPage(
-      title: 'Usuarios',
-      subtitle: _loading ? null : '${_users.length} cuentas${_search.isEmpty ? '' : ' encontradas'}',
+      width: AdminWidth.full,
+      title: 'Personas',
+      subtitle: _loading ? null : '${_users.length} ${_users.length == 1 ? 'cuenta' : 'cuentas'}${_search.isEmpty ? '' : ' encontradas'}',
       onRefresh: _load,
       children: [
         AdminSearchField(
@@ -64,10 +76,19 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
             _load();
           },
         ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilterTabs<String>(
+            options: const {'all': 'Todas', 'new': 'Nuevas esta semana', 'none': 'Sin negocio'},
+            value: _show,
+            onChanged: (v) => setState(() => _show = v),
+          ),
+        ),
+        const SizedBox(height: AppSpace.md),
         if (state.blocking)
           state
         else
-          for (final u in _users)
+          for (final u in visible)
             // Toda la tarjeta abre la ficha de soporte de la cuenta
             InkWell(
               borderRadius: BorderRadius.circular(AppRadius.card),
@@ -97,14 +118,16 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                             if (u.pro) ...[const SizedBox(width: AppSpace.sm), const AdminBadge('Pro', tone: AdminTone.good)],
                           ],
                         ),
+                        // Sin nombre, el correo ya es el título: no se repite
+                        if (u.name?.trim().isNotEmpty == true || u.phone?.isNotEmpty == true)
+                          Text(
+                            [if (u.name?.trim().isNotEmpty == true) u.email, if (u.phone?.isNotEmpty == true) u.phone!].join(' · '),
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
+                          ),
                         Text(
-                          [u.email, if (u.phone?.isNotEmpty == true) u.phone!].join(' · '),
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
-                        ),
-                        Text(
-                          'Registro ${adminDate(u.createdAt)} · Último ingreso ${adminDate(u.lastSignInAt)} · '
-                          '${u.businesses} ${u.businesses == 1 ? 'negocio' : 'negocios'}',
+                          '${u.businesses == 0 ? 'Sin negocio' : '${u.businesses} ${u.businesses == 1 ? 'negocio' : 'negocios'}'} · '
+                          '${u.lastSignInAt == null ? 'no ha entrado' : 'entró ${adminWhen(u.lastSignInAt)}'} · se registró el ${adminDay(u.createdAt)}',
                           style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkFaint),
                         ),
                       ],

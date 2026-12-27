@@ -22,16 +22,15 @@ String adminShortDate(DateTime d, {DateTime? now}) =>
 /// Plata en pesos, como se escribe en el panel
 String adminMoney(num pesos) => CurrencyFormatter.formatIn(pesos.toDouble(), 'COP');
 
-/// Dar Pro (0.18.29): la misma ventana desde Suscripciones y desde la ficha del cliente.
+/// Dar Pro (0.18.29), desde la ficha del negocio.
 /// Pregunta si te pagó, y guarda el plan y su pago en la misma operación.
 class GiveProForm extends StatefulWidget {
-  /// Desde la ficha: el negocio ya está escogido
-  final AdminBusiness? business;
+  final AdminBusiness business;
 
-  const GiveProForm({super.key, this.business});
+  const GiveProForm({super.key, required this.business});
 
   /// true si se dio
-  static Future<bool> show(BuildContext context, {AdminBusiness? business}) async =>
+  static Future<bool> show(BuildContext context, {required AdminBusiness business}) async =>
       await AppSheet.show<bool>(
         context: context,
         title: 'Dar Pro',
@@ -49,7 +48,6 @@ class _GiveProFormState extends State<GiveProForm> {
   /// Una por ventana: tocar dos veces, o reintentar sin señal, no da los días dos veces
   final _requestId = const Uuid().v4();
   final _payment = _PaymentFields();
-  late AdminBusiness? _business = widget.business;
   List<AdminSubscription> _current = const [];
   List<AdminPlan> _plans = const [];
   String _kind = 'business';
@@ -61,7 +59,7 @@ class _GiveProFormState extends State<GiveProForm> {
   void initState() {
     super.initState();
     _loadPlans();
-    if (_business != null) _loadCurrent(_business!);
+    _loadCurrent();
   }
 
   @override
@@ -80,10 +78,10 @@ class _GiveProFormState extends State<GiveProForm> {
     }
   }
 
-  Future<void> _loadCurrent(AdminBusiness b) async {
+  Future<void> _loadCurrent() async {
     try {
-      final subs = await ProAdminService.instance.listSubscriptions(businessId: b.id);
-      if (!mounted || _business?.id != b.id) return;
+      final subs = await ProAdminService.instance.listSubscriptions(businessId: widget.business.id);
+      if (!mounted) return;
       setState(() {
         _current = subs;
         if (subs.any((s) => s.kind == 'services')) _kind = 'services';
@@ -94,22 +92,12 @@ class _GiveProFormState extends State<GiveProForm> {
     }
   }
 
-  void _pick(AdminBusiness? b) {
-    setState(() {
-      _business = b;
-      _current = const [];
-      _kind = 'business';
-      _suggest();
-    });
-    if (b != null) _loadCurrent(b);
-  }
-
   /// El precio del plan; se puede cambiar. Lo que ya se escribió a mano no se toca
   void _suggest() => _payment.suggest(suggestedPlanPrice(_plans, _kind, _days));
 
   /// Hasta cuándo tiene cada plan: «Pro · hasta el 26 dic»
   String get _status {
-    if (_current.isEmpty) return _business?.pro == true ? 'Ya tiene Pro' : 'Sin Pro';
+    if (_current.isEmpty) return widget.business.pro ? 'Ya tiene Pro' : 'Sin Pro';
     return [for (final kind in {for (final s in _current) s.kind}) '${proKindLabel(kind)} · ${_until(kind)}'].join('\n');
   }
 
@@ -120,8 +108,8 @@ class _GiveProFormState extends State<GiveProForm> {
   }
 
   Future<void> _save() async {
-    final b = _business;
-    if (b == null || _saving) return;
+    final b = widget.business;
+    if (_saving) return;
     setState(() => _saving = true);
     try {
       await ProAdminService.instance.givePro(
@@ -151,12 +139,7 @@ class _GiveProFormState extends State<GiveProForm> {
       builder: (context, _) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          BusinessPick(
-            selected: _business,
-            status: _status,
-            onChanged: widget.business == null ? _pick : null,
-          ),
-          if (_business != null) ...[
+          BusinessPick(selected: widget.business, status: _status, onChanged: null),
             const _Label('¿Qué plan?'),
             Align(
               alignment: Alignment.centerLeft,
@@ -207,15 +190,12 @@ class _GiveProFormState extends State<GiveProForm> {
                 ),
               ),
             ],
-          ],
           const SizedBox(height: AppSpace.lg),
           FilledButton(
-            onPressed: _business == null || _saving || (_paid && _payment.amount <= 0) ? null : _save,
+            onPressed: _saving || (_paid && _payment.amount <= 0) ? null : _save,
             child: Text(_saving
                 ? 'Guardando…'
-                : _business == null
-                    ? 'Escoge el negocio'
-                    : !_paid
+                : !_paid
                         ? 'Dar Pro de regalo'
                         : _payment.amount <= 0
                             ? 'Escribe cuánto te pagó'

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stockealo/admin/admin_team_page.dart';
+import 'package:stockealo/admin/admin_log_page.dart';
+import 'package:stockealo/admin/admin_payment_sheets.dart';
 import 'package:stockealo/core/services/maintenance_service.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/core/widgets/maintenance_gate.dart';
@@ -119,26 +120,21 @@ void main() {
   });
 
   test('el registro de acciones se lee en español', () {
-    expect(
-      AdminTeamPageLabels.label({'action': 'grant_pro', 'detail': {'days': 30}}),
-      'Dio Pro 1 mes a un negocio',
-    );
-    // Re-diseño del panel: dice a qué negocio, y las acciones nuevas tienen texto
-    expect(
-      AdminTeamPageLabels.label({'action': 'grant_pro', 'detail': {'days': 365, 'kind': 'services', 'business_id': 'b1'}},
-          businesses: {'b1': 'Miselanea'}),
-      'Dio Pro Servicios 1 año a Miselanea',
-    );
-    expect(
-      AdminTeamPageLabels.label({'action': 'grant_branch_slots', 'detail': {'slots': 2, 'days': 30, 'business_id': 'b1'}},
-          businesses: {'b1': 'LAVADERO'}),
-      'Dio 2 cupos de sede a LAVADERO (1 mes)',
-    );
-    expect(AdminTeamPageLabels.label({'action': 'feedback_update', 'detail': {'status': 'DESCARTADO'}}), 'Descartó un mensaje de soporte');
-    expect(
-      AdminTeamPageLabels.label({'action': 'set_admin', 'detail': {'email': 'ana@x.com', 'role': 'SUPPORT'}}),
-      'Puso a ana@x.com como Soporte',
-    );
-    expect(AdminTeamPageLabels.label({'action': 'end_maintenance'}), 'Terminó el mantenimiento');
+    String label(String action, Map<String, dynamic> detail, {String? business, bool mine = false}) =>
+        adminActionLabel({'action': action, 'detail': detail, 'business': business, 'mine': mine});
+    expect(label('grant_pro', {'days': 30}), 'Le dio 1 mes de Pro a un negocio');
+    expect(label('grant_pro', {'days': 365, 'kind': 'services'}, business: 'Prueba Ropa', mine: true), 'Le diste 1 año de Pro Servicios a Prueba Ropa');
+    expect(label('grant_branch_slots', {'slots': 2, 'days': 30}, business: 'Prueba Ropa'), 'Le dio 2 cupos de sede a Prueba Ropa por 1 mes');
+    expect(label('feedback_update', {'status': 'DESCARTADO'}), 'Descartó un mensaje');
+    expect(label('set_admin', {'email': 'ana@x.com', 'role': 'SUPPORT'}), 'Puso a ana@x.com como Soporte');
+    expect(label('end_maintenance', {}), 'Terminó el mantenimiento');
+    // 0.18.30: a qué negocio, cuánto cambió un precio, y nada con el nombre interno
+    expect(label('end_subscription', {'id': 'x'}, business: 'Prueba Ropa', mine: true), 'Terminaste la suscripción de Prueba Ropa');
+    expect(label('set_test_business', {'test': true}, business: 'Prueba Ropa', mine: true), 'Marcaste Prueba Ropa como negocio de prueba');
+    expect(label('set_plan', {'id': 'business_month_cop', 'price': 39900, 'before': 34900}, mine: true),
+        'Cambiaste el precio de Pro · Mensual de ${adminMoney(34900)} a ${adminMoney(39900)}');
+    for (final action in const ['delete_test_business', 'error_status', 'set_branch_slot_prices', 'save_pro_coupon', 'set_pro_coupon_active', 'algo_nuevo']) {
+      expect(label(action, {}), isNot(contains('_')), reason: action);
+    }
   });
 }

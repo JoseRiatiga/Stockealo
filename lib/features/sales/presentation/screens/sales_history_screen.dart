@@ -65,13 +65,26 @@ class SalesHistoryScreen extends StatefulWidget {
     return days;
   }
 
-  /// «4 ventas · 1 devolución»: cuenta comprobantes y las devoluciones van aparte,
-  /// sin sumarse a las ventas (0.16.6, decisión N3)
+  /// «4 ventas · 1 anulada · 1 devolución»: cuenta comprobantes. Las devoluciones (0.16.6,
+  /// decisión N3) y las anuladas (0.18.30) van aparte, sin sumarse: así dice lo mismo que Inicio
   static String countLabel(List<List<Sale>> groups) {
-    final returns = groups.where((g) => g.isNotEmpty && g.first.isReturn).length;
-    final sales = groups.length - returns;
-    final text = '$sales ${sales == 1 ? 'venta' : 'ventas'}';
-    return returns == 0 ? text : '$text · $returns ${returns == 1 ? 'devolución' : 'devoluciones'}';
+    var sales = 0, voided = 0, returns = 0;
+    for (final g in groups) {
+      if (g.every((s) => s.isVoided)) {
+        // La devolución de una venta anulada se anuló con ella: es la misma
+        if (!g.first.isReturn) voided++;
+      } else if (g.first.isReturn) {
+        returns++;
+      } else {
+        sales++;
+      }
+    }
+    String count(int n, String one, String many) => '$n ${n == 1 ? one : many}';
+    return [
+      if (sales > 0 || voided + returns == 0) count(sales, 'venta', 'ventas'),
+      if (voided > 0) count(voided, 'anulada', 'anuladas'),
+      if (returns > 0) count(returns, 'devolución', 'devoluciones'),
+    ].join(' · ');
   }
 
   @override
@@ -260,7 +273,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
               RestockTabs(value: restock, onChanged: (v) => setLocal(() => restock = v)),
               const SizedBox(height: AppSpace.md),
               if (refundOptions.length > 1) ...[
-                Text('Se pagó en pago mixto. ¿Cómo le devuelves la plata?', style: AppText.body(ctx, weight: FontWeight.w600)),
+                Text('Se pagó con varios medios. ¿Cómo le devuelves la plata?', style: AppText.body(ctx, weight: FontWeight.w600)),
                 const SizedBox(height: AppSpace.sm),
                 FilterTabs<String>(
                   wrap: true,

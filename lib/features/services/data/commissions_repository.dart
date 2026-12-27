@@ -76,16 +76,16 @@ class CommissionsRepository {
   }
 
   /// Al cobrar un trabajo: comisiones por servicio y la propina repartida
-  Future<List<Commission>> recordForOrder({
+  /// ([renters]: quien alquila la silla se queda con todo lo de sus servicios, 0.14.0).
+  /// No guarda nada: se guardan en la misma operación del cobro (0.18.30)
+  static List<Commission> forOrder({
     required WorkOrder order,
     required List<ChargedLine> charged,
+    required Set<String> renters,
+    required DateTime at,
     double tip = 0,
-    DateTime? now,
-  }) async {
-    final at = now ?? appNow();
+  }) {
     final created = <Commission>[];
-    // Quien alquila la silla se queda con todo lo de sus servicios (0.14.0)
-    final renters = await rentersOf(order.businessId);
     for (final ch in charged) {
       for (final part in split(ch.total, ch.line.commissionPct, ch.line.staffIds, renters: renters)) {
         final rents = renters.contains(part.staffId);
@@ -123,10 +123,14 @@ class CommissionsRepository {
         ));
       }
     }
-    for (final c in created) {
-      await _insert(c);
-    }
     return created;
+  }
+
+  /// Sube las comisiones que ya quedaron guardadas en el equipo
+  static void upload(List<Commission> created) {
+    for (final c in created) {
+      SupabaseService.instance.upsertCommissionToCloud(c.toMap());
+    }
   }
 
   /// Se anuló una venta de servicio: fuera sus comisiones pendientes; las pagadas

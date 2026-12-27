@@ -7,10 +7,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:stockealo/admin/admin_business_detail.dart';
 import 'package:stockealo/admin/admin_payment_sheets.dart';
 import 'package:stockealo/admin/admin_payments_page.dart';
 import 'package:stockealo/admin/admin_subscriptions_page.dart';
-import 'package:stockealo/admin/admin_team_page.dart';
+import 'package:stockealo/admin/admin_log_page.dart';
 import 'package:stockealo/admin/admin_user_detail.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/features/pro/data/pro_admin_service.dart';
@@ -69,6 +70,13 @@ void main() {
             {'kind': 'business', 'source': 'manual', 'manual_paid': true, 'starts_at': iso(now), 'ends_at': iso(DateTime(2027, 12, 26)), 'active': true, 'business': 'Prueba Ropa'},
             {'kind': 'business', 'source': 'manual', 'gift': true, 'starts_at': iso(now), 'ends_at': iso(DateTime(2027, 12, 26)), 'active': true, 'business': 'Prueba Ropa'},
           ],
+        };
+      case 'admin_business_detail':
+        return {
+          'id': 'b1', 'name': 'Prueba Ropa', 'country': 'CO', 'owner_email': 'cliente@ejemplo.com',
+          'pro': {'active': true, 'kind': 'business', 'ends_at': iso(DateTime(2027, 12, 26))},
+          'branches': {'allowance': 0, 'open': 0, 'slots': []},
+          'payments': [],
         };
       case 'admin_list_notes':
         return {'notes': [], 'contacted': null};
@@ -176,10 +184,8 @@ void main() {
   }
 
   Future<void> openGive(WidgetTester tester) async {
-    await open(tester, const AdminSubscriptionsPage());
+    await open(tester, const SingleChildScrollView(child: AdminBusinessPanel(businessId: 'b1')));
     await tester.tap(find.text('Dar Pro'));
-    await settle(tester);
-    await tester.tap(find.widgetWithText(ListTile, 'Prueba Ropa'));
     await settle(tester);
   }
 
@@ -276,7 +282,7 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('Pagos: sumas de la nube, separadas, y siguen el filtro de prueba', (tester) async {
+  testWidgets('Pagos: sumas de la nube, separadas, y siempre sin los pagos de prueba', (tester) async {
     await open(tester, const AdminPaymentsPage(), size: const Size(1200, 900));
     expect(find.textContaining('79.800'), findsOneWidget);
     expect(find.textContaining('209.600'), findsOneWidget);
@@ -287,12 +293,18 @@ void main() {
     await save(tester, 'pagos_1200');
     await tester.tap(find.byType(FilterChip));
     await settle(tester);
-    expect(find.textContaining('81.800'), findsOneWidget);
+    expect(find.textContaining('79.800'), findsOneWidget, reason: 'mostrar los de prueba no cambia las sumas');
+    expect(find.textContaining('209.600'), findsOneWidget);
+    expect(find.text('De prueba, no suma'), findsOneWidget, reason: 'solo el pago hecho por el equipo');
+    await save(tester, 'pagos_prueba_1200');
   });
 
   testWidgets('Pagos en el celular, sin desbordes', (tester) async {
     await open(tester, const AdminPaymentsPage());
     await save(tester, 'pagos_390');
+    await tester.tap(find.byType(FilterChip));
+    await settle(tester);
+    await save(tester, 'pagos_prueba_390');
   });
 
   testWidgets('Anular pago: confirma, y queda tachado sin sumar', (tester) async {
@@ -318,10 +330,13 @@ void main() {
     expect(find.textContaining('79.800'), findsOneWidget);
   });
 
-  testWidgets('desde la ficha se abre la misma ventana, con el negocio ya escogido', (tester) async {
+  testWidgets('la ficha de la persona lleva a la del negocio, y ahí se da Pro', (tester) async {
     await open(tester, const SingleChildScrollView(child: AdminUserDetailDialog(email: 'cliente@ejemplo.com')), size: const Size(1200, 1000));
     expect(find.textContaining('pagado por fuera'), findsOneWidget);
     expect(find.textContaining('de regalo'), findsOneWidget);
+    expect(find.text('Dar Pro'), findsNothing, reason: 'solo está en la ficha del negocio');
+    await tester.tap(find.text('Ver ficha'));
+    await settle(tester);
     await tester.tap(find.text('Dar Pro'));
     await settle(tester);
     expect(find.text('Los días se suman a lo que ya tenga.'), findsOneWidget);
@@ -334,19 +349,35 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('Suscripciones: Pagado por fuera, Regalo y Dado a mano', (tester) async {
+  testWidgets('Suscripciones: un renglón por negocio, con sus periodos adentro', (tester) async {
     await open(tester, const AdminSubscriptionsPage());
-    expect(find.text('Pagado por fuera'), findsOneWidget);
-    expect(find.text('Regalo'), findsOneWidget);
-    expect(find.text('Dado a mano'), findsOneWidget);
+    expect(find.text('Prueba Ropa'), findsOneWidget);
+    expect(find.text('3 periodos'), findsOneWidget);
+    expect(find.text('Dar Pro'), findsNothing);
+    await tester.tap(find.text('Prueba Ropa'));
+    await settle(tester);
+    expect(find.text('No suma'), findsOneWidget);
+    expect(find.text('Sin pago anotado'), findsOneWidget);
+    expect(find.text(adminMoney(39900)), findsOneWidget);
     await save(tester, 'suscripciones');
+    // Terminar cierra juntos todos los vigentes: si queda uno, el negocio sigue con Pro
+    await tester.tap(find.text('Terminar suscripción'));
+    await settle(tester);
+    expect(sent('admin_end_subscriptions'), isEmpty);
+    await tester.tap(find.text('Terminar'));
+    await settle(tester);
+    expect(sent('admin_end_subscriptions').single['p_ids'], unorderedEquals([
+      if (DateTime(2026, 12, 26).isAfter(now)) 's1',
+      's2',
+      's3',
+    ]));
+    await tester.pump(const Duration(seconds: 6));
   });
 
   test('la actividad del panel cuenta los pagos', () {
-    String label(String action, Map<String, dynamic> detail) =>
-        AdminTeamPageLabels.label({'action': action, 'detail': {'business_id': 'b1', ...detail}}, businesses: {'b1': 'Prueba Ropa'});
-    expect(label('grant_pro', {'days': 30, 'kind': 'business'}), 'Dio Pro 1 mes a Prueba Ropa');
-    expect(label('grant_pro', {'days': 7, 'kind': 'business', 'gift': true}), 'Dio Pro 1 semana a Prueba Ropa de regalo');
+    String label(String action, Map<String, dynamic> detail) => adminActionLabel({'action': action, 'detail': detail, 'business': 'Prueba Ropa'});
+    expect(label('grant_pro', {'days': 30, 'kind': 'business'}), 'Le dio 1 mes de Pro a Prueba Ropa');
+    expect(label('grant_pro', {'days': 7, 'kind': 'business', 'gift': true}), 'Le dio 1 semana de Pro a Prueba Ropa, de regalo');
     expect(label('grant_pro', {'days': 30, 'kind': 'business', 'amount': 39900}), contains('y anotó un pago de ${adminMoney(39900)}'));
     expect(label('record_payment', {'amount': 39900}), 'Anotó un pago de ${adminMoney(39900)} de Prueba Ropa');
     expect(label('void_payment', {'amount': 39900}), 'Anuló un pago de ${adminMoney(39900)} de Prueba Ropa');

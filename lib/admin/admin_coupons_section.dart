@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/design/app_dialog.dart';
 import '../core/design/status_pill.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/utils/coupons.dart';
@@ -24,17 +25,6 @@ const _validities = <int?>[null, 7, 30, 90];
 
 class _AdminCouponsSectionState extends State<AdminCouponsSection> {
   final _admin = ProAdminService.instance;
-  final _code = TextEditingController();
-  final _value = TextEditingController();
-  final _maxUses = TextEditingController();
-  final _note = TextEditingController();
-
-  bool _percent = true;
-  final Set<String> _kinds = {'business', 'services'};
-  bool _firstOnly = false;
-  int? _validDays = 30;
-  bool _saving = false;
-
   List<Coupon> _coupons = const [];
   bool _loading = true;
   String? _error;
@@ -43,15 +33,6 @@ class _AdminCouponsSectionState extends State<AdminCouponsSection> {
   void initState() {
     super.initState();
     _load();
-  }
-
-  @override
-  void dispose() {
-    _code.dispose();
-    _value.dispose();
-    _maxUses.dispose();
-    _note.dispose();
-    super.dispose();
   }
 
   Future<void> _load() async {
@@ -71,6 +52,110 @@ class _AdminCouponsSectionState extends State<AdminCouponsSection> {
 
   String _money(num v) => CurrencyFormatter.formatCOP(v.toDouble());
 
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final state = AdminLoadState(
+      loading: _loading,
+      error: _error,
+      empty: _coupons.isEmpty,
+      emptyText: 'Todavía no hay cupones',
+      emptyDetail: 'Un cupón da un descuento al pagar Pro en la app.',
+      emptyIcon: Icons.local_offer_outlined,
+      onRetry: _load,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (state.blocking) state else for (final k in _coupons) _row(c, k),
+      ],
+    );
+  }
+
+  Widget _row(StockealoColors c, Coupon k) {
+    final tone = k.usable ? AppTone.success : AppTone.neutral;
+    final plans = k.kinds.map((e) => e == 'services' ? 'Pro Servicios' : 'Pro').join(' y ');
+    return AdminCard(
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(child: Text(k.code, style: AppText.mono(context, weight: FontWeight.w700))),
+                    const SizedBox(width: AppSpace.sm),
+                    StatusPill(k.stateLabel, tone: tone),
+                  ],
+                ),
+                const SizedBox(height: AppSpace.xs),
+                Text(
+                  '${k.discountLabel(_money)} en $plans · ${k.usesLabel}'
+                  '${k.firstPurchaseOnly ? ' · solo primera compra' : ''}'
+                  '${k.expiresAt != null ? ' · hasta ${k.expiresAt!.day}/${k.expiresAt!.month}/${k.expiresAt!.year}' : ''}',
+                  style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
+                ),
+                if (k.note != null) Text(k.note!, style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkFaint)),
+              ],
+            ),
+          ),
+          Switch(
+            value: k.active,
+            onChanged: !_admin.isOwner ? null : (v) async {
+              try {
+                await _admin.setCouponActive(k.code, v);
+                await _load();
+              } catch (e) {
+                if (mounted) AppToast.showError(context, adminCouponError('$e'));
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// El formulario de un cupón, en su ventana (0.18.30). true si lo creó
+class AdminCouponForm extends StatefulWidget {
+  const AdminCouponForm({super.key});
+
+  static Future<bool> show(BuildContext context) async =>
+      await AppSheet.show<bool>(
+        context: context,
+        title: 'Crear cupón de descuento',
+        subtitle: 'Sirve al pagar Pro con Wompi. Para regalar Pro completo, usa los códigos canjeables.',
+        maxWidth: 480,
+        builder: (_) => const AdminCouponForm(),
+      ) ==
+      true;
+
+  @override
+  State<AdminCouponForm> createState() => _AdminCouponFormState();
+}
+
+class _AdminCouponFormState extends State<AdminCouponForm> {
+  final _code = TextEditingController();
+  final _value = TextEditingController();
+  final _maxUses = TextEditingController();
+  final _note = TextEditingController();
+
+  bool _percent = true;
+  final Set<String> _kinds = {'business', 'services'};
+  bool _firstOnly = false;
+  int? _validDays = 30;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    _value.dispose();
+    _maxUses.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
   Future<void> _create() async {
     final value = double.tryParse(_value.text.replaceAll(RegExp(r'[^0-9.]'), ''));
     if (CouponText.normalize(_code.text).length < 4) {
@@ -88,7 +173,7 @@ class _AdminCouponsSectionState extends State<AdminCouponsSection> {
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
     try {
-      final code = await _admin.saveCoupon(
+      final code = await ProAdminService.instance.saveCoupon(
         code: CouponText.normalize(_code.text),
         percent: _percent ? value : null,
         amount: _percent ? null : value,
@@ -99,12 +184,8 @@ class _AdminCouponsSectionState extends State<AdminCouponsSection> {
         note: _note.text.trim(),
       );
       if (!mounted) return;
-      _code.clear();
-      _value.clear();
-      _maxUses.clear();
-      _note.clear();
       AppToast.showSuccess(context, 'Cupón $code creado.');
-      await _load();
+      Navigator.pop(context, true);
     } catch (e) {
       if (mounted) AppToast.showError(context, adminCouponError('$e'));
     } finally {
@@ -112,43 +193,17 @@ class _AdminCouponsSectionState extends State<AdminCouponsSection> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final state = AdminLoadState(
-      loading: _loading,
-      error: _error,
-      empty: _coupons.isEmpty,
-      emptyText: 'Todavía no hay cupones',
-      emptyDetail: 'Un cupón da un descuento al pagar Pro en la app.',
-      emptyIcon: Icons.local_offer_outlined,
-      onRetry: _load,
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AdminCard(child: _form(c)),
-        const SizedBox(height: AppSpace.lg),
-        Text('Cupones', style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w700, color: c.ink)),
-        const SizedBox(height: AppSpace.sm),
-        if (state.blocking) state else for (final k in _coupons) _row(c, k),
-      ],
-    );
-  }
-
   Widget _label(StockealoColors c, String text) => Padding(
         padding: const EdgeInsets.only(bottom: AppSpace.sm),
         child: Text(text, style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
       );
 
-  Widget _form(StockealoColors c) => Column(
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Crear cupón de descuento', style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w700, color: c.ink)),
-          const SizedBox(height: AppSpace.xs),
-          Text('Sirve al pagar Pro con Wompi. Para regalar Pro completo, usa los códigos canjeables.',
-              style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-          const SizedBox(height: AppSpace.md),
           TextField(
             controller: _code,
             textCapitalization: TextCapitalization.characters,
@@ -218,49 +273,6 @@ class _AdminCouponsSectionState extends State<AdminCouponsSection> {
           FilledButton(onPressed: _saving ? null : _create, child: Text(_saving ? 'Creando…' : 'Crear cupón')),
         ],
       );
-
-  Widget _row(StockealoColors c, Coupon k) {
-    final tone = k.usable ? AppTone.success : AppTone.neutral;
-    final plans = k.kinds.map((e) => e == 'services' ? 'Pro Servicios' : 'Pro').join(' y ');
-    return AdminCard(
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(child: Text(k.code, style: AppText.mono(context, weight: FontWeight.w700))),
-                    const SizedBox(width: AppSpace.sm),
-                    StatusPill(k.stateLabel, tone: tone),
-                  ],
-                ),
-                const SizedBox(height: AppSpace.xs),
-                Text(
-                  '${k.discountLabel(_money)} en $plans · ${k.usesLabel}'
-                  '${k.firstPurchaseOnly ? ' · solo primera compra' : ''}'
-                  '${k.expiresAt != null ? ' · hasta ${k.expiresAt!.day}/${k.expiresAt!.month}/${k.expiresAt!.year}' : ''}',
-                  style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
-                ),
-                if (k.note != null) Text(k.note!, style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkFaint)),
-              ],
-            ),
-          ),
-          Switch(
-            value: k.active,
-            onChanged: (v) async {
-              try {
-                await _admin.setCouponActive(k.code, v);
-                await _load();
-              } catch (e) {
-                if (mounted) AppToast.showError(context, adminCouponError('$e'));
-              }
-            },
-          ),
-        ],
-      ),
-    );
   }
 }
 

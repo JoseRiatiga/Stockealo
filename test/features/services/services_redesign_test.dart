@@ -42,6 +42,7 @@ void main() {
     name: 'Barbería',
     servicesEnabled: true,
     serviceType: ServiceTemplate.barberia.code,
+    cashRegisterEnabled: true,
     createdAt: now,
   );
 
@@ -298,6 +299,31 @@ void main() {
     await tester.tap(find.textContaining('Empezar con'));
     await waitFor(tester, find.text('Terminar'));
     expect(find.text('Terminar'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await drain(tester);
+  });
+
+  testWidgets('sin caja no dice «Caja cerrada», y dos servicios del mismo cliente dicen su nombre una vez (0.18.30)', (tester) async {
+    size(tester, 390);
+    await tester.runAsync(() async {
+      final (carlos, _, corte) = await team();
+      final cejas = repo.newService(businessId, name: 'Cejas', price: 5000).copyWith(staffIds: [carlos.id]);
+      await repo.saveService(cejas);
+      final order = await repo.createOrder(businessId: businessId, customerName: 'Mario', lines: [
+        WorkOrderLine(serviceId: corte.id, name: corte.name, price: 15000),
+        WorkOrderLine(serviceId: cejas.id, name: cejas.name, price: 5000),
+      ]);
+      final started = await repo.startLine(order, 0, [carlos.id], board: await repo.loadBoard(businessId));
+      await repo.startLine(started, 1, [carlos.id], board: await repo.loadBoard(businessId));
+    });
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.build(Brightness.light),
+      home: ServicesTab(business: business.copyWith(cashRegisterEnabled: false), userRole: 'OWNER'),
+    ));
+    await waitFor(tester, find.textContaining('Carlos · Ocupado'));
+    expect(find.text('Carlos · Ocupado (Mario)'), findsOneWidget);
+    expect(find.text('BARBERÍA'), findsOneWidget);
+    expect(find.textContaining('Caja'), findsNothing);
     expect(tester.takeException(), isNull);
     await drain(tester);
   });

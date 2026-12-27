@@ -4,12 +4,15 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:path/path.dart' as p;
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stockealo/core/database/app_database.dart';
 import 'package:stockealo/core/services/supabase_service.dart';
 import 'package:stockealo/core/utils/business_clock.dart';
 import 'package:stockealo/features/business/data/branch_repository.dart';
 import 'package:stockealo/features/business/models/business.dart';
+import 'package:stockealo/features/dashboard/data/home_data.dart';
 import 'package:stockealo/features/products/data/product_repository.dart';
 import 'package:stockealo/features/products/models/product.dart';
 import 'package:stockealo/features/products/models/product_variant.dart';
@@ -18,6 +21,7 @@ import 'package:stockealo/features/sales/models/cart_item.dart';
 import 'package:stockealo/features/sales/models/payment_method.dart';
 import 'package:stockealo/features/sales/models/sale.dart';
 import 'package:stockealo/features/sales/models/transfer_info.dart';
+import 'package:stockealo/features/sales/presentation/screens/sales_history_screen.dart';
 import 'package:stockealo/features/sales/presentation/widgets/digital_ticket_modal.dart';
 
 /// «Cambiar por otra talla» (0.18.29): la talla vuelve, la otra sale y solo se mueve la diferencia
@@ -27,6 +31,7 @@ void main() {
 
   late Directory dbDir;
   setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
     await initializeDateFormatting('es_CO');
     dbDir = await Directory.systemTemp.createTemp('stockealo_exchange_');
     await databaseFactory.setDatabasesPath(dbDir.path);
@@ -294,6 +299,83 @@ void main() {
     ]);
     never.complete(0);
     await exchange;
+  });
+
+  test('fiado que llegó de otro equipo (solo con el nombre): devolver y cambiar mueven la deuda (0.18.30)', () async {
+    final sale = await sell('M', qty: 2, method: 'FIADO', customer: 'Ana');
+    await (await db()).update('sales', {'customer_id': null}, where: 'id = ?', whereArgs: [sale.id]);
+    final before = await debt();
+    await repo.returnSale(sale, quantity: 1, restock: true);
+    expect(await debt(), before - sale.totalAmount / 2);
+    await repo.exchangeSale(sale, to: await v('XL'), quantity: 1, restock: true);
+    expect(await debt(), before - sale.totalAmount / 2 + 5000);
+  });
+
+  test('Inicio y Ventas cuentan lo mismo con un cambio, una devolución y una anulada (0.18.30)', () async {
+    Future<Sale> next(String v, {int qty = 1}) async {
+      await Future<void>.delayed(const Duration(milliseconds: 5)); // cada venta con su número
+      return sell(v, qty: qty);
+    }
+
+    await next('M');
+    await repo.returnSale(await next('M', qty: 2), quantity: 1, restock: true);
+    await repo.voidSale(await next('L'));
+    await repo.exchangeSale(await next('M'), to: await v('L'), quantity: 1, restock: true);
+    final all = SalesHistoryScreen.groupByInvoice(await repo.getSales(businessId: biz));
+    expect(SalesHistoryScreen.countLabel(all), '4 ventas · 1 anulada · 2 devoluciones');
+    expect((await HomeRepository.instance.load(biz)).todayCount, 4);
+    expect((await repo.getTodaySummary(biz))['count'], 4);
+  });
+
+  group('con la nube sin responder, todo queda anotado para subir (0.18.30)', () {
+    /// Enciende la nube, la deja sin responder y corre [work]: lo que alcanzó a quedar anotado
+    Future<List<Object?>> queued(Future<Object?> Function() work, int expected) async {
+      await SupabaseService.instance.waitForPendingWrites();
+      await AppDatabase.instance.setSetting('cloud_sync_enabled', 'true');
+      final never = Completer<int>();
+      SupabaseService.instance.flushForTest = () => never.future;
+      addTearDown(() {
+        SupabaseService.instance.flushForTest = null;
+        if (!never.isCompleted) never.complete(0);
+      });
+      final done = work();
+      var operations = <Object?>[];
+      for (var i = 0; i < 40 && operations.length < expected; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+        operations = [
+          for (final r in await (await db()).query('pending_sync', where: "operation <> 'insert_activity'", orderBy: 'id')) r['operation']
+        ];
+      }
+      never.complete(0);
+      await done;
+      return operations;
+    }
+
+    test('devolver', () async {
+      final sale = await sell('M', method: 'FIADO', customer: 'Ana');
+      expect(await queued(() => repo.returnSale(sale, quantity: 1, restock: true), 4),
+          ['upsert_sale', 'adjust_stock', 'adjust_variant_stock', 'adjust_debt']);
+    });
+
+    test('anular', () async {
+      final sale = await sell('M', method: 'FIADO', customer: 'Ana');
+      expect(await queued(() => repo.voidSale(sale), 4), ['upsert_sale', 'adjust_stock', 'adjust_variant_stock', 'adjust_debt']);
+    });
+
+    test('fiarle a un cliente nuevo: primero el cliente', () async {
+      expect(await queued(() => sell('M', method: 'FIADO', customer: 'Luis'), 4),
+          ['upsert_customer', 'upsert_sale', 'adjust_stock', 'adjust_variant_stock']);
+    });
+
+    test('fiar en una sede extra a un cliente nuevo: el cliente, su deuda y la venta', () async {
+      for (final key in ['', 'M']) {
+        await (await db()).insert('branch_stock',
+            {'branch_id': 'b1', 'business_id': biz, 'product_id': 'cam', 'variant_key': key, 'stock': 5, 'updated_at': '2026-10-30'});
+      }
+      await BranchRepository.instance.choose('b1');
+      expect(await queued(() => sell('M', method: 'FIADO', customer: 'Luis'), 4),
+          ['upsert_customer', 'adjust_debt', 'upsert_sale', 'adjust_branch_stock']);
+    });
   });
 
   test('la marca viaja a la nube; el motivo no', () {

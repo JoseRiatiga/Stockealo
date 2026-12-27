@@ -239,7 +239,8 @@ class _ServicesTabState extends State<ServicesTab> {
     final line = [
       b.name.toUpperCase(),
       if (branches.hasBranches) branches.viewAll.value ? 'Todas las sedes' : branches.nameOf(BranchRepository.active),
-      if (_cashOpen != null) _cashOpen! ? 'Caja abierta' : 'Caja cerrada',
+      // Sin el módulo de Caja no se habla de caja (0.18.30)
+      if (b.cashRegisterEnabled && _cashOpen != null) _cashOpen! ? 'Caja abierta' : 'Caja cerrada',
     ].join(' · ');
     return ModuleHeader<ServicesSection>(
       line: line,

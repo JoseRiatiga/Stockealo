@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/design/app_card.dart';
 import '../../../../core/design/content_width.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
@@ -9,7 +10,6 @@ import '../../../business/models/business.dart';
 import '../../../auth/data/auth_repository.dart';
 import '../../../cash/presentation/widgets/open_cash.dart';
 import '../../../sales/data/sales_repository.dart';
-import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
 import '../../../sales/models/cart_item.dart';
 import '../../../products/models/product.dart';
@@ -33,21 +33,28 @@ class CheckoutSheet extends StatefulWidget {
   final Business business;
   final Map<String, String> staffNames;
 
-  const CheckoutSheet({super.key, required this.order, required this.business, required this.staffNames});
+  /// Avisa apenas el servicio queda cobrado, aunque falten los productos (0.18.30)
+  final VoidCallback? onCharged;
 
-  static Future<bool?> show(
+  const CheckoutSheet({super.key, required this.order, required this.business, required this.staffNames, this.onCharged});
+
+  /// true si el servicio quedó cobrado, así se haya cerrado la ventana sin cobrar el resto
+  static Future<bool> show(
     BuildContext context, {
     required WorkOrder order,
     required Business business,
     required Map<String, String> staffNames,
-  }) =>
-      showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        showDragHandle: true,
-        builder: (_) => CheckoutSheet(order: order, business: business, staffNames: staffNames),
-      );
+  }) async {
+    var charged = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => CheckoutSheet(order: order, business: business, staffNames: staffNames, onCharged: () => charged = true),
+    );
+    return charged;
+  }
 
   @override
   State<CheckoutSheet> createState() => _CheckoutSheetState();
@@ -59,6 +66,15 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   late final _customer = TextEditingController(text: widget.order.customerName ?? '');
   String _method = 'EFECTIVO';
   bool _saving = false;
+
+  /// La hora del cobro del servicio, cuando ya quedó hecho. Si después falla el abono o un
+  /// producto, «Cobrar» solo termina lo que falta: el servicio no se repite (0.18.30)
+  DateTime? _chargedAt;
+  bool _deposited = false;
+
+  /// El servicio se cobró y lo demás falló: la ventana pasa a mostrar solo lo que falta
+  bool _halfDone = false;
+  String? _authId;
 
   /// Productos o repuestos que se cobran con el servicio
   final List<CartItem> _products = [];
@@ -109,7 +125,60 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   double get _tipValue => double.tryParse(_tip.text.trim()) ?? 0;
   double get _total => _sub - _disc + _productsTotal;
 
+  bool get _owesDeposit => _method == 'FIADO' && _depositValue > 0 && !_deposited;
+
+  /// El servicio ya se cobró: lo que falta es el abono, los productos o nada
+  Future<void> _finish() async {
+    setState(() => _saving = true);
+    try {
+      // Fiado con abono: lo que paga ahora baja la deuda de una vez
+      if (_owesDeposit) {
+        final customer = await CustomerRepository.instance.findByName(widget.business.id, _customer.text.trim());
+        if (customer != null) {
+          await CustomerRepository.instance.recordPayment(
+            customerId: customer.id,
+            businessId: widget.business.id,
+            amount: _depositValue,
+            paymentMethod: 'EFECTIVO',
+            notes: ServiceReceipt.depositNote(widget.order),
+            // Servicios por sede (0.18.13): el abono es de la sede del trabajo
+            debtBranchId: widget.order.branchId,
+          );
+        }
+        _deposited = true;
+      }
+      // Los productos o repuestos: venta normal que descuenta el inventario
+      if (_products.isNotEmpty) {
+        await SalesRepository.instance.recordMultiProductSale(
+          authRequestId: _authId,
+          businessId: widget.business.id,
+          items: _products,
+          paymentMethod: _method == PaymentMethod.mixed ? PaymentMethod.cash : _method,
+          transfer: _method == PaymentMethod.transfer ? _transfer.info : null,
+          customerName: _customer.text.trim().isEmpty ? null : _customer.text.trim(),
+          notes: 'Con la orden ${widget.order.title}',
+          // Para que salgan en el recibo del servicio (0.18.29)
+          workOrderId: widget.order.id,
+          now: _chargedAt,
+        );
+      }
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      _failed(e);
+    }
+  }
+
+  void _failed(Object e) {
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _halfDone = _chargedAt != null;
+    });
+    AppToast.showError(context, e.toString().replaceFirst('Exception: ', ''));
+  }
+
   Future<void> _pay() async {
+    if (_chargedAt != null) return _finish();
     if (!PermissionGuard.check(context, Perm.servicesCharge)) return;
     if (_method == 'FIADO' && _customer.text.trim().isEmpty) {
       AppToast.showWarning(context, 'Para fiar escribe el nombre del cliente.');
@@ -130,15 +199,17 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
       return;
     }
     // Fiar sin permiso o por encima del fiado máximo pide autorización (0.15.0)
+    // con los productos, que también quedan fiados (0.18.30)
     String? authId;
     if (_method == 'FIADO') {
+      final credit = servicesTotal + _productsTotal;
       final name = _customer.text.trim();
       final limit = Permissions.myLimit(RoleLimit.creditMax);
       final owes = (await CustomerRepository.instance.findByName(widget.business.id, name))?.debtBalance ?? 0;
       final reasons = [
         if (!Permissions.mine(Perm.credit)) 'Tu rol no permite fiar.',
-        if (limit != null && owes + servicesTotal > limit + 0.5)
-          '$name quedaría debiendo ${CurrencyFormatter.format(owes + servicesTotal)} y el límite de fiado es '
+        if (limit != null && owes + credit > limit + 0.5)
+          '$name quedaría debiendo ${CurrencyFormatter.format(owes + credit)} y el límite de fiado es '
               '${CurrencyFormatter.format(limit)}.',
       ];
       if (!mounted) return;
@@ -146,9 +217,9 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
         authId = await AuthorizationGate.allow(
           context,
           businessId: widget.business.id,
-          action: 'Fiar ${CurrencyFormatter.format(servicesTotal)} a $name',
+          action: 'Fiar ${CurrencyFormatter.format(credit)} a $name',
           reasons: reasons,
-          amount: servicesTotal,
+          amount: credit,
         );
         if (authId == null || !mounted) return;
       }
@@ -159,6 +230,7 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
     if (!mounted) return;
     setState(() => _saving = true);
     try {
+      // Guarda la venta, las comisiones y el trabajo pagado en la misma operación
       final sales = await SalesRepository.instance.recordServiceSale(
         authRequestId: authId,
         order: widget.order,
@@ -170,50 +242,62 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
         paymentSplit: _method == PaymentMethod.mixed ? _splitValues : null,
         transfer: _asksTransfer ? _transfer.info : null,
       );
-      await ServicesRepository.instance.markPaid(
-        widget.order,
-        saleIds: [for (final s in sales) s.id],
-        paymentMethod: _method,
-        total: _sub - _disc,
-        discount: _disc,
-        tip: _tipValue,
-      );
-      // Fiado con abono: lo que paga ahora baja la deuda de una vez
-      if (_method == 'FIADO' && _depositValue > 0) {
-        final customer = await CustomerRepository.instance.findByName(widget.business.id, _customer.text.trim());
-        if (customer != null) {
-          await CustomerRepository.instance.recordPayment(
-            customerId: customer.id,
-            businessId: widget.business.id,
-            amount: _depositValue,
-            paymentMethod: 'EFECTIVO',
-            notes: ServiceReceipt.depositNote(widget.order),
-            // Servicios por sede (0.18.13): el abono es de la sede del trabajo
-            debtBranchId: widget.order.branchId,
-          );
-        }
-      }
-      // Los productos o repuestos: venta normal que descuenta el inventario
-      if (_products.isNotEmpty) {
-        await SalesRepository.instance.recordMultiProductSale(
-          businessId: widget.business.id,
-          items: _products,
-          paymentMethod: _method == PaymentMethod.mixed ? PaymentMethod.cash : _method,
-          transfer: _method == PaymentMethod.transfer ? _transfer.info : null,
-          customerName: _customer.text.trim().isEmpty ? null : _customer.text.trim(),
-          notes: 'Con la orden ${widget.order.title}',
-          // Para que salgan en el recibo del servicio (0.18.29)
-          workOrderId: widget.order.id,
-        );
-      }
-      if (!mounted) return;
-      Navigator.pop(context, true);
+      _authId = authId;
+      _chargedAt = sales.first.date;
+      widget.onCharged?.call();
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      AppToast.showError(context, e.toString().replaceFirst('Exception: ', ''));
+      return _failed(e);
     }
+    if (mounted) await _finish();
   }
+
+  /// Productos o repuestos que se llevan con el servicio
+  List<Widget> _productRows(StockealoColors c) => [
+        for (final l in _products)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              children: [
+                Expanded(child: Text('${l.quantity} × ${l.displayName}', style: TextStyle(color: c.ink, fontSize: AppText.sizeBody))),
+                IconButton(
+                  tooltip: 'Quitar uno',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _saving ? null : () => setState(() => l.quantity > 1 ? l.quantity-- : _products.remove(l)),
+                  icon: const Icon(Icons.remove_circle_outline, size: 18),
+                ),
+                Text(CurrencyFormatter.format(l.subtotal), style: TextStyle(color: c.ink)),
+              ],
+            ),
+          ),
+      ];
+
+  /// El servicio ya se cobró y algo falló después: solo se ve lo que falta
+  List<Widget> _pending(StockealoColors c) => [
+        AppCard(
+          child: Text(
+            'El servicio ya quedó cobrado. ${_owesDeposit ? 'Falta anotar el abono de ${CurrencyFormatter.format(_depositValue)}${_products.isEmpty ? '.' : ' y cobrar los productos.'}' : _products.isEmpty ? 'No falta nada más.' : 'Falta cobrar los productos.'}',
+            style: AppText.body(context),
+          ),
+        ),
+        const SizedBox(height: AppSpace.md),
+        ..._productRows(c),
+        const SizedBox(height: AppSpace.lg),
+        if (_owesDeposit || _products.isNotEmpty) ...[
+          FilledButton(
+            onPressed: _saving ? null : _finish,
+            child: Text(_saving
+                ? 'Cobrando...'
+                : _products.isEmpty
+                    ? 'Anotar el abono'
+                    : 'Cobrar lo que falta: ${CurrencyFormatter.format(_productsTotal)}'),
+          ),
+          const SizedBox(height: AppSpace.sm),
+        ],
+        OutlinedButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: Text(_owesDeposit || _products.isNotEmpty ? 'Terminar sin cobrar lo demás' : 'Terminar'),
+        ),
+      ];
 
   @override
   Widget build(BuildContext context) {
@@ -229,149 +313,136 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
           children: [
             Text('Cobrar ${o.title}', style: TextStyle(fontSize: AppText.sizeHeading, fontWeight: FontWeight.w700, color: c.ink)),
             const SizedBox(height: AppSpace.md),
-            for (final l in o.lines)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${l.name}${l.staffIds.isEmpty ? '' : ' · ${l.staffIds.map((id) => widget.staffNames[id] ?? 'Empleado').join(', ')}'}',
-                        style: TextStyle(color: c.ink, fontSize: AppText.sizeBody),
+            if (_halfDone) ..._pending(c) else ...[
+              for (final l in o.lines)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${l.name}${l.staffIds.isEmpty ? '' : ' · ${l.staffIds.map((id) => widget.staffNames[id] ?? 'Empleado').join(', ')}'}',
+                          style: TextStyle(color: c.ink, fontSize: AppText.sizeBody),
+                        ),
                       ),
-                    ),
-                    Text(CurrencyFormatter.format(l.price), style: TextStyle(color: c.ink)),
-                  ],
-                ),
-              ),
-            // Productos o repuestos que se llevan con el servicio
-            for (final l in _products)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(
-                  children: [
-                    Expanded(child: Text('${l.quantity} × ${l.displayName}', style: TextStyle(color: c.ink, fontSize: AppText.sizeBody))),
-                    IconButton(
-                      tooltip: 'Quitar uno',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () => setState(() => l.quantity > 1 ? l.quantity-- : _products.remove(l)),
-                      icon: const Icon(Icons.remove_circle_outline, size: 18),
-                    ),
-                    Text(CurrencyFormatter.format(l.subtotal), style: TextStyle(color: c.ink)),
-                  ],
-                ),
-              ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _addProduct,
-                icon: const Icon(Icons.add_shopping_cart_outlined, size: 18),
-                label: const Text('Agregar producto o repuesto'),
-              ),
-            ),
-            Divider(color: c.line),
-            const SizedBox(height: AppSpace.sm),
-            // La ayuda de Propina no baja la casilla de Descuento
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _discount,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: digits,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(labelText: 'Descuento', prefixText: '\$ ', isDense: true),
+                      Text(CurrencyFormatter.format(l.price), style: TextStyle(color: c.ink)),
+                    ],
                   ),
                 ),
-                const SizedBox(width: AppSpace.md),
-                Expanded(
-                  child: TextField(
-                    controller: _tip,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: digits,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Propina',
-                      prefixText: '\$ ',
-                      isDense: true,
-                      helperText: 'Completa para quien atendió',
-                    ),
-                  ),
+              ..._productRows(c),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _addProduct,
+                  icon: const Icon(Icons.add_shopping_cart_outlined, size: 18),
+                  label: const Text('Agregar producto o repuesto'),
                 ),
-              ],
-            ),
-            const SizedBox(height: AppSpace.md),
-            Wrap(
-              spacing: AppSpace.sm,
-              children: [
-                for (final (code, label) in const [
-                  ('EFECTIVO', 'Efectivo'),
-                  ('NEQUI', 'Nequi'),
-                  ('TRANSFERENCIA', 'Transferencia'),
-                  ('MIXTO', 'Mixto'),
-                  ('FIADO', 'Fiado'),
-                ])
-                  ChoiceChip(label: Text(label), selected: _method == code, onSelected: (_) => setState(() => _method = code)),
-              ],
-            ),
-            if (_method == PaymentMethod.mixed) ...[
-              const SizedBox(height: AppSpace.md),
-              Text('¿Cuánto en cada medio? (los servicios: ${CurrencyFormatter.format(_sub - _disc)})',
-                  style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-              const SizedBox(height: AppSpace.xs),
-              Wrap(
-                spacing: AppSpace.sm,
-                runSpacing: AppSpace.sm,
+              ),
+              Divider(color: c.line),
+              const SizedBox(height: AppSpace.sm),
+              // La ayuda de Propina no baja la casilla de Descuento
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final e in _split.entries)
-                    SizedBox(
-                      width: 150,
-                      child: TextField(
-                        controller: e.value,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: digits,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(labelText: PaymentMethod.label(e.key), prefixText: '\$ ', isDense: true),
+                  Expanded(
+                    child: TextField(
+                      controller: _discount,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: digits,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(labelText: 'Descuento', prefixText: '\$ ', isDense: true),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpace.md),
+                  Expanded(
+                    child: TextField(
+                      controller: _tip,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: digits,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Propina',
+                        prefixText: '\$ ',
+                        isDense: true,
+                        helperText: 'Completa para quien atendió',
+                        helperMaxLines: 2,
                       ),
                     ),
+                  ),
                 ],
               ),
-            ],
-            // Banco y referencia, opcionales (0.18.12)
-            if (_asksTransfer) ...[
               const SizedBox(height: AppSpace.md),
-              TransferFields(controller: _transfer),
-            ],
-            if (_method == 'FIADO') ...[
-              const SizedBox(height: AppSpace.md),
-              TextField(
-                controller: _customer,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(labelText: 'Cliente que queda debiendo'),
+              Wrap(
+                spacing: AppSpace.sm,
+                children: [
+                  for (final (code, label) in const [
+                    ('EFECTIVO', 'Efectivo'),
+                    ('NEQUI', 'Nequi'),
+                    ('TRANSFERENCIA', 'Transferencia'),
+                    ('MIXTO', 'Mixto'),
+                    ('FIADO', 'Fiado'),
+                  ])
+                    ChoiceChip(label: Text(label), selected: _method == code, onSelected: (_) => setState(() => _method = code)),
+                ],
               ),
-              const SizedBox(height: AppSpace.sm),
-              TextField(
-                controller: _deposit,
-                keyboardType: TextInputType.number,
-                inputFormatters: digits,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'Abona ahora (opcional)',
-                  prefixText: '\$ ',
-                  helperText: _depositValue > 0
-                      ? 'Queda debiendo ${CurrencyFormatter.format((_sub - _disc - _depositValue).clamp(0, double.infinity))}'
-                      : 'En efectivo; el resto queda fiado',
+              if (_method == PaymentMethod.mixed) ...[
+                const SizedBox(height: AppSpace.md),
+                Text('¿Cuánto en cada medio? (los servicios: ${CurrencyFormatter.format(_sub - _disc)})',
+                    style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
+                const SizedBox(height: AppSpace.xs),
+                Wrap(
+                  spacing: AppSpace.sm,
+                  runSpacing: AppSpace.sm,
+                  children: [
+                    for (final e in _split.entries)
+                      SizedBox(
+                        width: 150,
+                        child: TextField(
+                          controller: e.value,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: digits,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(labelText: PaymentMethod.label(e.key), prefixText: '\$ ', isDense: true),
+                        ),
+                      ),
+                  ],
                 ),
+              ],
+              // Banco y referencia, opcionales (0.18.12)
+              if (_asksTransfer) ...[
+                const SizedBox(height: AppSpace.md),
+                TransferFields(controller: _transfer),
+              ],
+              if (_method == 'FIADO') ...[
+                const SizedBox(height: AppSpace.md),
+                TextField(
+                  controller: _customer,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Cliente que queda debiendo'),
+                ),
+                const SizedBox(height: AppSpace.sm),
+                TextField(
+                  controller: _deposit,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: digits,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'Abona ahora (opcional)',
+                    prefixText: '\$ ',
+                    helperText: _depositValue > 0
+                        ? 'Queda debiendo ${CurrencyFormatter.format((_sub - _disc - _depositValue).clamp(0, double.infinity))}'
+                        : 'En efectivo; el resto queda fiado',
+                  ),
+                ),
+              ],
+              const SizedBox(height: AppSpace.lg),
+              FilledButton(
+                onPressed: _saving ? null : _pay,
+                child: Text(_saving
+                    ? 'Cobrando...'
+                    : 'Cobrar ${CurrencyFormatter.format(_total)}${_tipValue > 0 ? ' + ${CurrencyFormatter.format(_tipValue)} de propina' : ''}'),
               ),
             ],
-            const SizedBox(height: AppSpace.lg),
-            FilledButton(
-              onPressed: _saving ? null : _pay,
-              child: Text(_saving
-                  ? 'Cobrando...'
-                  : 'Cobrar ${CurrencyFormatter.format(_total)}${_tipValue > 0 ? ' + ${CurrencyFormatter.format(_tipValue)} de propina' : ''}'),
-            ),
           ],
         ),
       ),

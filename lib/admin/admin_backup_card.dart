@@ -45,7 +45,7 @@ class BackupRun {
   String get size => bytes >= 1024 * 1024 ? '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB' : '${(bytes / 1024).round()} KB';
 }
 
-/// Panel › Mantenimiento: la copia diaria (0.16.0, fase 5). La última, si quedó completa
+/// Sistema › Nube y copias: la copia diaria (0.16.0, fase 5). La última, si quedó completa
 /// y «Hacer copia ahora».
 class AdminBackupCard extends StatefulWidget {
   /// Para las pruebas

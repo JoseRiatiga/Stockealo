@@ -6,7 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stockealo/admin/admin_businesses_page.dart';
 import 'package:stockealo/admin/admin_payments_page.dart';
-import 'package:stockealo/admin/admin_team_page.dart';
+import 'package:stockealo/admin/admin_log_page.dart';
 import 'package:stockealo/admin/admin_user_detail.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/features/pro/data/pro_admin_service.dart';
@@ -59,7 +59,6 @@ void main() {
             ],
           },
         'admin_list_notes' => {'notes': [], 'contacted': null},
-        'admin_branch_slots' => {'allowance': 3, 'open': 0, 'slots': []},
         'admin_list_admins' => [
             {'email': 'jose@ejemplo.com', 'role': 'OWNER'},
           ],
@@ -95,7 +94,7 @@ void main() {
           padding: EdgeInsets.all(20),
           child: SizedBox(width: 520, child: AdminUserDetailDialog(email: 'jose@ejemplo.com')),
         ),
-    'registro': () => const AdminTeamPage(),
+    'registro': () => const AdminLogPage(),
     'pagos': () => const AdminPaymentsPage(),
     'negocios': () => const AdminBusinessesPage(),
   };
@@ -127,7 +126,7 @@ void main() {
     }
   }
 
-  testWidgets('la ficha muestra lo nuevo: plan, sedes e historial legible', (tester) async {
+  testWidgets('la ficha de la persona: sus negocios e historial legible', (tester) async {
     tester.view.physicalSize = const Size(1280, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -140,9 +139,10 @@ void main() {
     }
     expect(find.text('Jose Riatiga'), findsOneWidget);
     expect(find.text('JR'), findsOneWidget);
-    expect(find.textContaining('Sedes 0 de 3'), findsOneWidget);
     expect(find.textContaining('Pro · Mensual · sin terminar'), findsOneWidget);
-    // «Cupos de sede» solo en el negocio del que es dueño (antes salía también como cajero)
-    expect(find.text('Cupos de sede'), findsOneWidget);
+    expect(find.text('Ver ficha'), findsNWidgets(2));
+    // El plan y las sedes se manejan en la ficha del negocio (0.18.30)
+    expect(find.text('Cupos de sede'), findsNothing);
+    expect(find.text('Dar Pro'), findsNothing);
   });
 }

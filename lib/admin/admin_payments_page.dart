@@ -23,8 +23,8 @@ class AdminPaymentsPage extends StatefulWidget {
 class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
   List<AdminPayment> _payments = const [];
 
-  /// Las sumas de la nube, sin y con los pagos de prueba. null = no se pudieron leer
-  ({AdminPaymentTotals clients, AdminPaymentTotals all})? _totals;
+  /// Las sumas de la nube: solo plata de clientes, igual que en Inicio. null = no se pudieron leer
+  AdminPaymentTotals? _totals;
   Set<String> _team = const {};
   bool _hideNoise = true;
   bool _loading = true;
@@ -55,9 +55,9 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
       } catch (e) {
         debugPrint('Pagos: sin lista del equipo: $e');
       }
-      ({AdminPaymentTotals clients, AdminPaymentTotals all})? totals;
+      AdminPaymentTotals? totals;
       try {
-        totals = (clients: await admin.paymentTotals(), all: await admin.paymentTotals(includeTeam: true));
+        totals = await admin.paymentTotals();
       } catch (e) {
         debugPrint('Pagos: sin las sumas: $e');
       }
@@ -78,9 +78,9 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
   Future<void> _record() async {
     final b = await RecordPaymentForm.show(context);
     if (b == null || !mounted) return;
-    // Un pago de un negocio del equipo está oculto por el filtro: se muestra para que no
+    // Un pago de un negocio del equipo o de prueba está oculto por el filtro: se muestra para que no
     // parezca que no se guardó
-    if (_team.contains((b.ownerEmail ?? '').trim().toLowerCase())) _hideNoise = false;
+    if (b.test || _team.contains((b.ownerEmail ?? '').trim().toLowerCase())) _hideNoise = false;
     _load();
   }
 
@@ -110,12 +110,12 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
     final c = context.colors;
     final now = DateTime.now();
     final shown = _hideNoise
-        ? _payments.where((p) => !adminPaymentHidden(p.status, p.createdAt, p.userEmail, _team, now: now)).toList()
+        ? _payments.where((p) => !adminPaymentHidden(p.status, p.createdAt, p.userEmail, _team, now: now, test: p.test)).toList()
         : _payments;
     final hidden = _payments.length - shown.length;
     final owner = ProAdminService.instance.isOwner;
-    // Las sumas siguen el filtro: con las pruebas ocultas, no se inflan con ellas
-    final totals = _hideNoise ? _totals?.clients : _totals?.all;
+    // El filtro solo cambia la lista: los pagos de prueba nunca suman
+    final totals = _totals;
     final state = AdminLoadState(
       loading: _loading,
       error: _error,
@@ -173,7 +173,7 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
                     : 'Ocultar sin terminar y de prueba'),
                 selected: _hideNoise,
                 onSelected: (v) => setState(() => _hideNoise = v),
-                tooltip: 'De prueba: los pagos que hizo alguien del equipo del panel',
+                tooltip: 'De prueba: los de un negocio marcado «De prueba» o de alguien del equipo del panel',
               ),
             ),
           ),
@@ -216,6 +216,8 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
   Widget _row(StockealoColors c, AdminPayment p, bool owner) {
     final state = adminPaymentState(p.status, p.createdAt);
     final voided = p.status == 'VOIDED';
+    // Un pago de prueba que sí se hizo: se ve en la lista, pero no entra en las sumas
+    final test = p.status == 'APPROVED' && (p.test || _team.contains(p.userEmail.trim().toLowerCase()));
     final detail = p.manual
         ? [
             'Pagado ${adminPaidWhen(p.paidOn)}',
@@ -248,6 +250,7 @@ class _AdminPaymentsPageState extends State<AdminPaymentsPage> {
                         ),
                         AdminBadge(state.label, tone: state.tone),
                         StatusPill(p.manual ? 'Por fuera' : 'Wompi', tone: p.manual ? AppTone.info : AppTone.neutral, compact: true),
+                        if (test) const StatusPill('De prueba, no suma', tone: AppTone.neutral, compact: true),
                       ],
                     ),
                     Text(

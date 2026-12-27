@@ -131,6 +131,9 @@ class AdminSummary {
   final int storesTotal;
   final int storesLive;
 
+  /// Marcados «De prueba»: no cuentan en los demás números (0.18.30)
+  final int businessesTest;
+
   const AdminSummary({
     required this.usersTotal,
     required this.users7d,
@@ -143,6 +146,7 @@ class AdminSummary {
     required this.codesUnused,
     required this.storesTotal,
     required this.storesLive,
+    this.businessesTest = 0,
   });
 
   factory AdminSummary.fromJson(Map<String, dynamic> j) => AdminSummary(
@@ -157,6 +161,7 @@ class AdminSummary {
         codesUnused: _int(j['codes_unused']),
         storesTotal: _int(j['stores_total']),
         storesLive: _int(j['stores_live']),
+        businessesTest: _int(j['businesses_test']),
       );
 }
 
@@ -191,64 +196,138 @@ class AdminUser {
       );
 }
 
-/// Un negocio, para buscar a quién darle Pro
+/// Cómo está la tienda en línea de un negocio. Se dice igual en la lista y en la ficha.
+String adminStoreLabel({required String? slug, required bool enabled, required bool pro}) =>
+    slug == null ? 'No tiene' : (!enabled ? 'Apagada' : (pro ? 'Publicada' : 'Sin Pro (no se ve)'));
+
+/// Un negocio en las listas del panel
 class AdminBusiness {
   final String id;
   final String name;
   final String? ownerEmail;
+  final String? ownerName;
   final String? country;
   final bool pro;
 
-  const AdminBusiness({required this.id, required this.name, this.ownerEmail, this.country, this.pro = false});
+  /// Plan vigente: 'business', 'services' o 'global'
+  final String? kind;
+
+  /// null con [pro] = sin vencimiento
+  final DateTime? proUntil;
+
+  /// Sedes extra abiertas
+  final int branchesOpen;
+  final String? storeSlug;
+  final bool storeEnabled;
+
+  /// Marcado «De prueba»: no suma en el panel (0.18.30)
+  final bool test;
+
+  const AdminBusiness({
+    required this.id,
+    required this.name,
+    this.ownerEmail,
+    this.ownerName,
+    this.country,
+    this.pro = false,
+    this.kind,
+    this.proUntil,
+    this.branchesOpen = 0,
+    this.storeSlug,
+    this.storeEnabled = false,
+    this.test = false,
+  });
 
   factory AdminBusiness.fromRow(Map<String, dynamic> r) => AdminBusiness(
         id: r['id'] as String,
         name: r['name'] as String? ?? '',
         ownerEmail: r['owner_email'] as String?,
+        ownerName: r['owner_name'] as String?,
         country: r['country'] as String?,
         pro: r['pro'] == true,
+        kind: r['kind'] as String?,
+        proUntil: _date(r['pro_until']),
+        branchesOpen: _int(r['branches_open']),
+        storeSlug: r['store_slug'] as String?,
+        storeEnabled: r['store_enabled'] == true,
+        test: r['test'] == true,
       );
+
+  String get planLabel => pro ? proKindLabel(kind ?? 'business') : 'Gratis';
+  String get branchesLabel => branchesOpen == 0 ? 'Sin extra' : '$branchesOpen extra';
+  String get storeLabel => adminStoreLabel(slug: storeSlug, enabled: storeEnabled, pro: pro);
 }
 
-/// Una tienda en línea
-class AdminStore {
-  final String businessId;
-  final String businessName;
+/// Ficha de un negocio (0.18.30): plan, sedes, tienda, dueño y pagos
+class AdminBusinessDetail {
+  final String id;
+  final String name;
+  final String? country;
+  final DateTime? createdAt;
+  final bool test;
   final String? ownerEmail;
-  final String slug;
-  final bool enabled;
+  final String? ownerName;
   final bool pro;
-  final int products;
-  final DateTime? updatedAt;
+  final String? kind;
+  final DateTime? proUntil;
+  final String? storeSlug;
+  final bool storeEnabled;
+  final int storeProducts;
+  final DateTime? storeUpdatedAt;
+  final AdminBranchSlots branches;
+  final List<AdminPayment> payments;
 
-  const AdminStore({
-    required this.businessId,
-    required this.businessName,
-    required this.slug,
+  const AdminBusinessDetail({
+    required this.id,
+    required this.name,
+    this.country,
+    this.createdAt,
+    this.test = false,
     this.ownerEmail,
-    this.enabled = false,
+    this.ownerName,
     this.pro = false,
-    this.products = 0,
-    this.updatedAt,
+    this.kind,
+    this.proUntil,
+    this.storeSlug,
+    this.storeEnabled = false,
+    this.storeProducts = 0,
+    this.storeUpdatedAt,
+    this.branches = const AdminBranchSlots(allowance: 0, open: 0),
+    this.payments = const [],
   });
 
-  factory AdminStore.fromRow(Map<String, dynamic> r) => AdminStore(
-        businessId: r['business_id'] as String,
-        businessName: r['business_name'] as String? ?? '',
-        ownerEmail: r['owner_email'] as String?,
-        slug: r['slug'] as String,
-        enabled: r['enabled'] == true,
-        pro: r['pro'] == true,
-        products: _int(r['products']),
-        updatedAt: _date(r['updated_at']),
-      );
+  factory AdminBusinessDetail.fromJson(Map<String, dynamic> j) {
+    final pro = Map<String, dynamic>.from(j['pro'] as Map? ?? const {});
+    final store = Map<String, dynamic>.from(j['store'] as Map? ?? const {});
+    return AdminBusinessDetail(
+      id: j['id'] as String,
+      name: j['name'] as String? ?? '',
+      country: j['country'] as String?,
+      createdAt: _date(j['created_at']),
+      test: j['test'] == true,
+      ownerEmail: j['owner_email'] as String?,
+      ownerName: j['owner_name'] as String?,
+      pro: pro['active'] == true,
+      kind: pro['kind'] as String?,
+      proUntil: _date(pro['ends_at']),
+      storeSlug: store['slug'] as String?,
+      storeEnabled: store['enabled'] == true,
+      storeProducts: _int(store['products']),
+      storeUpdatedAt: _date(store['updated_at']),
+      branches: AdminBranchSlots.fromJson(Map<String, dynamic>.from(j['branches'] as Map? ?? const {})),
+      payments: [for (final p in _maps(j['payments'])) AdminPayment.fromRow(p)],
+    );
+  }
 
-  /// La ven los compradores: encendida y con Pro
-  bool get live => enabled && pro;
+  String get planLabel => pro ? proKindLabel(kind ?? 'business') : 'Gratis';
+  String get storeLabel => adminStoreLabel(slug: storeSlug, enabled: storeEnabled, pro: pro);
+  String? get storeUrl => storeSlug == null ? null : 'https://stockealo.online/tienda/$storeSlug';
 
-  String get statusLabel => live ? 'Publicada' : (!enabled ? 'Apagada' : 'Sin Pro (no se ve)');
+  /// El último que sí llegó
+  AdminPayment? get lastPayment => payments.where((p) => p.status == 'APPROVED').firstOrNull;
 
-  String get url => 'https://stockealo.online/tienda/$slug';
+  AdminBusiness get asBusiness =>
+      AdminBusiness(id: id, name: name, ownerEmail: ownerEmail, ownerName: ownerName, country: country, pro: pro, kind: kind, proUntil: proUntil, test: test);
 }
 
 /// Una suscripción Pro
@@ -275,6 +354,13 @@ class AdminSubscription {
   /// Desde qué día cubre: los planes que se suman empiezan donde termina el anterior
   final DateTime? coversFrom;
 
+  /// Lo pagado en línea con Wompi y el medio del pago (0.18.30)
+  final double? gatewayPaid;
+  final String? paymentMethod;
+
+  /// De un negocio marcado «De prueba»
+  final bool test;
+
   const AdminSubscription({
     required this.id,
     required this.kind,
@@ -289,6 +375,9 @@ class AdminSubscription {
     this.manualPaid,
     this.manualPaidOn,
     this.coversFrom,
+    this.gatewayPaid,
+    this.paymentMethod,
+    this.test = false,
   });
 
   factory AdminSubscription.fromRow(Map<String, dynamic> r) => AdminSubscription(
@@ -305,6 +394,9 @@ class AdminSubscription {
         manualPaid: r['manual_paid_in_cents'] == null ? null : _int(r['manual_paid_in_cents']) / 100,
         manualPaidOn: _date(r['manual_paid_on']),
         coversFrom: _date(r['covers_from']) ?? _date(r['starts_at']),
+        gatewayPaid: r['gateway_paid_in_cents'] == null ? null : _int(r['gateway_paid_in_cents']) / 100,
+        paymentMethod: r['payment_method'] as String?,
+        test: r['test'] == true,
       );
 
   /// Cuántos días dio este plan (30, 365…); 0 si es permanente
@@ -316,7 +408,7 @@ class AdminSubscription {
         'manual' || 'code' when manualPaid != null => 'Pagado por fuera',
         'manual' when gift => 'Regalo',
         'manual' => 'Dado a mano',
-        'gateway' => 'Pago en línea',
+        'gateway' => 'Pagado por Wompi',
         _ => 'Código',
       };
 
@@ -324,6 +416,57 @@ class AdminSubscription {
   bool endingSoon([DateTime? now]) {
     final n = now ?? DateTime.now();
     return active && endsAt != null && endsAt!.isBefore(n.add(const Duration(days: 7)));
+  }
+}
+
+/// Todas las suscripciones de un negocio en un solo renglón (0.18.30): los periodos que
+/// se dan uno tras otro son renovaciones, no clientes distintos.
+class AdminSubscriptionGroup {
+  /// Del más nuevo al más viejo
+  final List<AdminSubscription> periods;
+
+  const AdminSubscriptionGroup(this.periods);
+
+  /// El negocio que renovó más hace poco va primero
+  static List<AdminSubscriptionGroup> from(List<AdminSubscription> subs) {
+    final byOwner = <String, List<AdminSubscription>>{};
+    for (final s in subs) {
+      byOwner.putIfAbsent(s.businessId ?? 'cuenta:${s.ownerEmail.toLowerCase()}', () => []).add(s);
+    }
+    int newest(DateTime? a, DateTime? b) => (b ?? DateTime(2000)).compareTo(a ?? DateTime(2000));
+    final groups = [
+      for (final list in byOwner.values)
+        AdminSubscriptionGroup(list
+          ..sort((a, b) {
+            final byStart = newest(a.startsAt, b.startsAt);
+            return byStart != 0 ? byStart : newest(a.coversFrom, b.coversFrom);
+          })),
+    ];
+    return groups..sort((a, b) => newest(a.periods.first.startsAt, b.periods.first.startsAt));
+  }
+
+  List<AdminSubscription> get activePeriods => [for (final p in periods) if (p.active) p];
+  bool get active => periods.any((p) => p.active);
+  bool get test => periods.first.test;
+  String get title => periods.first.businessName ?? 'Todos los negocios de ${periods.first.ownerEmail}';
+  String get ownerEmail => periods.first.ownerEmail;
+
+  /// Hasta cuándo queda cubierto; null = sin vencimiento
+  DateTime? get until {
+    final list = active ? activePeriods : periods;
+    if (list.any((p) => p.endsAt == null)) return null;
+    return list.map((p) => p.endsAt!).reduce((a, b) => a.isAfter(b) ? a : b);
+  }
+
+  /// «Pro Servicios», o «Pro Servicios y Pro» si corren los dos
+  String get kindLabel {
+    final kinds = {for (final p in active ? activePeriods : periods.take(1)) p.kind};
+    return [for (final k in const ['services', 'business', 'global']) if (kinds.contains(k)) proKindLabel(k)].join(' y ');
+  }
+
+  bool endingSoon([DateTime? now]) {
+    final end = until;
+    return active && end != null && end.isBefore((now ?? DateTime.now()).add(const Duration(days: 7)));
   }
 }
 
@@ -338,13 +481,29 @@ class AdminPaymentTotals {
   final double totalGateway;
   final double totalManual;
 
-  const AdminPaymentTotals({this.monthGateway = 0, this.monthManual = 0, this.totalGateway = 0, this.totalManual = 0});
+  /// Cuántos pagos fueron este mes, y lo del mes pasado completo (0.18.30)
+  final int monthGatewayCount;
+  final int monthManualCount;
+  final double prevMonth;
+
+  const AdminPaymentTotals({
+    this.monthGateway = 0,
+    this.monthManual = 0,
+    this.totalGateway = 0,
+    this.totalManual = 0,
+    this.monthGatewayCount = 0,
+    this.monthManualCount = 0,
+    this.prevMonth = 0,
+  });
 
   factory AdminPaymentTotals.fromJson(Map<String, dynamic> j) => AdminPaymentTotals(
         monthGateway: _int(j['month_gateway']) / 100,
         monthManual: _int(j['month_manual']) / 100,
         totalGateway: _int(j['total_gateway']) / 100,
         totalManual: _int(j['total_manual']) / 100,
+        monthGatewayCount: _int(j['month_gateway_count']),
+        monthManualCount: _int(j['month_manual_count']),
+        prevMonth: _int(j['prev_month']) / 100,
       );
 }
 
@@ -371,6 +530,9 @@ class AdminPayment {
   /// Lo registró quien está mirando
   final bool mine;
 
+  /// De un negocio marcado «De prueba» (0.18.30)
+  final bool test;
+
   const AdminPayment({
     required this.reference,
     required this.userEmail,
@@ -388,6 +550,7 @@ class AdminPayment {
     this.note,
     this.recordedBy,
     this.mine = false,
+    this.test = false,
   });
 
   factory AdminPayment.fromRow(Map<String, dynamic> r) => AdminPayment(
@@ -407,6 +570,7 @@ class AdminPayment {
         note: r['note'] as String?,
         recordedBy: r['recorded_by'] as String?,
         mine: r['mine'] == true,
+        test: r['test'] == true,
       );
 
   double get amount => amountInCents / 100;
@@ -421,7 +585,11 @@ class AdminPayment {
         _ => 'Pendiente',
       };
 
-  String get methodLabel => switch (paymentMethod) {
+  String get methodLabel => adminMethodLabel(paymentMethod);
+}
+
+/// El medio de un pago, como se le dice en el panel
+String adminMethodLabel(String? method) => switch (method) {
         'NEQUI' => 'Nequi',
         'PSE' => 'PSE',
         'CARD' => 'Tarjeta',
@@ -432,7 +600,6 @@ class AdminPayment {
         null || '' => '—',
         final other => other,
       };
-}
 
 /// Un plan con su precio, para editarlo
 class AdminPlan {
@@ -574,10 +741,25 @@ class ProAdminService {
       AdminSummary.fromJson(Map<String, dynamic>.from(await _rpc('admin_summary') as Map));
 
   Future<List<AdminUser>> listUsers({String? search}) async =>
-      _rows(await _rpc('admin_list_users', {'p_search': search, 'p_limit': 200})).map(AdminUser.fromRow).toList();
+      _rows(await _rpc('admin_list_users', {'p_search': search, 'p_limit': 500})).map(AdminUser.fromRow).toList();
 
-  Future<List<AdminBusiness>> findBusinesses(String search) async =>
-      _rows(await _rpc('admin_find_businesses', {'p_search': search})).map(AdminBusiness.fromRow).toList();
+  Future<List<AdminBusiness>> findBusinesses(String search, {int limit = 50}) async =>
+      _rows(await _rpc('admin_find_businesses', {'p_search': search, 'p_limit': limit})).map(AdminBusiness.fromRow).toList();
+
+  Future<AdminBusinessDetail> businessDetail(String id) async =>
+      AdminBusinessDetail.fromJson(Map<String, dynamic>.from(await _rpc('admin_business_detail', {'p_business_id': id}) as Map));
+
+  /// Marca o desmarca un negocio «De prueba». Solo cambia lo que suma el panel
+  Future<void> setTestBusiness(String id, bool test) =>
+      _rpc('admin_set_test_business', {'p_business_id': id, 'p_test': test});
+
+  // --- Lo que está sin revisar ------------------------------------------------
+
+  /// Mensajes de los usuarios que nadie ha revisado
+  Future<List<Map<String, dynamic>>> feedback({String? status, String? kind}) async =>
+      _maps(await _rpc('admin_list_feedback', {'p_status': status, 'p_kind': kind, 'p_limit': 200}));
+  Future<List<Map<String, dynamic>>> errorGroups({int days = 7}) async =>
+      _maps(await _rpc('admin_error_groups', {'p_days': days}));
 
   // --- Rol, equipo y registro -------------------------------------------------
 
@@ -666,8 +848,6 @@ class ProAdminService {
     }
   }
 
-  Future<List<AdminStore>> listStores() async => _rows(await _rpc('admin_list_stores')).map(AdminStore.fromRow).toList();
-
   // --- Suscripciones ---------------------------------------------------------
 
   /// [businessId]: solo los de ese negocio
@@ -706,22 +886,11 @@ class ProAdminService {
       };
 
   /// Cupos de sedes extra (0.18.0), hasta 1 año. Devuelve cuántas sedes extra puede tener
-  /// Cupos de sede de un negocio (0.18.1): cuántas sedes extra puede tener, cuántas
-  /// tiene abiertas y los cupos vigentes. null si la nube todavía no tiene la consulta.
-  Future<AdminBranchSlots?> branchSlots(String businessId) async {
-    try {
-      final r = await _rpc('admin_branch_slots', {'p_business_id': businessId});
-      return r is Map ? AdminBranchSlots.fromJson(Map<String, dynamic>.from(r)) : null;
-    } catch (e) {
-      debugPrint('Cupos de sede sin leer: $e');
-      return null;
-    }
-  }
-
   Future<int> grantBranchSlots(String businessId, int slots, int days) async =>
       ((await _rpc('admin_grant_branch_slots', {'p_business_id': businessId, 'p_slots': slots, 'p_days': days})) as num).toInt();
 
-  Future<void> endSubscription(String id) => _rpc('admin_end_subscription', {'p_id': id});
+  /// Termina juntos los periodos vigentes de un negocio
+  Future<void> endSubscriptions(List<String> ids) => _rpc('admin_end_subscriptions', {'p_ids': ids});
 
   // --- Códigos ---------------------------------------------------------------
 
@@ -783,9 +952,9 @@ class ProAdminService {
   Future<List<AdminPayment>> listPayments() async =>
       _rows(await _rpc('admin_list_payments', {'p_limit': 200})).map(AdminPayment.fromRow).toList();
 
-  /// Este mes y en total, sumado en la nube; sin los pagos de prueba del equipo salvo [includeTeam]
-  Future<AdminPaymentTotals> paymentTotals({bool includeTeam = false}) async => AdminPaymentTotals.fromJson(
-      Map<String, dynamic>.from(await _rpc('admin_payment_totals', {'p_include_team': includeTeam}) as Map));
+  /// Este mes y en total, sumado en la nube; sin los pagos de prueba
+  Future<AdminPaymentTotals> paymentTotals() async => AdminPaymentTotals.fromJson(
+      Map<String, dynamic>.from(await _rpc('admin_payment_totals', {'p_include_team': false}) as Map));
 
   /// Anota un pago ya recibido de un plan que ya se dio. No da más días.
   Future<void> recordPayment(String subscriptionId, {required String requestId, required ManualPayment payment, String note = ''}) =>
@@ -831,7 +1000,7 @@ class ProAdminService {
     if (serverMessage.contains('too_long')) return 'El mantenimiento puede durar máximo 48 horas.';
     if (serverMessage.contains('confirm_required')) return 'Para el cierre total escribe MANTENIMIENTO.';
     if (RegExp(r'admin_(user_detail|health|me|search|funnel|ai_usage|app_versions|list_notes|list_contacts|'
-            r'get_maintenance|list_admins|list_actions|give_pro|record_payment|void_payment|payment_totals)')
+            r'get_maintenance|list_admins|list_actions|give_pro|record_payment|void_payment|payment_totals|business_detail|set_test_business|end_subscriptions)')
         .hasMatch(serverMessage)) {
       return 'Falta actualizar el servidor para esta función.';
     }

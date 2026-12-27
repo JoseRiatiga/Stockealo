@@ -8,7 +8,7 @@ import '../core/utils/currency_formatter.dart';
 import '../core/widgets/app_toast.dart';
 import '../features/pro/data/pro_admin_service.dart';
 import '../features/pro/data/pro_service.dart' show proKindLabel, proPlanIdLabel;
-import 'admin_payment_sheets.dart';
+import 'admin_business_detail.dart';
 import 'admin_widgets.dart';
 
 /// Ficha de soporte de una cuenta: sus datos, sus negocios, su Pro, los códigos que
@@ -24,7 +24,7 @@ class AdminUserDetailDialog extends StatefulWidget {
   /// La ficha entra por la derecha (en el celular sube desde abajo)
   static Future<void> show(BuildContext context, String email) => AppSidePanel.show<void>(
         context: context,
-        title: 'Ficha del cliente',
+        title: 'Ficha de la persona',
         subtitle: email,
         width: 560,
         builder: (_) => AdminUserDetailDialog(email: email),
@@ -42,9 +42,6 @@ class _AdminUserDetailDialogState extends State<AdminUserDetailDialog> {
   bool _notesAvailable = true;
   final _noteInput = TextEditingController();
   bool _savingNote = false;
-
-  /// Cupos de sede de cada negocio del que es dueño (sedes «0 de 3»)
-  Map<String, AdminBranchSlots?> _slots = const {};
 
   @override
   void initState() {
@@ -79,18 +76,9 @@ class _AdminUserDetailDialogState extends State<AdminUserDetailDialog> {
       final d = await ProAdminService.instance.userDetail(widget.email);
       if (!mounted) return;
       setState(() => _detail = d);
-      _loadSlots(d);
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
-  }
-
-  Future<void> _loadSlots(AdminUserDetail d) async {
-    final out = <String, AdminBranchSlots?>{};
-    for (final b in d.businesses.where((b) => b.role == 'OWNER')) {
-      out[b.id] = await ProAdminService.instance.branchSlots(b.id);
-    }
-    if (mounted) setState(() => _slots = out);
   }
 
   Future<void> _addNote() async {
@@ -134,65 +122,10 @@ class _AdminUserDetailDialogState extends State<AdminUserDetailDialog> {
     }
   }
 
-  /// Sedes (0.18.0): cupos de sedes extra para un negocio. 0.18.1: dice cuántos tiene ya
-  /// y hasta cuándo, y no da más tiempo del que le queda al plan (el cupo vence con él).
-  Future<void> _giveSlotsTo(AdminUserBusiness b) async {
-    final info = _slots[b.id] ?? await ProAdminService.instance.branchSlots(b.id);
-    if (!mounted) return;
-    final planEnd = b.pro ? b.proUntil : null;
-    // Redondeado hacia arriba: con .inDays el cupo vencía unas horas antes que el plan
-    final daysLeft = planEnd == null ? null : (planEnd.difference(DateTime.now()).inHours / 24).ceil().clamp(1, 366);
-    int cap(int days) => daysLeft == null ? days : (days < daysLeft ? days : daysLeft);
-    String length(int days) =>
-        daysLeft != null && days >= daysLeft ? 'Hasta el fin de su plan (${adminDate(planEnd)})' : (days >= 365 ? 'Por 1 año' : 'Por 1 mes');
-    final options = <(int, int)>{for (final (slots, days) in const [(1, 30), (2, 30), (3, 30), (1, 365)]) (slots, cap(days))}.toList();
-    final c = context.colors;
-    final choice = await adminChoose<(int, int)>(
-      context,
-      title: 'Cupos de sede',
-      subtitle: b.name,
-      icon: Icons.place_outlined,
-      info: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!b.pro)
-            Text('Sin Pro activo: los cupos no cuentan hasta que tenga Pro.',
-                style: AppText.small(context, weight: FontWeight.w600, color: c.warning)),
-          Text(
-            info == null
-                ? 'No se pudo leer cuántos cupos tiene.'
-                : 'Puede tener ${info.allowance} ${info.allowance == 1 ? 'sede extra' : 'sedes extra'} '
-                    'y tiene ${info.open} ${info.open == 1 ? 'abierta' : 'abiertas'}.',
-            style: AppText.small(context, color: c.inkMuted),
-          ),
-          for (final s in info?.slots ?? const <({int slots, DateTime endsAt})>[])
-            Text('${s.slots} ${s.slots == 1 ? 'cupo' : 'cupos'} hasta el ${adminDate(s.endsAt)}',
-                style: AppText.small(context, color: c.inkMuted)),
-        ],
-      ),
-      options: [
-        for (final (slots, days) in options)
-          AdminChoice((slots, days), 'Dar $slots ${slots == 1 ? 'sede' : 'sedes'}', detail: length(days)),
-      ],
-    );
-    if (choice == null || !mounted) return;
-    try {
-      final allowed = await ProAdminService.instance.grantBranchSlots(b.id, choice.$1, choice.$2);
-      if (!mounted) return;
-      AppToast.show(context, message: '${b.name} puede tener $allowed sedes extra', type: ToastType.success);
-      if (_detail != null) _loadSlots(_detail!);
-    } catch (e) {
-      if (mounted) AppToast.show(context, message: 'No se pudo: $e', type: ToastType.error);
-    }
-  }
-
-  /// Dar Pro: la misma ventana de Suscripciones, con el negocio ya escogido (0.18.29)
-  Future<void> _giveProTo(AdminUserBusiness b) async {
-    final given = await GiveProForm.show(
-      context,
-      business: AdminBusiness(id: b.id, name: b.name, ownerEmail: _detail?.email, pro: b.pro),
-    );
-    if (given && mounted) _load();
+  /// Su plan, sus sedes y su tienda se manejan en la ficha del negocio (0.18.30)
+  Future<void> _openBusiness(AdminUserBusiness b) async {
+    await AdminBusinessPanel.show(context, b.id);
+    if (mounted) _load();
   }
 
   @override
@@ -276,7 +209,7 @@ class _AdminUserDetailDialogState extends State<AdminUserDetailDialog> {
 
         // Negocios
         AdminBlock(
-          title: 'Negocios',
+          title: 'Sus negocios',
           count: d.businesses.length,
           children: [
             if (d.businesses.isEmpty)
@@ -353,51 +286,46 @@ class _AdminUserDetailDialogState extends State<AdminUserDetailDialog> {
     );
   }
 
-  /// Un negocio: nombre, rol, plan, vencimiento, tienda y sedes, con sus acciones
-  Widget _businessCard(StockealoColors c, AdminUserBusiness b) {
-    final owner = b.role == 'OWNER';
-    // Dar Pro y cupos: solo el dueño del panel, y solo a negocios de los que la cuenta es dueña
-    final canGrant = owner && ProAdminService.instance.isOwner;
-    final slots = _slots[b.id];
-    final facts = [
-      if (b.pro) b.proUntil == null ? 'Sin vencimiento' : 'Vence ${adminDate(b.proUntil)}' else 'Sin Pro',
-      if (slots != null && (slots.allowance > 0 || slots.open > 0)) 'Sedes ${slots.open} de ${slots.allowance}',
-      b.storeSlug == null ? 'sin tienda' : 'tienda ${b.storeEnabled ? 'publicada' : 'apagada'}',
-    ];
-    return AdminCard(
-      padding: const EdgeInsets.all(AppSpace.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              if (b.country != null) ...[CountryFlag(code: b.country!, width: 22), const SizedBox(width: AppSpace.sm)],
-              Expanded(
-                child: Text.rich(
-                  TextSpan(children: [
-                    TextSpan(text: b.name, style: AppText.body(context, weight: FontWeight.w600)),
-                    TextSpan(text: '  · ${b.roleLabel}', style: AppText.small(context, color: c.inkMuted)),
-                  ]),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (b.pro) AdminBadge(b.planLabel, tone: AdminTone.good),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Text(facts.join(' · '), style: AppText.small(context, color: c.inkMuted)),
-          if (canGrant)
-            Wrap(
-              spacing: AppSpace.sm,
+  /// Un negocio: nombre, rol, plan y tienda. Tocarlo abre su ficha
+  Widget _businessCard(StockealoColors c, AdminUserBusiness b) => AdminCard(
+        padding: EdgeInsets.zero,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          onTap: () => _openBusiness(b),
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpace.md),
+            child: Row(
               children: [
-                TextButton(onPressed: () => _giveProTo(b), child: const Text('Dar Pro')),
-                TextButton(onPressed: () => _giveSlotsTo(b), child: const Text('Cupos de sede')),
+                if (b.country != null) ...[CountryFlag(code: b.country!, width: 22), const SizedBox(width: AppSpace.sm)],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text.rich(
+                        TextSpan(children: [
+                          TextSpan(text: b.name, style: AppText.body(context, weight: FontWeight.w600)),
+                          TextSpan(text: '  · ${b.roleLabel}', style: AppText.small(context, color: c.inkMuted)),
+                        ]),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        [
+                          if (!b.pro) 'Gratis' else b.proUntil == null ? '${b.planLabel} sin vencimiento' : '${b.planLabel} hasta el ${adminDay(b.proUntil)}',
+                          if (b.storeSlug != null) 'tienda: ${adminStoreLabel(slug: b.storeSlug, enabled: b.storeEnabled, pro: b.pro).toLowerCase()}',
+                        ].join(' · '),
+                        style: AppText.small(context, color: c.inkMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpace.sm),
+                Text('Ver ficha', style: AppText.small(context, weight: FontWeight.w600, color: c.accent)),
+                Icon(Icons.chevron_right_outlined, size: 18, color: c.inkFaint),
               ],
             ),
-        ],
-      ),
-    );
-  }
+          ),
+        ),
+      );
 
   /// Suscripciones, canjes y pagos juntos, lo más nuevo arriba
   List<Widget> _history(AdminUserDetail d) {

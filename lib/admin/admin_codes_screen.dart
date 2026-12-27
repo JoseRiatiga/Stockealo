@@ -15,7 +15,8 @@ const _durations = <int?>[1, 7, 30, 90, 365];
 /// Plazos para canjear; null = sin vencimiento
 const _validities = <int?>[null, 7, 30, 90];
 
-/// Códigos Pro: crear, buscar, copiar el mensaje para el cliente y desactivar
+/// Ingresos › Códigos y cupones: la lista va primero; el formulario se abre con el botón
+/// (0.18.30). Buscar, copiar el mensaje para el cliente y desactivar.
 class AdminCodesPage extends StatefulWidget {
   const AdminCodesPage({super.key});
 
@@ -25,20 +26,15 @@ class AdminCodesPage extends StatefulWidget {
 
 class _AdminCodesPageState extends State<AdminCodesPage> {
   final _admin = ProAdminService.instance;
-  final _noteController = TextEditingController();
-
-  String _kind = 'business';
-  int? _days = 30;
-  int? _validDays;
-  int _count = 1;
-  int _maxUses = 1;
-  bool _creating = false;
   List<ProCode> _created = const [];
 
   List<ProCode> _codes = const [];
 
   /// Códigos canjeables o cupones de descuento (0.16.0)
   bool _showCoupons = false;
+
+  /// Cambia al crear un cupón, para que su lista se vuelva a leer
+  int _couponsVersion = 0;
   String _search = '';
   bool _loading = true;
   String? _error;
@@ -47,12 +43,6 @@ class _AdminCodesPageState extends State<AdminCodesPage> {
   void initState() {
     super.initState();
     _loadCodes();
-  }
-
-  @override
-  void dispose() {
-    _noteController.dispose();
-    super.dispose();
   }
 
   Future<void> _loadCodes() async {
@@ -71,39 +61,20 @@ class _AdminCodesPageState extends State<AdminCodesPage> {
   }
 
   Future<void> _create() async {
-    FocusScope.of(context).unfocus();
-    setState(() => _creating = true);
-    try {
-      final codes = await _admin.createCodes(
-        kind: _kind,
-        days: _days,
-        count: _count,
-        maxUses: _maxUses,
-        note: _noteController.text.trim(),
-        validDays: _validDays,
-      );
-      if (!mounted) return;
-      final now = DateTime.now();
-      setState(() => _created = [
-            for (final code in codes)
-              ProCode(
-                code: code,
-                kind: _kind,
-                days: _days,
-                maxUses: _maxUses,
-                uses: 0,
-                note: null,
-                createdAt: now,
-                expiresAt: _validDays == null ? null : now.add(Duration(days: _validDays!)),
-              ),
-          ]);
-      _noteController.clear();
-      _loadCodes();
-    } catch (e) {
-      if (mounted) AppToast.show(context, message: '$e', type: ToastType.error);
-    } finally {
-      if (mounted) setState(() => _creating = false);
+    if (_showCoupons) {
+      if (await AdminCouponForm.show(context) && mounted) setState(() => _couponsVersion++);
+      return;
     }
+    final codes = await AppSheet.show<List<ProCode>>(
+      context: context,
+      title: 'Crear código',
+      subtitle: 'Para entregar después de un pago.',
+      maxWidth: 480,
+      builder: (_) => const _CodeForm(),
+    );
+    if (codes == null || !mounted) return;
+    setState(() => _created = codes);
+    _loadCodes();
   }
 
   /// ¿Lo compró o es un regalo? (0.17.1) Copia el mensaje que corresponde
@@ -144,16 +115,6 @@ class _AdminCodesPageState extends State<AdminCodesPage> {
     }
   }
 
-  static String durationText(int? days) => switch (days) {
-        null => 'Permanente',
-        1 => '1 día',
-        7 => '1 semana',
-        30 => '1 mes',
-        90 => '3 meses',
-        365 => '1 año',
-        _ => '$days días',
-      };
-
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -162,33 +123,43 @@ class _AdminCodesPageState extends State<AdminCodesPage> {
       error: _error,
       empty: _codes.isEmpty,
       emptyText: _search.isEmpty ? 'Todavía no hay códigos' : 'No hay códigos con «$_search»',
-      emptyDetail: _search.isEmpty ? 'Los códigos que crees arriba aparecen aquí para copiarlos y enviarlos.' : 'Busca por el código, la nota o el correo de quien lo canjeó.',
+      emptyDetail: _search.isEmpty ? 'Los que crees aparecen aquí para copiarlos y enviarlos.' : 'Busca por el código, la nota o el correo de quien lo canjeó.',
       emptyIcon: Icons.confirmation_number_outlined,
       onRetry: _loadCodes,
     );
     return AdminPage(
-      width: AdminWidth.form,
-      title: 'Códigos',
-      subtitle: 'Crea códigos Pro para entregar después de cada pago',
-      onRefresh: _loadCodes,
+      title: 'Códigos y cupones',
+      subtitle: _showCoupons ? 'Descuentos para pagar Pro en la app' : 'Códigos Pro para entregar después de un pago',
+      onRefresh: () async {
+        setState(() => _couponsVersion++);
+        await _loadCodes();
+      },
+      actions: [
+        if (ProAdminService.instance.isOwner)
+          FilledButton.icon(
+            onPressed: _create,
+            icon: const Icon(Icons.add_outlined, size: 18),
+            label: Text(_showCoupons ? 'Crear cupón' : 'Crear código'),
+          ),
+        const SizedBox(width: AppSpace.sm),
+      ],
       children: [
-        FilterTabs<bool>(
-          options: const {false: 'Códigos canjeables', true: 'Cupones de descuento'},
-          value: _showCoupons,
-          onChanged: (v) => setState(() => _showCoupons = v),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilterTabs<bool>(
+            options: const {false: 'Códigos canjeables', true: 'Cupones de descuento'},
+            value: _showCoupons,
+            onChanged: (v) => setState(() => _showCoupons = v),
+          ),
         ),
         const SizedBox(height: AppSpace.md),
-        if (_showCoupons) const AdminCouponsSection() else ..._codesView(c, state),
+        if (_showCoupons) AdminCouponsSection(key: ValueKey(_couponsVersion)) else ..._codesView(c, state),
       ],
     );
   }
 
   List<Widget> _codesView(StockealoColors c, AdminLoadState state) => [
-        AdminCard(child: _form(c)),
-        if (_created.isNotEmpty) _createdCard(c),
-        const SizedBox(height: AppSpace.lg),
-        Text('Últimos códigos', style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w700, color: c.ink)),
-        const SizedBox(height: AppSpace.sm),
+        if (_created.isNotEmpty) ...[_createdCard(c), const SizedBox(height: AppSpace.lg)],
         AdminSearchField(
           hint: 'Buscar por código, nota o correo',
           onSubmitted: (v) {
@@ -199,99 +170,8 @@ class _AdminCodesPageState extends State<AdminCodesPage> {
         if (state.blocking) state else for (final code in _codes) _codeRow(c, code),
       ];
 
-  Widget _label(StockealoColors c, String text) => Padding(
-        padding: const EdgeInsets.only(bottom: AppSpace.sm),
-        child: Text(text, style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-      );
-
-  Widget _chips<T>(List<T> values, T selected, String Function(T) label, ValueChanged<T> onSelect) => Wrap(
-        spacing: AppSpace.sm,
-        runSpacing: AppSpace.sm,
-        children: [
-          for (final v in values)
-            ChoiceChip(label: Text(label(v)), selected: selected == v, onSelected: (_) => setState(() => onSelect(v))),
-        ],
-      );
-
-  Widget _form(StockealoColors c) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text('Crear códigos', style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w700, color: c.ink)),
-        const SizedBox(height: AppSpace.md),
-        _label(c, 'Plan'),
-        FilterTabs<String>(
-          options: const {'business': 'Pro', 'services': 'Pro Servicios'},
-          value: _kind,
-          onChanged: (v) => setState(() => _kind = v),
-        ),
-        const SizedBox(height: AppSpace.lg),
-        _label(c, 'Duración de Pro'),
-        _chips<int?>(_durations, _days, durationText, (v) => _days = v),
-        const SizedBox(height: AppSpace.lg),
-        _label(c, 'Plazo para canjearlo'),
-        _chips<int?>(_validities, _validDays, (v) => v == null ? 'Sin vencimiento' : '$v días', (v) => _validDays = v),
-        const SizedBox(height: AppSpace.lg),
-        Row(
-          children: [
-            Expanded(child: _stepper(c, 'Cantidad', _count, 1, 50, (v) => setState(() => _count = v))),
-            const SizedBox(width: AppSpace.md),
-            Expanded(child: _stepper(c, 'Usos por código', _maxUses, 1, 1000, (v) => setState(() => _maxUses = v))),
-          ],
-        ),
-        const SizedBox(height: AppSpace.lg),
-        TextField(
-          controller: _noteController,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(
-            labelText: 'Nota (opcional)',
-            hintText: 'Ej.: Pago Nequi de Ana, prueba',
-            prefixIcon: Icon(Icons.sticky_note_2_outlined),
-          ),
-        ),
-        const SizedBox(height: AppSpace.lg),
-        PrimaryActionButton(
-          label: _creating ? 'Creando…' : (_count == 1 ? 'Crear código' : 'Crear $_count códigos'),
-          icon: Icons.add_outlined,
-          onPressed: _creating ? null : _create,
-        ),
-      ],
-    );
-  }
-
-  Widget _stepper(StockealoColors c, String label, int value, int min, int max, ValueChanged<int> onChanged) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _label(c, label),
-        Container(
-          decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(AppRadius.control)),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: 'Menos',
-                onPressed: value > min ? () => onChanged(value - 1) : null,
-                icon: const Icon(Icons.remove_outlined),
-              ),
-              Expanded(
-                child: Text('$value',
-                    textAlign: TextAlign.center, style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w700, color: c.ink)),
-              ),
-              IconButton(
-                tooltip: 'Más',
-                onPressed: value < max ? () => onChanged(value + 1) : null,
-                icon: const Icon(Icons.add_outlined),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _createdCard(StockealoColors c) {
     return Container(
-      margin: const EdgeInsets.only(top: AppSpace.sm),
       padding: const EdgeInsets.all(AppSpace.lg),
       decoration: BoxDecoration(color: c.successSoft, borderRadius: BorderRadius.circular(AppRadius.card)),
       child: Column(
@@ -392,6 +272,164 @@ class _AdminCodesPageState extends State<AdminCodesPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// El formulario de los códigos canjeables, en su ventana. Devuelve los que creó
+class _CodeForm extends StatefulWidget {
+  const _CodeForm();
+
+  @override
+  State<_CodeForm> createState() => _CodeFormState();
+}
+
+class _CodeFormState extends State<_CodeForm> {
+  final _noteController = TextEditingController();
+  String _kind = 'business';
+  int? _days = 30;
+  int? _validDays;
+  int _count = 1;
+  int _maxUses = 1;
+  bool _creating = false;
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create() async {
+    FocusScope.of(context).unfocus();
+    setState(() => _creating = true);
+    try {
+      final codes = await ProAdminService.instance.createCodes(
+        kind: _kind,
+        days: _days,
+        count: _count,
+        maxUses: _maxUses,
+        note: _noteController.text.trim(),
+        validDays: _validDays,
+      );
+      if (!mounted) return;
+      final now = DateTime.now();
+      Navigator.pop(context, [
+        for (final code in codes)
+          ProCode(
+            code: code,
+            kind: _kind,
+            days: _days,
+            maxUses: _maxUses,
+            uses: 0,
+            note: null,
+            createdAt: now,
+            expiresAt: _validDays == null ? null : now.add(Duration(days: _validDays!)),
+          ),
+      ]);
+    } catch (e) {
+      if (mounted) AppToast.showError(context, '$e');
+    } finally {
+      if (mounted) setState(() => _creating = false);
+    }
+  }
+
+  static String durationText(int? days) => switch (days) {
+        null => 'Permanente',
+        1 => '1 día',
+        7 => '1 semana',
+        30 => '1 mes',
+        90 => '3 meses',
+        365 => '1 año',
+        _ => '$days días',
+      };
+
+  Widget _label(StockealoColors c, String text) => Padding(
+        padding: const EdgeInsets.only(bottom: AppSpace.sm),
+        child: Text(text, style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
+      );
+
+  Widget _chips<T>(List<T> values, T selected, String Function(T) label, ValueChanged<T> onSelect) => Wrap(
+        spacing: AppSpace.sm,
+        runSpacing: AppSpace.sm,
+        children: [
+          for (final v in values)
+            ChoiceChip(label: Text(label(v)), selected: selected == v, onSelected: (_) => setState(() => onSelect(v))),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _label(c, 'Plan'),
+        FilterTabs<String>(
+          options: const {'business': 'Pro', 'services': 'Pro Servicios'},
+          value: _kind,
+          onChanged: (v) => setState(() => _kind = v),
+        ),
+        const SizedBox(height: AppSpace.lg),
+        _label(c, 'Duración de Pro'),
+        _chips<int?>(_durations, _days, durationText, (v) => _days = v),
+        const SizedBox(height: AppSpace.lg),
+        _label(c, 'Plazo para canjearlo'),
+        _chips<int?>(_validities, _validDays, (v) => v == null ? 'Sin vencimiento' : '$v días', (v) => _validDays = v),
+        const SizedBox(height: AppSpace.lg),
+        Row(
+          children: [
+            Expanded(child: _stepper(c, 'Cantidad', _count, 1, 50, (v) => setState(() => _count = v))),
+            const SizedBox(width: AppSpace.md),
+            Expanded(child: _stepper(c, 'Usos por código', _maxUses, 1, 1000, (v) => setState(() => _maxUses = v))),
+          ],
+        ),
+        const SizedBox(height: AppSpace.lg),
+        TextField(
+          controller: _noteController,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            labelText: 'Nota (opcional)',
+            hintText: 'Ej.: Pago Nequi de Ana, prueba',
+            prefixIcon: Icon(Icons.sticky_note_2_outlined),
+          ),
+        ),
+        const SizedBox(height: AppSpace.lg),
+        PrimaryActionButton(
+          label: _creating ? 'Creando…' : (_count == 1 ? 'Crear código' : 'Crear $_count códigos'),
+          icon: Icons.add_outlined,
+          onPressed: _creating ? null : _create,
+        ),
+      ],
+    );
+  }
+
+  Widget _stepper(StockealoColors c, String label, int value, int min, int max, ValueChanged<int> onChanged) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _label(c, label),
+        Container(
+          decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(AppRadius.control)),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Menos',
+                onPressed: value > min ? () => onChanged(value - 1) : null,
+                icon: const Icon(Icons.remove_outlined),
+              ),
+              Expanded(
+                child: Text('$value',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w700, color: c.ink)),
+              ),
+              IconButton(
+                tooltip: 'Más',
+                onPressed: value < max ? () => onChanged(value + 1) : null,
+                icon: const Icon(Icons.add_outlined),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

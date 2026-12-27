@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stockealo/admin/admin_health_section.dart';
+import 'package:stockealo/admin/admin_attention_card.dart';
 import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/features/pro/data/pro_admin_service.dart';
 
@@ -82,14 +82,16 @@ void main() {
       await tester.pumpWidget(MaterialApp(
         theme: AppTheme.build(Brightness.dark),
         home: Scaffold(
-          body: SingleChildScrollView(child: AdminHealthSection(health: AdminHealth.fromJson(_healthJson))),
+          body: SingleChildScrollView(
+            child: AdminAttentionCard(health: AdminHealth.fromJson(_healthJson), onOpen: (_) {}, onContacted: () async {}),
+          ),
         ),
       ));
-      expect(find.text('Salud de Stockealo'), findsOneWidget);
+      expect(find.text('Por atender'), findsOneWidget);
       expect(find.text('1 cuenta sin negocio en la nube'), findsOneWidget);
-      expect(find.text('1 Pro vence en los próximos 7 días'), findsOneWidget);
-      expect(find.text('Uso de Supabase'), findsOneWidget);
-      expect(find.text('13,6 MB de 500,0 MB'), findsOneWidget);
+      expect(find.text('1 Pro se vence esta semana'), findsOneWidget);
+      expect(find.text('1 pago no pasó'), findsOneWidget);
+      expect(find.text('WhatsApp'), findsOneWidget, reason: 'solo se abre el aviso más urgente');
       expect(tester.takeException(), isNull);
     });
   }

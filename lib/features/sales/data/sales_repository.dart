@@ -1,5 +1,7 @@
 import '../../services/data/commissions_repository.dart';
 import '../../services/models/service_models.dart';
+import '../../services/models/commission_models.dart';
+import '../../services/data/services_repository.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint;
@@ -183,7 +185,7 @@ class SalesRepository {
 
     // Sincronizar cliente (deuda del fiado), venta y stock a Supabase.
     // El stock se envía como diferencia para no pisar ventas de otros dispositivos.
-    await _syncCustomer(db, customerId, customerIsNew, total);
+    await _queueCustomer(db, customerId, customerIsNew, total);
     SupabaseService.instance.insertSaleToCloud(sale.toMap());
     SupabaseService.instance.adjustProductStockInCloud(product.id, -quantity);
 
@@ -302,6 +304,10 @@ class SalesRepository {
 
     /// Productos cobrados con un servicio (0.18.29): el trabajo al que pertenecen
     String? workOrderId,
+
+    /// La hora de la venta; por defecto, ahora. Lo cobrado con un servicio lleva la suya:
+    /// así la misma autorización sirve para los dos (0.18.30)
+    DateTime? now,
   }) async {
     final tx = TransferInfo.appliesTo(paymentMethod, paymentSplit) && !(transfer?.isEmpty ?? true) ? transfer : null;
     if (items.isEmpty) {
@@ -361,8 +367,8 @@ class SalesRepository {
       throw Exception('Para fiar escribe el nombre del cliente.');
     }
 
-    final now = appNow();
-    final invoiceNumber = '#INV-${now.millisecondsSinceEpoch.toString().substring(5)}';
+    final at = now ?? appNow();
+    final invoiceNumber = '#INV-${appNow().millisecondsSinceEpoch.toString().substring(5)}';
 
     final currentUser = AuthRepository.instance.currentUser;
     final seller = (currentUser?.name != null && currentUser!.name!.trim().isNotEmpty)
@@ -410,7 +416,7 @@ class SalesRepository {
             'business_id': businessId,
             'name': cleanName,
             'debt_balance': creditTotal,
-            'created_at': now.toIso8601String(),
+            'created_at': at.toIso8601String(),
             'is_synced': 0,
           });
         }
@@ -443,7 +449,7 @@ class SalesRepository {
         if (item.variant != null) {
           await txn.rawUpdate(
             'UPDATE product_variants SET stock = stock - ?, updated_at = ? WHERE id = ?',
-            [item.quantity, now.toIso8601String(), item.variant!.id],
+            [item.quantity, at.toIso8601String(), item.variant!.id],
           );
           variantDeltas[item.variant!.id] = (variantDeltas[item.variant!.id] ?? 0) - item.quantity;
         }
@@ -453,7 +459,7 @@ class SalesRepository {
           'products',
           {
             'stock': newStock,
-            'updated_at': now.toIso8601String(),
+            'updated_at': at.toIso8601String(),
           },
           where: 'id = ? AND business_id = ?',
           whereArgs: [product.id, businessId],
@@ -471,7 +477,7 @@ class SalesRepository {
           'reason': item.variant != null
               ? 'Venta POS $invoiceNumber - ${item.variant!.label} ($paymentMethod)'
               : 'Venta POS $invoiceNumber ($paymentMethod)',
-          'date': now.toIso8601String(),
+          'date': at.toIso8601String(),
           'branch_id': branch,
         });
 
@@ -486,7 +492,7 @@ class SalesRepository {
           'customer_id': customerId,
           'customer_name': customerName?.trim().isNotEmpty == true ? customerName!.trim() : null,
           'seller_name': seller,
-          'date': now.toIso8601String(),
+          'date': at.toIso8601String(),
           'total': itemTotal,
           'total_cost': item.totalCost,
           'net_profit': itemProfit,
@@ -506,7 +512,7 @@ class SalesRepository {
           'delivery_note': deliveryNote,
           'delivery_fee': li == 0 ? deliveryFee : 0.0,
           'work_order_id': workOrderId,
-          'created_at': now.toIso8601String(),
+          'created_at': at.toIso8601String(),
           'branch_id': branch,
           if (tx != null) ...tx.columns,
           'is_synced': 0,
@@ -537,7 +543,7 @@ class SalesRepository {
           paymentMethod: paymentMethod,
           customerName: customerName,
           sellerName: seller,
-          date: now,
+          date: at,
           variantId: item.variant?.id,
           variantName: item.variant?.label,
           invoiceNumber: invoiceNumber,
@@ -565,7 +571,7 @@ class SalesRepository {
       unawaited(SupabaseService.instance.track(_tellStoreOrder(db, quotationId, 'CONFIRMADO')
           .catchError((Object e) => debugPrint('No se pudo avisar que el pedido se vendió: $e'))));
     }
-    await _syncCustomer(db, customerId, customerIsNew, creditTotal, authRequestId: authRequestId, branchId: branch);
+    await _queueCustomer(db, customerId, customerIsNew, creditTotal, authRequestId: authRequestId, branchId: branch);
     for (final sale in createdSales) {
       SupabaseService.instance
           .insertSaleToCloud({...sale.toMap(), 'notes': notes, if (authRequestId != null) 'auth_request_id': authRequestId});
@@ -653,12 +659,19 @@ class SalesRepository {
 
     final created = <Sale>[];
     final charged = <ChargedLine>[];
+    var commissions = const <Commission>[];
+    WorkOrder? paid;
     String? customerId;
     var customerIsNew = false;
     // Quien alquila la silla se queda con todo: para él el costo es el 100 % (0.18.21)
     final renters = await CommissionsRepository.rentersOf(businessId);
 
     await db.transaction((txn) async {
+      // Un trabajo se cobra una sola vez (0.18.30). Lo anulado no cuenta, y los productos
+      // que se cobraron con él tampoco
+      if ((await _liveServiceLines(txn, order.id)).isNotEmpty) {
+        throw Exception('Este trabajo ya se cobró. Míralo en el historial.');
+      }
       if (paymentMethod == 'FIADO' && cleanCustomer != null) {
         final existing = await txn.query(
           'customers',
@@ -746,6 +759,8 @@ class SalesRepository {
           customerName: cleanCustomer,
           sellerName: seller,
           date: at,
+          // Con su número sube a la nube: en otro equipo sigue siendo un solo cobro (0.18.30)
+          invoiceNumber: invoiceNumber,
           serviceId: line.serviceId,
           workOrderId: order.id,
           staffIds: staffJson,
@@ -757,14 +772,25 @@ class SalesRepository {
           branchId: branch,
         ));
       }
+      // Las comisiones y el trabajo pagado van en la misma operación: si la app se cierra
+      // enseguida, no queda cobrado a medias (0.18.30)
+      commissions = CommissionsRepository.forOrder(order: order, charged: charged, tip: tipAmount, renters: renters, at: at);
+      for (final c in commissions) {
+        await txn.insert('commissions', c.toMap());
+      }
+      final done = ServicesRepository.paidOrder(order,
+          saleIds: [for (final s in created) s.id], paymentMethod: paymentMethod, total: finalTotal, discount: discount, tip: tipAmount, at: at);
+      final row = done.toMap();
+      if (await txn.update('work_orders', row, where: 'id = ?', whereArgs: [order.id]) > 0) paid = done;
     });
 
-    await _syncCustomer(db, customerId, customerIsNew, finalTotal, authRequestId: authRequestId, branchId: branch);
+    await _queueCustomer(db, customerId, customerIsNew, finalTotal, authRequestId: authRequestId, branchId: branch);
     for (final sale in created) {
       SupabaseService.instance.insertSaleToCloud(
           {...sale.toMap(), 'notes': null, if (authRequestId != null) 'auth_request_id': authRequestId});
     }
-    await CommissionsRepository.instance.recordForOrder(order: order, charged: charged, tip: tipAmount, now: at);
+    CommissionsRepository.upload(commissions);
+    if (paid != null) SupabaseService.instance.upsertWorkOrderToCloud(paid!.toMap());
     final what = lines.length == 1 ? lines.first.name : '${lines.length} servicios';
     ActivityRepository.instance.log(
       businessId: businessId,
@@ -778,25 +804,75 @@ class SalesRepository {
     return created;
   }
 
+  /// Las líneas de servicio de un trabajo que siguen cobradas (sin anular)
+  static Future<List<Map<String, Object?>>> _liveServiceLines(DatabaseExecutor db, String workOrderId) => db.query('sales',
+      where: "work_order_id = ? AND COALESCE(product_id, '') = '' AND return_of IS NULL AND voided_at IS NULL",
+      whereArgs: [workOrderId],
+      orderBy: 'rowid');
+
+  /// El cobro vigente de los servicios de un trabajo; vacío si no se ha cobrado (0.18.30)
+  Future<List<Sale>> serviceSalesOf(String workOrderId) async =>
+      [for (final r in await _liveServiceLines(await _dbProvider.database, workOrderId)) saleFromRow(r)];
+
+  /// Los productos que se cobraron con un trabajo y siguen vendidos (sin anular ni devolver)
+  Future<List<Sale>> productSalesOf(String workOrderId) async {
+    final rows = await (await _dbProvider.database).rawQuery(
+        'SELECT s.*, r.returned_quantity FROM sales s $_returnedJoin '
+        "WHERE s.work_order_id = ? AND COALESCE(s.product_id, '') <> '' AND s.return_of IS NULL AND s.voided_at IS NULL ORDER BY s.rowid",
+        [workOrderId]);
+    return [for (final r in rows) saleFromRow(r)].where((s) => !s.fullyReturned).toList();
+  }
+
+  /// Productos cobrados con [order] antes de la 0.18.29, que no guardaban el trabajo: se
+  /// reconocen por la nota y la hora. Se anulan aparte, en Ventas.
+  Future<List<Sale>> looseProductSalesOf(WorkOrder order) async {
+    final charged = await serviceSalesOf(order.id);
+    if (charged.isEmpty) return const [];
+    final from = charged.first.date;
+    final rows = await (await _dbProvider.database).query('sales',
+        where: 'business_id = ? AND notes = ? AND work_order_id IS NULL AND voided_at IS NULL AND date >= ? AND date < ?',
+        whereArgs: [
+          order.businessId,
+          'Con la orden ${order.title}',
+          from.toIso8601String(),
+          from.add(const Duration(minutes: 5)).toIso8601String(),
+        ]);
+    return [for (final r in rows) saleFromRow(r)];
+  }
+
+  /// El cliente de una venta. Las que llegan de otro equipo traen el nombre y no siempre su
+  /// enlace: se busca por nombre, como al anular (0.18.30)
+  static Future<String?> _customerOf(DatabaseExecutor db, Map<String, Object?> sale) async {
+    if (sale['customer_id'] case final String id) return id;
+    final name = (sale['customer_name'] as String?)?.trim().toLowerCase() ?? '';
+    if (name.isEmpty) return null;
+    final rows = await db.query('customers',
+        columns: ['id'], where: 'business_id = ? AND LOWER(name) = ?', whereArgs: [sale['business_id'], name], limit: 1);
+    return rows.firstOrNull?['id'] as String?;
+  }
+
   /// Lleva a la nube el fiado: un cliente nuevo se crea con su deuda; a uno
   /// existente se le suma la diferencia, para no pisar abonos de otros dispositivos.
-  Future<void> _syncCustomer(Database db, String? customerId, bool isNew, double amount,
+  /// No espera a que suba: lo anota de primero y la venta se anota enseguida. Si se
+  /// esperara, al cerrar la app a mitad la venta no quedaría anotada (0.18.30)
+  Future<void> _queueCustomer(Database db, String? customerId, bool isNew, double amount,
       {String? authRequestId, String? branchId}) async {
     if (customerId == null) return;
+    final cloud = SupabaseService.instance;
     if (!isNew) {
-      await SupabaseService.instance.adjustCustomerDebtInCloud(customerId, amount, authRequestId: authRequestId, branchId: branchId);
+      unawaited(cloud.adjustCustomerDebtInCloud(customerId, amount, authRequestId: authRequestId, branchId: branchId));
       return;
     }
     final rows = await db.query('customers', where: 'id = ?', whereArgs: [customerId], limit: 1);
     if (rows.isEmpty) return;
     if (branchId == null || amount <= 0) {
-      await SupabaseService.instance.upsertCustomerToCloud(rows.first);
+      unawaited(cloud.upsertCustomerToCloud(rows.first));
       return;
     }
     // Cliente nuevo fiado en una sede extra (0.18.12): se crea sin deuda y la deuda
     // entra por la función de la nube, que la anota también en su sede
-    await SupabaseService.instance.upsertCustomerToCloud({...rows.first, 'debt_balance': 0.0});
-    await SupabaseService.instance.adjustCustomerDebtInCloud(customerId, amount, authRequestId: authRequestId, branchId: branchId);
+    unawaited(cloud.upsertCustomerToCloud({...rows.first, 'debt_balance': 0.0}));
+    unawaited(cloud.adjustCustomerDebtInCloud(customerId, amount, authRequestId: authRequestId, branchId: branchId));
   }
 
   /// Guarda una cotización formal (proforma) sin descontar inventario
@@ -1220,7 +1296,7 @@ class SalesRepository {
     final cleanReason = (reason ?? '').trim();
     final id = const Uuid().v4();
     final original = (await db.query('sales', where: 'id = ?', whereArgs: [line.id], limit: 1)).first;
-    final customerId = original['customer_id'] as String?;
+    final customerId = await _customerOf(db, original);
 
     await db.transaction((txn) async {
       await txn.insert('sales', {
@@ -1280,11 +1356,13 @@ class SalesRepository {
       transferBank: method == PaymentMethod.transfer ? line.transferBank : null,
     );
     final cloud = SupabaseService.instance;
-    await cloud.insertSaleToCloud({...sale.toMap(), 'customer_id': customerId, 'notes': null});
-    if (restock) await _moveStockInCloud(line, quantity);
-    if (method == PaymentMethod.credit && customerId != null) {
-      await cloud.adjustCustomerDebtInCloud(customerId, -amount, branchId: line.branchId);
-    }
+    // Todos los pasos se anotan de una, como en el cambio de talla (0.18.30)
+    await Future.wait([
+      cloud.insertSaleToCloud({...sale.toMap(), 'customer_id': customerId, 'notes': null}),
+      if (restock) _moveStockInCloud(line, quantity),
+      if (method == PaymentMethod.credit && customerId != null)
+        cloud.adjustCustomerDebtInCloud(customerId, -amount, branchId: line.branchId),
+    ]);
     ActivityRepository.instance.log(
       businessId: line.businessId,
       action: ActivityAction.saleCancel,
@@ -1462,7 +1540,7 @@ class SalesRepository {
       difference = amounts.difference;
       final paid = amounts.paid;
       final total = _round(paid + difference);
-      customerId = original['customer_id'] as String?;
+      customerId = await _customerOf(txn, original);
 
       // Con qué queda pagada la nueva: igual que la original y, si paga de más por otro
       // medio, un pago mixto
@@ -1740,7 +1818,9 @@ class SalesRepository {
   ///
   /// [onlyThisLine] (0.14.0): anula solo esa línea (por ejemplo, un servicio cobrado por
   /// error) y deja cobrado lo demás de la venta, incluida la propina.
-  Future<void> voidSale(Sale sale, {String? reason, bool onlyThisLine = false, String? voidAuthRequestId}) async {
+  /// Con [waitForCloud] en false no espera a que suba (queda anotado): lo usa «Anular
+  /// cobro», que anula varias ventas y después devuelve el trabajo al tablero (0.18.30)
+  Future<void> voidSale(Sale sale, {String? reason, bool onlyThisLine = false, String? voidAuthRequestId, bool waitForCloud = true}) async {
     // Una devolución sola no: no se sabe si volvió al inventario (0.16.6)
     if (sale.isReturn) throw StateError('Una devolución se anula junto con su venta.');
     final db = await _dbProvider.database;
@@ -1863,13 +1943,36 @@ class SalesRepository {
     });
 
     if (lines.isEmpty) return;
+    // En la nube la venta queda marcada como anulada (no se borra). Todos los pasos se
+    // anotan de una: si se esperara a que suba uno para anotar el siguiente, al cerrar la
+    // app a mitad faltarían el inventario o la deuda (0.18.30)
+    final cloud = SupabaseService.instance;
+    final updated = await db.query('sales', where: 'id IN (${List.filled(lines.length, '?').join(',')})', whereArgs: [for (final l in lines) l.id]);
+    final uploads = Future.wait([
+      for (final r in updated)
+        cloud.insertSaleToCloud({
+          ...saleFromRow(r).toMap(),
+          'notes': r['notes'],
+          'customer_id': r['customer_id'],
+          if (voidAuthRequestId != null) 'void_auth_request_id': voidAuthRequestId,
+        }),
+      for (final e in stock.entries)
+        if (e.value != 0 && !missing.contains(e.key)) cloud.adjustProductStockInCloud(e.key, e.value),
+      for (final e in variants.entries)
+        if (e.value != 0) cloud.adjustVariantStockInCloud(e.key, e.value),
+      for (final e in branchBack.entries)
+        if (e.value != 0)
+          if (e.key.split('|') case [final product, final variant])
+            cloud.adjustBranchStockInCloud(voidBranch!, product, variant.isEmpty ? null : variant, e.value),
+      for (final e in debts.entries) cloud.adjustCustomerDebtInCloud(e.key, -e.value, branchId: voidBranch),
+    ]);
     DataEvents.instance.salesChanged();
     for (final line in lines) {
       // Un servicio anulado no deja comisión (si ya se pagó, queda un ajuste)
       if (line.serviceId != null) await CommissionsRepository.instance.onSaleCancelled(line.id);
     }
     final total = lines.fold<double>(0, (s, l) => s + l.totalAmount);
-    final what = lines.length == 1 ? '${lines.first.quantity} × ${lines.first.productName}' : '${lines.length} productos';
+    final what = lines.length == 1 ? '${lines.first.quantity} × ${lines.first.productName}' : '${lines.length} ${lines.every((l) => l.workOrderId != null && l.isService) ? 'servicios' : 'productos'}';
     ActivityRepository.instance.log(
       businessId: sale.businessId,
       action: ActivityAction.saleCancel,
@@ -1877,30 +1980,6 @@ class SalesRepository {
       data: {'sale_id': sale.id, 'invoice': invoice, 'total': total},
     );
 
-    // En la nube la venta queda marcada como anulada (no se borra)
-    final cloud = SupabaseService.instance;
-    final updated = await db.query('sales', where: 'id IN (${List.filled(lines.length, '?').join(',')})', whereArgs: [for (final l in lines) l.id]);
-    for (final r in updated) {
-      await cloud.insertSaleToCloud({
-        ...saleFromRow(r).toMap(),
-        'notes': r['notes'],
-        'customer_id': r['customer_id'],
-        if (voidAuthRequestId != null) 'void_auth_request_id': voidAuthRequestId,
-      });
-    }
-    for (final e in stock.entries) {
-      if (e.value != 0 && !missing.contains(e.key)) await cloud.adjustProductStockInCloud(e.key, e.value);
-    }
-    for (final e in variants.entries) {
-      if (e.value != 0) await cloud.adjustVariantStockInCloud(e.key, e.value);
-    }
-    for (final e in branchBack.entries) {
-      if (e.value == 0) continue;
-      final parts = e.key.split('|');
-      await cloud.adjustBranchStockInCloud(voidBranch!, parts[0], parts[1].isEmpty ? null : parts[1], e.value);
-    }
-    for (final e in debts.entries) {
-      await cloud.adjustCustomerDebtInCloud(e.key, -e.value, branchId: voidBranch);
-    }
+    waitForCloud ? await uploads : unawaited(uploads);
   }
 }

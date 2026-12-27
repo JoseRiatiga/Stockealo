@@ -8,6 +8,8 @@ import '../core/services/supabase_service.dart';
 import '../core/app_version.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/widgets/app_toast.dart';
+import '../features/pro/data/pro_admin_service.dart';
+import 'admin_inbox.dart';
 import 'admin_widgets.dart';
 
 /// Un error agrupado: el mismo mensaje y el mismo lugar
@@ -46,6 +48,9 @@ class AppErrorGroup {
 
   /// Ya no hace falta mirarlo (corregido y no volvió)
   bool get done => status == 'CORREGIDO' && !reopened;
+
+  /// Nadie lo ha revisado, o volvió después de corregirlo
+  bool get unseen => reopened || status == 'NUEVO';
 
   const AppErrorGroup({
     required this.fingerprint,
@@ -118,10 +123,8 @@ class _AdminErrorsPageState extends State<AdminErrorsPage> {
   }
 
   Future<List<AppErrorGroup>> _fetch(int days) async {
-    final client = SupabaseService.instance.client;
-    if (client == null) return const [];
-    final rows = await client.rpc('admin_error_groups', params: {'p_days': days});
-    return [for (final r in rows as List) AppErrorGroup.fromJson(Map<String, dynamic>.from(r as Map))];
+    final rows = await ProAdminService.instance.errorGroups(days: days);
+    return [for (final r in rows) AppErrorGroup.fromJson(r)];
   }
 
   Future<void> _save(String fingerprint, String status, String? fixedIn) async {
@@ -140,6 +143,7 @@ class _AdminErrorsPageState extends State<AdminErrorsPage> {
       if (mounted) {
         AppToast.show(context, message: 'Marcado: ${AppErrorGroup.statuses[status]}', type: ToastType.success);
       }
+      AdminInbox.instance.load();
       await _load();
     } catch (e) {
       final s = '$e';

@@ -10,6 +10,7 @@ import '../../business/data/business_repository.dart';
 import '../../sales/data/sales_repository.dart';
 import '../../team/data/activity_repository.dart';
 import '../models/appointment.dart';
+import '../models/commission_models.dart';
 import '../models/service_models.dart';
 import 'commissions_repository.dart';
 import 'service_board.dart';
@@ -495,19 +496,54 @@ class ServicesRepository {
     double tip = 0,
     DateTime? now,
   }) async {
-    final at = now ?? appNow();
-    final updated = order.copyWith(
-      saleIds: saleIds,
-      paymentMethod: paymentMethod,
-      total: total,
-      discount: discount,
-      tip: tip,
-      status: WorkOrder.delivered,
-      statusTimes: {...order.statusTimes, WorkOrder.delivered: at},
-      updatedAt: at,
-    );
+    final updated = paidOrder(order,
+        saleIds: saleIds, paymentMethod: paymentMethod, total: total, discount: discount, tip: tip, at: now ?? appNow());
     await _store(updated);
     return updated;
+  }
+
+  /// El trabajo ya cobrado y entregado. No guarda nada: [SalesRepository.recordServiceSale]
+  /// lo guarda en la misma operación de la venta (0.18.30)
+  static WorkOrder paidOrder(
+    WorkOrder order, {
+    required List<String> saleIds,
+    required String paymentMethod,
+    required double total,
+    required DateTime at,
+    double discount = 0,
+    double tip = 0,
+  }) =>
+      order.copyWith(
+        saleIds: saleIds,
+        paymentMethod: paymentMethod,
+        total: total,
+        discount: discount,
+        tip: tip,
+        status: WorkOrder.delivered,
+        statusTimes: {...order.statusTimes, WorkOrder.delivered: at},
+        updatedAt: at,
+      );
+
+  /// Un trabajo «por cobrar» que en realidad ya se cobró: pasaba si la app se cerraba entre
+  /// la venta y el trabajo (antes de la 0.18.30). Lo deja pagado con esa venta; null si de
+  /// verdad está por cobrar.
+  Future<WorkOrder?> settleIfCharged(WorkOrder order) async {
+    if (order.isPaid) return null;
+    final sold = await SalesRepository.instance.serviceSalesOf(order.id);
+    if (sold.isEmpty) return null;
+    final db = await _dbProvider.database;
+    double sum(List<Map<String, Object?>> rows) => (rows.single['t'] as num?)?.toDouble() ?? 0;
+    final discount = sum(await db.rawQuery(
+        'SELECT SUM(discount_amount) AS t FROM sales WHERE id IN (${List.filled(sold.length, '?').join(',')})', [for (final s in sold) s.id]));
+    final tip = sum(await db.rawQuery(
+        'SELECT SUM(amount) AS t FROM commissions WHERE work_order_id = ? AND kind = ?', [order.id, Commission.kindTip]));
+    return markPaid(order,
+        saleIds: [for (final s in sold) s.id],
+        paymentMethod: sold.first.paymentMethod,
+        total: sold.fold(0.0, (t, s) => t + s.totalAmount),
+        discount: discount,
+        tip: tip,
+        now: sold.first.date);
   }
 
   // ---------------------------------------------------------------------------
@@ -617,9 +653,21 @@ class ServicesRepository {
   /// Anula el cobro de un trabajo (sus ventas y el fiado) y lo deja otra vez listo
   Future<WorkOrder> reopenPaid(WorkOrder order, {String? note, DateTime? now}) async {
     if (!order.isPaid) return order;
+    final sales = SalesRepository.instance;
+    // También los productos que se cobraron con él (0.18.30). Si a alguno le cambiaron la
+    // talla no se puede anular: se dice antes de anular nada
+    final products = await sales.productSalesOf(order.id);
+    for (final p in products) {
+      if (await sales.liveExchangeOf(p) != null) {
+        throw StateError('A ${p.listName} le hicieron un cambio de talla. Devuélvelo primero en Ventas y después anula el cobro.');
+      }
+    }
     for (final id in order.saleIds) {
-      final sale = await SalesRepository.instance.getSaleById(id);
-      if (sale != null) await SalesRepository.instance.voidSale(sale, reason: note);
+      final sale = await sales.getSaleById(id);
+      if (sale != null) await sales.voidSale(sale, reason: note, waitForCloud: false);
+    }
+    for (final p in products) {
+      await sales.voidSale(p, reason: note, waitForCloud: false);
     }
     await CommissionsRepository.instance.onOrderReopened(order.id, now: now);
     final at = now ?? appNow();
@@ -645,6 +693,8 @@ class ServicesRepository {
       branchId: order.branchId,
       createdAt: order.createdAt,
       updatedAt: at,
+      // Las fotos, la garantía y lo que dejó el cliente siguen siendo del trabajo (0.18.30)
+      extra: order.extra,
     );
     await _store(reopened);
     ActivityRepository.instance.log(

@@ -7,7 +7,10 @@ import 'admin_widgets.dart';
 /// Uso de la app en números totales: embudo de activación, Stocky con IA y versiones.
 /// Nunca muestra el contenido de ningún negocio.
 class AdminUsageSection extends StatefulWidget {
-  const AdminUsageSection({super.key});
+  /// Cuentas que no inician sesión hace 30 días
+  final int inactive30d;
+
+  const AdminUsageSection({super.key, this.inactive30d = 0});
 
   @override
   State<AdminUsageSection> createState() => _AdminUsageSectionState();
@@ -54,11 +57,20 @@ class _AdminUsageSectionState extends State<AdminUsageSection> {
           Text(_error!, style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkFaint))
         else if (_funnel == null)
           const Padding(padding: EdgeInsets.all(AppSpace.lg), child: Center(child: CircularProgressIndicator()))
-        else ...[
-          _funnelCard(c),
-          _aiCard(c),
-          _versionsCard(c),
-        ],
+        else
+          LayoutBuilder(builder: (context, box) {
+            final cards = [_funnelCard(c), _versionsCard(c), _aiCard(c)];
+            if (box.maxWidth < 900) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: cards);
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (i, card) in cards.indexed) ...[
+                  if (i > 0) const SizedBox(width: AppSpace.sm),
+                  Expanded(child: card),
+                ],
+              ],
+            );
+          }),
       ],
     );
   }
@@ -86,7 +98,7 @@ class _AdminUsageSectionState extends State<AdminUsageSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _title(c, Icons.filter_alt_outlined, 'Embudo de activación'),
+          _title(c, Icons.filter_alt_outlined, 'De la cuenta a la primera venta'),
           for (final (label, value, base) in steps)
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpace.sm),
@@ -119,6 +131,11 @@ class _AdminUsageSectionState extends State<AdminUsageSection> {
             'Desde "Agregaron productos", el porcentaje es sobre los ${n('businesses')} negocios.',
             style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkFaint),
           ),
+          if (widget.inactive30d > 0)
+            Text(
+              '${widget.inactive30d} ${widget.inactive30d == 1 ? 'cuenta no ha' : 'cuentas no han'} iniciado sesión en 30 días.',
+              style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkFaint),
+            ),
         ],
       ),
     );
@@ -137,7 +154,7 @@ class _AdminUsageSectionState extends State<AdminUsageSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _title(c, Icons.auto_awesome_outlined, 'Stocky con IA'),
+          _title(c, Icons.auto_awesome_outlined, 'Stocky'),
           Wrap(spacing: AppSpace.lg, runSpacing: AppSpace.sm, children: [
             _stat(c, '$total7', 'preguntas en 7 días'),
             _stat(c, '${a['users_today'] ?? 0}', 'cuentas la usaron hoy'),

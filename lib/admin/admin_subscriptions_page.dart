@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../core/design/app_dialog.dart';
+import '../core/design/filter_tabs.dart';
 import '../core/design/status_pill.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/widgets/app_toast.dart';
 import '../features/pro/data/pro_admin_service.dart';
 import 'admin_payment_sheets.dart';
 import 'admin_widgets.dart';
-import '../core/design/app_dialog.dart';
-import '../core/design/filter_tabs.dart';
 
-/// Negocios con Pro: quién, qué plan y hasta cuándo. Permite dar Pro a mano y terminarlo.
+/// Ingresos › Suscripciones: un renglón por negocio, el más nuevo arriba. Al tocarlo se
+/// ven sus periodos y cómo pagó cada uno (0.18.30). Pro se da desde la ficha del negocio.
 class AdminSubscriptionsPage extends StatefulWidget {
   const AdminSubscriptionsPage({super.key});
 
@@ -18,9 +19,16 @@ class AdminSubscriptionsPage extends StatefulWidget {
 }
 
 class _AdminSubscriptionsPageState extends State<AdminSubscriptionsPage> {
-  List<AdminSubscription> _subs = const [];
-  bool _onlyActive = true;
+  List<AdminSubscriptionGroup> _groups = const [];
+
+  /// Negocios marcados «De prueba» que tienen suscripción: no salen en la lista
+  int _tests = 0;
+
+  /// active, ended o all
+  String _show = 'active';
+  AdminSubscriptionGroup? _open;
   bool _loading = true;
+  bool _ending = false;
   String? _error;
 
   @override
@@ -33,10 +41,18 @@ class _AdminSubscriptionsPageState extends State<AdminSubscriptionsPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _open = null;
     });
     try {
-      final subs = await ProAdminService.instance.listSubscriptions(onlyActive: _onlyActive);
-      if (mounted) setState(() => _subs = subs);
+      // Siempre todas: las renovaciones viejas son parte del renglón del negocio
+      final subs = await ProAdminService.instance.listSubscriptions(onlyActive: false);
+      final groups = AdminSubscriptionGroup.from(subs);
+      if (mounted) {
+        setState(() {
+          _groups = [for (final g in groups) if (!g.test) g];
+          _tests = groups.length - _groups.length;
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {
@@ -44,120 +60,169 @@ class _AdminSubscriptionsPageState extends State<AdminSubscriptionsPage> {
     }
   }
 
-  Future<void> _end(AdminSubscription s) async {
+  Future<void> _end(AdminSubscriptionGroup g) async {
     final ok = await AppDialog.confirm(
       context: context,
       icon: Icons.workspace_premium_outlined,
       title: '¿Terminar esta suscripción?',
-      message: '${s.businessName ?? s.ownerEmail} pierde ${s.kindLabel} desde ya. No se puede deshacer, '
-          'pero puedes volver a darle Pro.',
+      message: '${g.title} pierde ${g.kindLabel} desde ya'
+          '${g.activePeriods.length > 1 ? ', con sus ${g.activePeriods.length} periodos vigentes' : ''}. '
+          'No se puede deshacer, pero puedes volver a darle Pro.',
       confirmText: 'Terminar',
       destructive: true,
       confirmIcon: Icons.block_outlined,
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
+    setState(() => _ending = true);
     try {
-      await ProAdminService.instance.endSubscription(s.id);
-      if (mounted) AppToast.show(context, message: 'Suscripción terminada', type: ToastType.success);
-      _load();
+      await ProAdminService.instance.endSubscriptions([for (final p in g.activePeriods) p.id]);
+      if (mounted) AppToast.showSuccess(context, 'Suscripción terminada');
+      await _load();
     } catch (e) {
-      if (mounted) AppToast.show(context, message: '$e', type: ToastType.error);
+      if (mounted) AppToast.showError(context, '$e');
+    } finally {
+      if (mounted) setState(() => _ending = false);
     }
-  }
-
-  Future<void> _grant() async {
-    if (await GiveProForm.show(context)) _load();
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final visible = [
+      for (final g in _groups)
+        if (switch (_show) { 'active' => g.active, 'ended' => !g.active, _ => true }) g,
+    ];
+    final active = _groups.where((g) => g.active).length;
     final state = AdminLoadState(
       loading: _loading,
       error: _error,
-      empty: _subs.isEmpty,
-      emptyText: _onlyActive ? 'Ningún negocio tiene Pro activo' : 'Todavía no hay suscripciones',
-      emptyDetail: 'Aparecen al dar Pro, al canjear un código o al pagar en la app.',
+      empty: visible.isEmpty,
+      emptyText: switch (_show) {
+        'active' => 'Ningún negocio tiene Pro activo',
+        'ended' => 'Ninguna suscripción ha terminado',
+        _ => 'Todavía no hay suscripciones',
+      },
+      emptyDetail: _show == 'ended' ? null : 'Aparecen al dar Pro, al canjear un código o al pagar en la app.',
       emptyIcon: Icons.workspace_premium_outlined,
       onRetry: _load,
     );
     return AdminPage(
       title: 'Suscripciones',
-      subtitle: _loading ? null : '${_subs.length} ${_onlyActive ? 'activas' : 'en total'}',
+      subtitle: _loading || _error != null ? null : '$active ${active == 1 ? 'negocio activo' : 'negocios activos'}${_tests == 0 ? '' : ' · $_tests de prueba aparte'}',
       onRefresh: _load,
-      actions: [
-        // Dar y terminar Pro: solo el dueño del panel (el servidor también lo exige)
-        if (ProAdminService.instance.isOwner)
-        FilledButton.icon(
-          onPressed: _grant,
-          icon: const Icon(Icons.card_giftcard_outlined, size: 18),
-          label: const Text('Dar Pro'),
-        ),
-        const SizedBox(width: AppSpace.sm),
-      ],
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilterTabs<bool>(
-            options: const {true: 'Activas', false: 'Todas'},
-            value: _onlyActive,
-            onChanged: (v) {
-              _onlyActive = v;
-              _load();
-            },
-          ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          runSpacing: AppSpace.xs,
+          children: [
+            FilterTabs<String>(
+              options: const {'active': 'Activas', 'ended': 'Terminadas', 'all': 'Todas'},
+              value: _show,
+              onChanged: (v) => setState(() => _show = v),
+            ),
+            Text('La más nueva arriba', style: AppText.small(context, color: c.inkMuted)),
+          ],
         ),
         const SizedBox(height: AppSpace.md),
-        if (state.blocking)
-          state
-        else
-          for (final s in _subs)
-            AdminCard(
-              child: Row(
-                children: [
+        if (state.blocking) state else for (final g in visible) _row(c, g),
+      ],
+    );
+  }
+
+  Widget _row(StockealoColors c, AdminSubscriptionGroup g) {
+    final open = identical(g, _open);
+    final last = g.periods.first;
+    final until = g.until;
+    final n = g.periods.length;
+    return AdminCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: true,
+            expanded: open,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(AppRadius.card),
+              onTap: () => setState(() => _open = open ? null : g),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpace.lg),
+                child: Row(children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: AppSpace.sm,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(s.businessName ?? 'Todos los negocios de ${s.ownerEmail}',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontWeight: FontWeight.w600, color: c.ink)),
-                            AdminBadge(
-                              !s.active ? 'Terminada' : (s.endingSoon() ? 'Vence pronto' : 'Activa'),
-                              tone: !s.active ? AdminTone.neutral : (s.endingSoon() ? AdminTone.warn : AdminTone.good),
-                            ),
-                            StatusPill(s.sourceLabel, tone: s.manualPaid != null ? AppTone.info : AppTone.neutral, compact: true),
-                          ],
-                        ),
-                        Text(
-                            [
-                              s.kindLabel,
-                              if (s.manualPaid != null) '${adminMoney(s.manualPaid!)} por fuera',
-                              s.ownerEmail,
-                            ].join(' · '),
-                            overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-                        Text(
-                          'Desde ${adminDate(s.startsAt)} · ${s.endsAt == null ? 'Permanente' : 'Hasta ${adminDate(s.endsAt)}'}',
-                          style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkFaint),
-                        ),
-                      ],
-                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Wrap(spacing: AppSpace.sm, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                        Text(g.title, style: AppText.body(context, weight: FontWeight.w600)),
+                        if (!g.active)
+                          const AdminBadge('Terminada')
+                        else if (g.endingSoon())
+                          const AdminBadge('Vence pronto', tone: AdminTone.warn),
+                        StatusPill(last.sourceLabel, tone: last.manualPaid != null ? AppTone.info : AppTone.neutral, compact: true),
+                      ]),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${g.kindLabel} · ${until == null ? 'sin vencimiento' : '${g.active ? 'hasta el' : 'terminó el'} ${adminDay(until)}'}',
+                        style: AppText.small(context, color: c.inkMuted),
+                      ),
+                    ]),
                   ),
-                  if (s.active && ProAdminService.instance.isOwner)
-                    TextButton(
-                      onPressed: () => _end(s),
-                      style: TextButton.styleFrom(foregroundColor: c.danger),
-                      child: const Text('Terminar'),
+                  const SizedBox(width: AppSpace.sm),
+                  Text('$n ${n == 1 ? 'periodo' : 'periodos'}', style: AppText.small(context, color: c.inkMuted)),
+                  Icon(open ? Icons.expand_less_outlined : Icons.expand_more_outlined, size: 20, color: c.inkFaint),
+                ]),
+              ),
+            ),
+          ),
+          if (open)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Divider(height: 1, color: c.line),
+                  const SizedBox(height: AppSpace.sm),
+                  for (final p in g.periods) _period(c, p, withKind: {for (final x in g.periods) x.kind}.length > 1),
+                  if (g.active && ProAdminService.instance.isOwner)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: _ending ? null : () => _end(g),
+                        style: TextButton.styleFrom(foregroundColor: c.danger),
+                        child: Text(_ending ? 'Terminando…' : 'Terminar suscripción'),
+                      ),
                     ),
                 ],
               ),
             ),
-      ],
+        ],
+      ),
+    );
+  }
+
+  /// «1 dic 2026 al 31 dic 2026 · Wompi · $39.900»
+  Widget _period(StockealoColors c, AdminSubscription p, {required bool withKind}) {
+    final paid = (p.manualPaid ?? 0) + (p.gatewayPaid ?? 0);
+    final how = p.source == 'gateway'
+        ? 'Wompi'
+        : p.manualPaid != null
+            ? adminMethodLabel(p.paymentMethod)
+            : p.sourceLabel;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: Text(
+            [
+              if (withKind) p.kindLabel,
+              p.endsAt == null ? 'Desde el ${adminDay(p.coversFrom)}' : '${adminDay(p.coversFrom)} al ${adminDay(p.endsAt)}',
+              how,
+            ].join(' · '),
+            style: AppText.small(context, color: c.ink),
+          ),
+        ),
+        const SizedBox(width: AppSpace.sm),
+        Text(paid > 0 ? adminMoney(paid) : (p.gift ? 'No suma' : 'Sin pago anotado'), style: AppText.small(context, color: c.inkMuted)),
+      ]),
     );
   }
 }

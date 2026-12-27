@@ -4,9 +4,11 @@ import 'package:intl/intl.dart';
 import '../core/utils/app_clipboard.dart';
 import '../core/design/app_dialog.dart';
 import '../core/design/content_width.dart';
+import '../core/design/filter_tabs.dart';
 import '../core/design/status_pill.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/utils/clock_text.dart';
+import 'admin_section.dart';
 
 /// Piezas comunes de las secciones del panel de administrador
 
@@ -41,14 +43,29 @@ String adminDayTitle(DateTime d, {DateTime? now}) {
   final day = DateTime(d.year, d.month, d.day);
   if (day == today) return 'Hoy';
   if (day == today.subtract(const Duration(days: 1))) return 'Ayer';
-  const days = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
-  const months = [
-    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', //
-    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
-  ];
-  final base = '${days[d.weekday - 1]} ${d.day} de ${months[d.month - 1]}';
+  final base = adminLongDay(d);
   return d.year == n.year ? base : '$base de ${d.year}';
 }
+
+const _months = [
+  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', //
+  'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
+];
+
+/// «sábado 26 de diciembre»
+String adminLongDay(DateTime d) {
+  const days = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  return '${days[d.weekday - 1]} ${d.day} de ${_months[d.month - 1]}';
+}
+
+/// «Diciembre»
+String adminMonth(DateTime d) => adminCapital(_months[d.month - 1]);
+
+/// La primera letra en mayúscula, para empezar un renglón
+String adminCapital(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+/// «26 dic 2026»
+String adminDay(DateTime? d) => d == null ? '—' : '${d.day} ${_months[d.month - 1].substring(0, 3)} ${d.year}';
 
 /// «JR» de «Jose Riatiga», o la primera letra del correo
 String adminInitials(String? name, String email) {
@@ -100,9 +117,14 @@ class AdminPage extends StatelessWidget {
     final c = context.colors;
     // 0.18.7: la lista ocupa todo el ancho y el relleno de los costados es parte de
     // ella, así la rueda del mouse funciona también fuera de la columna central.
+    // 0.18.30: dentro de una sección, el título y las pestañas quedan siempre en el mismo
+    // sitio al cambiar de pestaña; solo lo de abajo se hace más angosto si es un formulario
+    final scope = AdminTabScope.maybeOf(context);
+    final tabs = scope?.tab.section.tabs ?? const <AdminTab>[];
     return LayoutBuilder(builder: (context, box) {
     final edge = box.maxWidth >= 900 ? AppSpace.xl : AppSpace.lg;
-    final side = edge + ContentWidth.gutter(box.maxWidth, width.max);
+    final side = edge + ContentWidth.gutter(box.maxWidth, scope == null ? width.max : AdminWidth.full.max);
+    final phone = box.maxWidth < 620;
     final list = ListView(
       padding: EdgeInsets.fromLTRB(side, AppSpace.xl, side, AppSpace.xxl),
       children: [
@@ -113,11 +135,14 @@ class AdminPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: AppText.page(context)),
+                  // En el celular el nombre de la sección ya está en la barra de arriba
+                  if (scope == null) Text(title, style: AppText.page(context))
+                  else if (!phone) Text(scope.tab.section.label, style: AppText.page(context)),
                   if (subtitle != null) Text(subtitle!, style: AppText.small(context)),
                 ],
               ),
             ),
+            if (actions.isNotEmpty) const SizedBox(width: AppSpace.md),
             ...actions,
             if (onRefresh != null)
               IconButton(
@@ -127,8 +152,32 @@ class AdminPage extends StatelessWidget {
               ),
           ],
         ),
+        if (tabs.length > 1) ...[
+          const SizedBox(height: AppSpace.md),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilterTabs<AdminTab>(
+              // En el celular pasan a otra línea para que se vean todas
+              wrap: true,
+              options: {
+                for (final t in tabs) t: (scope!.pending[t] ?? 0) > 0 ? '${t.label} · ${scope.pending[t]}' : t.label,
+              },
+              value: scope!.tab,
+              onChanged: scope.onOpen,
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpace.lg),
-        ...children,
+        if (scope != null && width == AdminWidth.form)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width.max),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+            ),
+          )
+        else
+          ...children,
       ],
     );
     return onRefresh == null ? list : RefreshIndicator(onRefresh: onRefresh!, child: list);
@@ -154,7 +203,8 @@ class AdminCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppRadius.card),
         border: Border.all(color: c.line),
       ),
-      child: child,
+      // Para que se vea el efecto al tocar un renglón de adentro
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 }
@@ -472,7 +522,9 @@ class AdminSearchField extends StatelessWidget {
 }
 
 /// Filtro de Pagos «Ocultar sin terminar y de prueba» (aprobado el 24 nov): se oculta
-/// un pago sin terminar y uno «de prueba», que es el que hizo alguien del equipo del
-/// panel ([team], correos en minúscula), aunque haya sido con plata real.
-bool adminPaymentHidden(String status, DateTime? createdAt, String userEmail, Set<String> team, {DateTime? now}) =>
+/// un pago sin terminar y uno «de prueba», que es el de un negocio marcado así ([test],
+/// 0.18.30) o el que hizo alguien del equipo del panel ([team], correos en minúscula),
+/// aunque haya sido con plata real. Las sumas de la nube usan la misma regla.
+bool adminPaymentHidden(String status, DateTime? createdAt, String userEmail, Set<String> team, {DateTime? now, bool test = false}) =>
+    test ||
     team.contains(userEmail.trim().toLowerCase()) || adminPaymentState(status, createdAt, now: now).label == 'Sin terminar';

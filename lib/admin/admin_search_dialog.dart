@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/theme/app_tokens.dart';
 import '../core/utils/currency_formatter.dart';
 import '../features/pro/data/pro_admin_service.dart';
-import 'admin_shell.dart';
+import 'admin_business_detail.dart';
 import 'admin_user_detail.dart';
 import 'admin_widgets.dart';
 import '../features/pro/data/pro_service.dart' show proKindLabel;
@@ -13,11 +13,10 @@ import '../core/design/app_dialog.dart';
 
 /// Búsqueda global del panel: cuentas, negocios, códigos Pro y pagos en un solo lugar
 class AdminSearchDialog extends StatefulWidget {
-  final ValueChanged<AdminSection> onOpenSection;
-  const AdminSearchDialog({super.key, required this.onOpenSection});
+  const AdminSearchDialog({super.key});
 
-  static Future<void> show(BuildContext context, {required ValueChanged<AdminSection> onOpenSection}) =>
-      showDialog<void>(context: context, builder: (_) => AdminSearchDialog(onOpenSection: onOpenSection));
+  static Future<void> show(BuildContext context) =>
+      showDialog<void>(context: context, builder: (_) => const AdminSearchDialog());
 
   @override
   State<AdminSearchDialog> createState() => _AdminSearchDialogState();
@@ -68,9 +67,9 @@ class _AdminSearchDialogState extends State<AdminSearchDialog> {
     AdminUserDetailDialog.show(context, email);
   }
 
-  void _openSection(AdminSection s) {
+  void _openBusiness(String id) {
     Navigator.pop(context);
-    widget.onOpenSection(s);
+    AdminBusinessPanel.show(context, id);
   }
 
   @override
@@ -139,14 +138,14 @@ class _AdminSearchDialogState extends State<AdminSearchDialog> {
                     if (businesses.isNotEmpty) header('Negocios'),
                     for (final b in businesses)
                       item(Icons.store_mall_directory_outlined, '${b['name']}', '${b['owner_email'] ?? 'sin dueño'}',
-                          () => b['owner_email'] == null ? _openSection(AdminSection.businesses) : _openUser('${b['owner_email']}')),
+                          () => _openBusiness('${b['id']}')),
                     if (codes.isNotEmpty) header('Códigos Pro'),
                     for (final k in codes)
                       item(
                         Icons.confirmation_number_outlined,
                         '${k['code']}',
                         '${proKindLabel(k['kind'] as String?)} · '
-                            '${k['days'] == null ? 'permanente' : '${k['days']} días'} · ${_codeState(k)}'
+                            '${k['days'] == null ? 'permanente' : '${k['days']} ${k['days'] == 1 ? 'día' : 'días'}'} · ${_codeState(k)}'
                             '${(k['note'] ?? '').toString().isEmpty ? '' : ' · ${k['note']}'}',
                         () => adminCopy(context, '${k['code']}', 'Código'),
                       ),

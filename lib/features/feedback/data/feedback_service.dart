@@ -129,13 +129,6 @@ class FeedbackService {
 
   // --- Panel admin -----------------------------------------------------------
 
-  Future<List<AppFeedback>> adminList({String? status, String? kind}) async {
-    final client = _client;
-    if (client == null) return const [];
-    final rows = await client.rpc('admin_list_feedback', params: {'p_status': status, 'p_kind': kind, 'p_limit': 200});
-    return [for (final r in rows as List) AppFeedback.fromRow(Map<String, dynamic>.from(r as Map))];
-  }
-
   Future<void> adminUpdate(String id, {required String status, String? reply}) async {
     final client = _client;
     if (client == null) throw Exception('Sin conexión.');

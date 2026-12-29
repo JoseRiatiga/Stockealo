@@ -9,6 +9,12 @@ enum ServicesAction {
 
   /// Agenda: new appointment
   newAppointment,
+
+  /// Employees: add one
+  addStaff,
+
+  /// Prices: add a service
+  addService,
 }
 
 /// One request; a new object every time so listeners fire even for the same action

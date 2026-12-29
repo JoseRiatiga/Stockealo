@@ -75,7 +75,7 @@ class _StaffSectionState extends State<StaffSection> {
               ),
           ],
         ),
-        Text('No necesitan cuenta en la app. Qué servicios hace cada una se elige en Servicios › Más › Catálogo y precios.',
+        Text('No necesitan cuenta en la app. Qué servicios hace cada una se elige en Servicios › Precios.',
             style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
         const SizedBox(height: AppSpace.sm),
         if (_staff.isEmpty)
@@ -131,7 +131,7 @@ class _StaffSectionState extends State<StaffSection> {
 }
 
 /// LA hoja para agregar o editar a una persona que hace los servicios. Se abre
-/// desde Ajustes › Equipo y desde Servicios › Equipo (la misma, sin copias).
+/// desde Ajustes › Equipo y desde Servicios › Empleados (la misma, sin copias).
 class StaffEditor extends StatefulWidget {
   final Business business;
   final StaffMember? person;
@@ -158,7 +158,7 @@ class StaffEditor extends StatefulWidget {
     final saved = await AppSheet.show<bool>(
       context: context,
       title: person == null ? 'Agregar empleado' : 'Editar empleado',
-      subtitle: 'No necesita cuenta en la app. Qué servicios hace se elige en Catálogo y precios.',
+      subtitle: 'No necesita cuenta en la app. Qué servicios hace se elige en Precios.',
       builder: (_) => StaffEditor(business: business, person: person),
     );
     return saved == true;

@@ -19,6 +19,9 @@ class AppPalette {
   /// Verde de WhatsApp (color de su marca, para el botón de enviar por WhatsApp)
   static const Color whatsapp = Color(0xFF25D366);
 
+  /// Amarillo de las placas (Servicios, 0.18.31): igual en claro y oscuro, con [ink]
+  static const Color plate = Color(0xFFF8D21C);
+
   // --- Modo claro (principal) ---
   static const Color paper = Color(0xFFF6F7F9);
   static const Color surface = Color(0xFFFFFFFF);

@@ -772,7 +772,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
     final delivered = count(WorkOrder.delivered);
     return _card(
       title: BranchRepository.instance.viewAll.value ? 'Servicios de hoy · todas las sedes' : 'Servicios de hoy',
-      trailing: _link('Abrir tablero', () => _go(AppPlace.servicios)),
+      trailing: _link('Ver servicios', () => _go(AppPlace.servicios)),
       children: [
         Row(
           children: [

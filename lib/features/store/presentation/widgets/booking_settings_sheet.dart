@@ -74,7 +74,7 @@ class _BookingSettingsSheetState extends State<BookingSettingsSheet> {
                 Expanded(
                   child: Text(
                     'Tu negocio no tiene horario, ni tus empleados. Al guardar, la tienda no ofrecerá horas '
-                    'hasta que lo pongas en Servicios › Equipo.',
+                    'hasta que lo pongas en Servicios › Empleados.',
                     style: AppText.small(context, color: c.ink),
                   ),
                 ),

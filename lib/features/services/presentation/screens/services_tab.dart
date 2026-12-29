@@ -24,29 +24,24 @@ import '../../../cash/data/cash_register_repository.dart';
 import '../../../../core/services/data_events.dart';
 import '../widgets/services_actions.dart';
 
-/// Secciones de la pestaña Servicios
+/// Secciones de la pestaña Servicios, cada una con su nombre (0.18.31: sin «Más»)
 enum ServicesSection {
-  board('Tablero', Icons.view_kanban_outlined),
-  agenda('Agenda', Icons.event_outlined),
-  // «Equipo» en el rediseño 0.18.15 (boceto): asistencia, horarios y quién hace qué
-  employees('Equipo', Icons.badge_outlined),
-  history('Historial', Icons.history_outlined),
-  commissions('Comisiones', Icons.payments_outlined),
-  catalog('Catálogo y precios', Icons.sell_outlined),
-  messages('Mensajes', Icons.chat_outlined);
+  board('Hoy'),
+  agenda('Agenda'),
+  history('Historial'),
+  employees('Empleados'),
+  commissions('Comisiones'),
+  catalog('Precios'),
+  messages('Mensajes');
 
   final String label;
-  final IconData icon;
 
-  const ServicesSection(this.label, this.icon);
-
-  /// Las tres a la vista (boceto 0.18.15); las demás van en «Más»
-  static const main = [board, agenda, employees];
+  const ServicesSection(this.label);
 }
 
 /// Pestaña Servicios (Pro Servicios). La primera vez el negocio elige su tipo y
-/// recibe la plantilla; después: Tablero, Agenda y Equipo, y lo demás en «Más».
-/// Los empleados se agregan en Equipo (o en Ajustes › Equipo, la misma hoja).
+/// recibe la plantilla; después, sus secciones. Los empleados se agregan en Empleados
+/// (o en Ajustes › Equipo, la misma hoja).
 class ServicesTab extends StatefulWidget {
   final Business? business;
   final String userRole;
@@ -63,7 +58,16 @@ class ServicesTab extends StatefulWidget {
 class _ServicesTabState extends State<ServicesTab> {
   ServicesSection _section = ServicesSection.board;
   bool _migrating = false;
+
+  /// Desde Empleados: de quién se abren las comisiones
+  String? _commissionsOf;
   final _actions = ServicesActions();
+
+  /// Recibir o Cobrar abierto al lado de la lista: no se ofrece otro botón principal
+  /// Se guarda de qué negocio y sede es: al cambiar, ese formulario ya no existe.
+  String? _formAt;
+  bool get _formOpen => _formAt != null && _formAt == _boardAt;
+  String get _boardAt => '${widget.business?.id}-${BranchRepository.active}-${BranchRepository.instance.viewAll.value}';
 
   /// «Caja abierta» o «Caja cerrada» en el encabezado (null = todavía no se sabe)
   bool? _cashOpen;
@@ -180,24 +184,32 @@ class _ServicesTabState extends State<ServicesTab> {
                   business: b,
                   template: template,
                   actions: _actions,
-                  onOpenAttendance: () => setState(() => _section = ServicesSection.employees),
+                  onFormOpen: (open) => setState(() => _formAt = open ? _boardAt : null),
+                  onOpenAttendance: () => _open(ServicesSection.employees),
                 ),
               ServicesSection.agenda => AgendaView(
                   key: ValueKey('agenda-${b.id}-$at'),
                   business: b,
                   actions: _actions,
-                  onOpenBoard: () => setState(() => _section = ServicesSection.board),
+                  onOpenBoard: () => _open(ServicesSection.board),
                 ),
               ServicesSection.employees => EmployeesView(
                   key: ValueKey('employees-${b.id}-$at'),
                   business: b,
                   canEdit: _canConfigure,
-                  onOpenCommissions: _canCommissions ? () => setState(() => _section = ServicesSection.commissions) : null,
+                  actions: _actions,
+                  onOpenCommissions: _canCommissions && pro
+                      ? (id) {
+                          _commissionsOf = id;
+                          _open(ServicesSection.commissions);
+                        }
+                      : null,
+                  onOpenCatalog: _canConfigure ? () => _open(ServicesSection.catalog) : null,
                 ),
               ServicesSection.history => HistoryView(key: ValueKey('history-${b.id}-$at'), business: b, template: template),
-              ServicesSection.commissions => CommissionsView(key: ValueKey('commissions-${b.id}-$at'), business: b),
+              ServicesSection.commissions => CommissionsView(key: ValueKey('commissions-${b.id}-$at'), business: b, initialStaffId: _commissionsOf),
               ServicesSection.messages => MessagesView(key: ValueKey('messages-${b.id}-$at'), business: b, template: template),
-              ServicesSection.catalog => CatalogView(key: ValueKey('catalog-${b.id}-$at'), business: b, template: template),
+              ServicesSection.catalog => CatalogView(key: ValueKey('catalog-${b.id}-$at'), business: b, template: template, actions: _actions),
                 };
               },
             ),
@@ -207,24 +219,28 @@ class _ServicesTabState extends State<ServicesTab> {
     );
   }
 
-  /// Los botones principales de la sección (boceto 0.18.15): en el Tablero «+ Recibir
-  /// cliente»; en la Agenda «Llegó sin cita» y «+ Nueva cita». Las demás no tienen.
+  /// El botón principal de la sección: uno solo, siempre en el mismo sitio (0.18.31). Quien
+  /// llega sin cita se recibe en Hoy.
   List<ModuleAction> _primary(ServiceTemplate t) => switch (_section) {
         ServicesSection.board => [
             ModuleAction('+ Recibir ${t.unit.toLowerCase()}', () => _actions.send(ServicesAction.receive), primary: true),
           ],
         ServicesSection.agenda => [
-            ModuleAction('Llegó sin cita', _walkIn),
-            ModuleAction('+ Nueva cita', () => _actions.send(ServicesAction.newAppointment), primary: true),
+            ModuleAction('+ Agendar cita', () => _actions.send(ServicesAction.newAppointment), primary: true),
+          ],
+        ServicesSection.employees when _canConfigure => [
+            ModuleAction('+ Agregar empleado', () => _actions.send(ServicesAction.addStaff), primary: true),
+          ],
+        ServicesSection.catalog => [
+            ModuleAction('+ Agregar servicio', () => _actions.send(ServicesAction.addService), primary: true),
           ],
         _ => const [],
       };
 
-  /// Llegó sin cita: se recibe en el tablero, como cualquier cliente
-  void _walkIn() {
-    setState(() => _section = ServicesSection.board);
-    _actions.send(ServicesAction.receive);
-  }
+  void _open(ServicesSection s) => setState(() {
+        _section = s;
+        _formAt = null;
+      });
 
   /// Celular: el botón principal abajo, siempre a la mano
   Widget? _bottomActions(ServiceTemplate t) {
@@ -232,7 +248,7 @@ class _ServicesTabState extends State<ServicesTab> {
     return buttons.isEmpty ? null : ModuleBottomBar(actions: buttons);
   }
 
-  /// «BARBERÍA · Principal · Caja abierta», las pestañas y «Más»; en el computador los
+  /// «BARBERÍA · Principal · Caja abierta» y las pestañas; en el computador los
   /// botones principales van arriba a la derecha
   Widget _header(Business b, ServiceTemplate t, List<ServicesSection> sections, {required bool phone, required bool showActions}) {
     final branches = BranchRepository.instance;
@@ -244,11 +260,14 @@ class _ServicesTabState extends State<ServicesTab> {
     ].join(' · ');
     return ModuleHeader<ServicesSection>(
       line: line,
-      tabs: [for (final s in ServicesSection.main) if (sections.contains(s)) ModuleTab(s, s.label)],
-      more: [for (final s in sections) if (!ServicesSection.main.contains(s)) ModuleTab(s, s.label)],
+      tabs: [for (final s in sections) ModuleTab(s, s.label)],
+      underlined: true,
       selected: _section,
-      onSelect: (s) => setState(() => _section = s),
-      actions: showActions && !phone ? _primary(t) : const [],
+      onSelect: (s) {
+        _commissionsOf = null;
+        _open(s);
+      },
+      actions: showActions && !phone && !_formOpen ? _primary(t) : const [],
     );
   }
 }
@@ -276,7 +295,7 @@ class _TemplatePickerState extends State<TemplatePicker> {
       AppToast.showSuccess(
         context,
         n > 0
-            ? 'Listo. Agregamos $n servicios de ejemplo: ajusta los precios en Catálogo y precios.'
+            ? 'Listo. Agregamos $n servicios de ejemplo: ajusta los precios en Precios.'
             : 'Listo. Ya puedes usar Servicios.',
       );
       // updateBusiness avisa el cambio del negocio activo: la pestaña pasa al tablero
@@ -302,7 +321,7 @@ class _TemplatePickerState extends State<TemplatePicker> {
             Text(
               widget.canConfigure
                   ? 'Te armamos la base con los nombres y servicios de ejemplo de tu tipo de negocio. '
-                      'Después cambias precios y servicios en Catálogo y precios.'
+                      'Después los cambias en Precios.'
                   : 'El dueño o un administrador debe elegir el tipo de negocio para empezar.',
               style: TextStyle(fontSize: AppText.sizeBody, height: 1.4, color: c.inkMuted),
             ),

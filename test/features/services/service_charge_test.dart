@@ -21,7 +21,7 @@ import 'package:stockealo/features/sales/models/sale.dart';
 import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/order_extra.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
-import 'package:stockealo/features/services/presentation/widgets/checkout_sheet.dart';
+import 'package:stockealo/features/services/presentation/widgets/checkout_form.dart';
 
 /// Un trabajo se cobra una sola vez y «Anular cobro» lo deshace completo (0.18.30)
 void main() {
@@ -195,7 +195,7 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (c) => TextButton(
-              onPressed: () async => charged = await CheckoutSheet.show(c, order: order, business: business, staffNames: const {'andres': 'Andrés'}),
+              onPressed: () async => charged = await CheckoutForm.open(c, order: order, business: business, staffNames: const {'andres': 'Andrés'}),
               child: const Text('abrir'),
             ),
           ),
@@ -203,18 +203,19 @@ void main() {
       ));
       await tester.tap(find.text('abrir'));
       await settle();
-      await tester.tap(find.text('Agregar producto o repuesto'));
+      await tester.tap(find.text('Producto'));
       await settle();
       await tester.tap(find.text('Shampoo'));
       await settle();
       await tester.tap(find.textContaining('Cobrar \$40.000'));
       await settle();
       expect(find.textContaining('El servicio ya quedó cobrado.'), findsOneWidget);
-      expect(find.text('Agregar producto o repuesto'), findsNothing);
+      expect(find.text('Producto'), findsNothing);
       expect(tester.takeException(), isNull);
 
       await tester.runAsync(() async => (await db()).execute('DROP TRIGGER falla'));
-      await tester.pump(const Duration(seconds: 6)); // se va el aviso
+      await tester.pump(const Duration(seconds: 10)); // se va el aviso
+      await settle();
       await tester.tap(find.text(finish ? 'Cobrar lo que falta: \$10.000' : 'Terminar sin cobrar lo demás'));
       await settle();
       expect(charged, isTrue);

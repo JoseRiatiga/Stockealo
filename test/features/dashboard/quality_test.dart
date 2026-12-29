@@ -157,11 +157,23 @@ void main() {
     expect(idle.firstWhere((p) => p.id == 'viejo-venta').lastSale, isNotNull);
   });
 
-  Future<void> pump(WidgetTester tester, Widget child) async {
+  /// Espera a que [done] se cumpla, sin contar con un tiempo fijo: en un equipo lento la
+  /// base tarda más. Pasados 10 segundos sigue, y la comprobación dice qué faltó
+  Future<void> waitFor(WidgetTester tester, bool Function() done) async {
+    final limit = Stopwatch()..start();
+    while (!done() && limit.elapsed < const Duration(seconds: 10)) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump();
+    }
+  }
+
+  /// [until]: lo que debe aparecer. Sin él, solo se da un rato para que cargue
+  Future<void> pump(WidgetTester tester, Widget child, {Finder? until}) async {
     tester.view.physicalSize = const Size(360, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(theme: AppTheme.lightTheme, home: Scaffold(body: SingleChildScrollView(child: child))));
+    if (until != null) return waitFor(tester, () => until.evaluate().isNotEmpty);
     for (var i = 0; i < 10; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
       await tester.pump();
@@ -170,7 +182,7 @@ void main() {
 
   testWidgets('primeros pasos: muestra lo que falta y se puede esconder', (tester) async {
     await tester.runAsync(() => product('uno'));
-    await pump(tester, FirstStepsCard(business: business, storePublished: false, now: now));
+    await pump(tester, FirstStepsCard(business: business, storePublished: false, now: now), until: find.textContaining('Primeros pasos'));
     expect(find.text('Primeros pasos · 1 de 5'), findsOneWidget);
     expect(find.text('Haz tu primera venta'), findsOneWidget);
     // 0.16.3: la caja viene apagada, así que el paso es activarla
@@ -178,10 +190,7 @@ void main() {
     expect(find.text('Abre la caja'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Ya sé usarla'));
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
-      await tester.pump();
-    }
+    await waitFor(tester, () => find.textContaining('Primeros pasos').evaluate().isEmpty);
     expect(find.textContaining('Primeros pasos'), findsNothing);
     expect(await tester.runAsync(() => appDb.getSetting(FirstStepsCard.hiddenKey(businessId))), '1');
   });
@@ -195,7 +204,7 @@ void main() {
         'created_at': now.toIso8601String(), 'updated_at': now.toIso8601String(),
       });
     });
-    await pump(tester, FirstStepsCard(business: barber, storePublished: false, now: now));
+    await pump(tester, FirstStepsCard(business: barber, storePublished: false, now: now), until: find.textContaining('Primeros pasos'));
     expect(find.text('Agrega tus servicios'), findsOneWidget);
     expect(find.text('Crea tu primer producto'), findsNothing);
     expect(find.text('Primeros pasos · 1 de 5'), findsOneWidget, reason: 'ya trae servicios de ejemplo');
@@ -203,7 +212,7 @@ void main() {
 
   testWidgets('primeros pasos con la caja encendida pide abrirla', (tester) async {
     final withCash = business.copyWith(cashRegisterEnabled: true);
-    await pump(tester, FirstStepsCard(business: withCash, storePublished: false, now: now));
+    await pump(tester, FirstStepsCard(business: withCash, storePublished: false, now: now), until: find.textContaining('Primeros pasos'));
     expect(find.text('Abre la caja'), findsOneWidget);
     expect(find.text('Activa la caja'), findsNothing);
   });
@@ -238,7 +247,7 @@ void main() {
       await product('uno');
       await sale('uno', now.subtract(const Duration(hours: 1)));
     });
-    await pump(tester, FirstStepsCard(business: business, storePublished: false, now: now));
+    await pump(tester, FirstStepsCard(business: business, storePublished: false, now: now), until: find.textContaining('Primeros pasos'));
     expect(find.text('Primeros pasos · 2 de 5'), findsOneWidget);
   });
 
@@ -250,7 +259,7 @@ void main() {
 
   testWidgets('el aviso de productos quietos', (tester) async {
     await tester.runAsync(() => product('quieto', stock: 4, cost: 5000));
-    await pump(tester, IdleProductsAlert(business: business, now: now));
+    await pump(tester, IdleProductsAlert(business: business, now: now), until: find.textContaining('sin ventas en 30 días'));
     expect(find.text('1 producto sin ventas en 30 días'), findsOneWidget);
     expect(find.textContaining('quietos a costo'), findsOneWidget);
     expect(tester.takeException(), isNull);

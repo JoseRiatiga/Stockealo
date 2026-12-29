@@ -20,19 +20,20 @@ class ModuleTab<T> {
 }
 
 /// Module header shared by Servicios and Caja (0.18.15 / 0.18.16 sketches): a small
-/// line («BARBERÍA · Principal · Caja abierta»), the tabs as chips, the «Más» menu for
-/// the rest and, on the computer, the main buttons at the top right.
+/// line («BARBERÍA · Principal · Caja abierta»), the tabs and, on the computer, the main
+/// buttons at the top right.
 class ModuleHeader<T> extends StatelessWidget {
   final String line;
   final List<ModuleTab<T>> tabs;
-
-  /// Sections in «Más»; empty = no «Más» chip
-  final List<ModuleTab<T>> more;
   final T selected;
   final ValueChanged<T> onSelect;
 
   /// Buttons at the top right (the caller passes none on the phone)
   final List<ModuleAction> actions;
+
+  /// One row of underlined tabs that slides sideways when it does not fit (Servicios,
+  /// 0.18.31: seven sections, each with its name). Otherwise, chips.
+  final bool underlined;
 
   const ModuleHeader({
     super.key,
@@ -40,65 +41,124 @@ class ModuleHeader<T> extends StatelessWidget {
     required this.tabs,
     required this.selected,
     required this.onSelect,
-    this.more = const [],
     this.actions = const [],
+    this.underlined = false,
   });
-
-  Future<void> _openMore(BuildContext chip) async {
-    final box = chip.findRenderObject() as RenderBox;
-    final overlay = Overlay.of(chip).context.findRenderObject() as RenderBox;
-    final at = box.localToGlobal(Offset(0, box.size.height), ancestor: overlay);
-    final picked = await showMenu<T>(
-      context: chip,
-      position: RelativeRect.fromLTRB(at.dx, at.dy, overlay.size.width - at.dx, 0),
-      items: [for (final s in more) PopupMenuItem(value: s.value, child: Text(s.label))],
-    );
-    // Si la pantalla se cerró con el menú abierto, no se elige nada
-    if (picked != null && chip.mounted) onSelect(picked);
-  }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final inMore = more.where((s) => s.value == selected).firstOrNull;
-    final chips = Wrap(
-      spacing: AppSpace.xs,
-      runSpacing: AppSpace.xs,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        for (final s in tabs)
-          ChoiceChip(label: Text(s.label), selected: selected == s.value, onSelected: (_) => onSelect(s.value)),
-        if (more.isNotEmpty)
-          Builder(
-            builder: (chip) => ChoiceChip(
-              label: Text(inMore != null ? 'Más: ${inMore.label}' : 'Más'),
-              avatar: const Icon(Icons.expand_more, size: 18),
-              showCheckmark: false,
-              selected: inMore != null,
-              tooltip: 'Más secciones',
-              onSelected: (_) => _openMore(chip),
-            ),
-          ),
-      ],
-    );
+    final title = Text(line, style: AppText.small(context, color: c.inkMuted, weight: FontWeight.w600));
+    final buttons = [
+      for (final a in actions) ...[const SizedBox(width: AppSpace.sm), ModuleButton(a)],
+    ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.lg, AppSpace.sm),
+      padding: EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.lg, underlined ? 0 : AppSpace.sm),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1400),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(line, style: AppText.small(context, color: c.inkMuted, weight: FontWeight.w600)),
-              const SizedBox(height: AppSpace.sm),
-              Row(
-                children: [
-                  Expanded(child: Align(alignment: Alignment.centerLeft, child: chips)),
-                  for (final a in actions) ...[const SizedBox(width: AppSpace.sm), ModuleButton(a)],
-                ],
-              ),
-            ],
+            children: underlined
+                ? [
+                    // Computer: same height with or without buttons, so the tabs do not jump
+                    ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: ModuleBottomBar.isPhone(context) ? 0 : 48),
+                      child: Row(children: [Expanded(child: title), ...buttons]),
+                    ),
+                    const SizedBox(height: AppSpace.xs),
+                    _UnderlinedTabs<T>(tabs: tabs, selected: selected, onSelect: onSelect),
+                  ]
+                : [
+                    title,
+                    const SizedBox(height: AppSpace.sm),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Wrap(
+                            spacing: AppSpace.xs,
+                            runSpacing: AppSpace.xs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              for (final s in tabs)
+                                ChoiceChip(label: Text(s.label), selected: selected == s.value, onSelected: (_) => onSelect(s.value)),
+                            ],
+                          ),
+                        ),
+                        ...buttons,
+                      ],
+                    ),
+                  ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UnderlinedTabs<T> extends StatefulWidget {
+  final List<ModuleTab<T>> tabs;
+  final T selected;
+  final ValueChanged<T> onSelect;
+
+  const _UnderlinedTabs({required this.tabs, required this.selected, required this.onSelect});
+
+  @override
+  State<_UnderlinedTabs<T>> createState() => _UnderlinedTabsState<T>();
+}
+
+class _UnderlinedTabsState<T> extends State<_UnderlinedTabs<T>> {
+  final _current = GlobalKey();
+
+  @override
+  void didUpdateWidget(covariant _UnderlinedTabs<T> old) {
+    super.didUpdateWidget(old);
+    if (old.selected != widget.selected) WidgetsBinding.instance.addPostFrameCallback((_) => _show());
+  }
+
+  /// The chosen tab stays in view, with its neighbours peeking on the phone
+  void _show() {
+    final tab = _current.currentContext;
+    if (tab == null || !tab.mounted) return;
+    Scrollable.ensureVisible(tab, alignment: 0.5, duration: AppMotion.of(tab, AppMotion.quick), curve: AppMotion.curve);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final t in widget.tabs)
+              Semantics(
+                key: t.value == widget.selected ? _current : null,
+                button: true,
+                selected: t.value == widget.selected,
+                child: InkWell(
+                  onTap: () => widget.onSelect(t.value),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(color: t.value == widget.selected ? c.ink : Colors.transparent, width: 3)),
+                    ),
+                    child: Text(
+                      t.label,
+                      style: AppText.bodyLarge(
+                        context,
+                        weight: t.value == widget.selected ? FontWeight.w700 : FontWeight.w500,
+                        color: t.value == widget.selected ? c.ink : c.inkMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );

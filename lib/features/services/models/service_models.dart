@@ -1,3 +1,4 @@
+import '../../../core/utils/join_names.dart';
 import 'dart:convert';
 
 import 'service_template.dart';
@@ -454,6 +455,12 @@ class WorkOrder {
   bool get isPaid => saleIds.isNotEmpty;
   bool get isOpen => status != delivered && status != cancelled;
 
+  /// Sus servicios en una frase: «Lavado completo y lavado de casco» (0.18.31)
+  String get servicesText => joinNames([
+        for (final (i, l) in lines.indexed)
+          i == 0 || l.name.isEmpty ? l.name : l.name[0].toLowerCase() + l.name.substring(1),
+      ]);
+
   /// Todos los empleados que trabajan en la orden
   Set<String> get staffIds => {for (final l in lines) ...l.staffIds};
 
@@ -471,6 +478,9 @@ class WorkOrder {
     if (allDone) return ready;
     return waiting;
   }
+
+  /// Cuándo se cobró o se canceló; si sigue abierto, cuándo llegó (0.18.31)
+  DateTime get closedAt => isOpen ? createdAt : (statusTimes[status] ?? updatedAt);
 
   /// Desde cuándo está en el estado actual
   DateTime get since => statusTimes[status] ?? createdAt;

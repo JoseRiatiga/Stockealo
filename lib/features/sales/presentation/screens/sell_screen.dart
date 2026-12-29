@@ -30,6 +30,7 @@ import '../../models/payment_method.dart';
 import '../../models/sale.dart';
 import '../../models/transfer_info.dart';
 import '../../../customers/data/branch_debts.dart';
+import '../widgets/cash_received_box.dart';
 import '../widgets/transfer_fields.dart';
 import '../widgets/digital_ticket_modal.dart';
 import '../widgets/price_editor.dart';
@@ -518,12 +519,8 @@ class _SellScreenState extends State<SellScreen> {
     if (_cart.manualDiscount > 0) {
       final base = _cart.subtotal - _cart.promoDiscount;
       final pct = base <= 0 ? 0.0 : _cart.manualDiscount * 100 / base;
-      final limit = Permissions.myLimit(RoleLimit.discountPct);
-      if (!Permissions.mine(Perm.discount)) {
-        reasons.add('Tu rol no permite dar descuentos.');
-      } else if (limit != null && pct > limit + 0.01) {
-        reasons.add('El descuento es de ${pct.toStringAsFixed(pct % 1 == 0 ? 0 : 1)} % y tu límite es ${limit.round()} %.');
-      }
+      final reason = Permissions.discountReason(pct);
+      if (reason != null) reasons.add(reason);
     }
     if (fiado > 0) {
       final limit = Permissions.myLimit(RoleLimit.creditMax);
@@ -1299,7 +1296,7 @@ class _SellScreenState extends State<SellScreen> {
         ),
         const SizedBox(height: AppSpace.md),
         _methods(),
-        if (method == PaymentMethod.cash) ...[const SizedBox(height: AppSpace.md), _cashBox(total)],
+        if (method == PaymentMethod.cash) ...[const SizedBox(height: AppSpace.md), CashReceivedBox(total: total, received: _pay.received, onChanged: _pay.receive)],
         if (method == PaymentMethod.mixed) ...[const SizedBox(height: AppSpace.md), _mixedBox(total)],
         // Banco y referencia, opcionales (0.18.12)
         if (_pay.asksTransfer) ...[const SizedBox(height: AppSpace.md), TransferFields(controller: _pay.transfer)],
@@ -1496,94 +1493,8 @@ class _SellScreenState extends State<SellScreen> {
   }
 
   /// Botón de elección: el elegido en tinta oscura (como los chips del diseño)
-  Widget _choice(String label, bool selected, VoidCallback onTap, {IconData? icon}) {
-    final c = context.colors;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: Material(
-        color: selected ? c.ink : c.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.tile),
-          side: BorderSide(color: selected ? c.ink : c.line),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppRadius.tile),
-          onTap: onTap,
-          child: Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[Icon(icon, size: 16, color: selected ? c.surface : c.inkMuted), const SizedBox(width: 6)],
-                Flexible(
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.small(context, weight: FontWeight.w600, color: selected ? c.surface : c.ink)),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Efectivo: «Recibí» con atajos de billetes y el vuelto en grande
-  Widget _cashBox(double total) {
-    final c = context.colors;
-    final bills = <double>{
-      for (final step in [10000.0, 20000.0, 50000.0, 100000.0])
-        if ((total / step).ceil() * step > total) (total / step).ceil() * step,
-    }.toList()
-      ..sort();
-    final received = _pay.received;
-    final change = received == null ? 0.0 : math.max(0.0, received - total);
-    return Container(
-      padding: const EdgeInsets.all(AppSpace.md),
-      decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(AppRadius.control)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Recibí', style: AppText.small(context)),
-          const SizedBox(height: AppSpace.sm),
-          Wrap(
-            spacing: AppSpace.sm - 2,
-            runSpacing: AppSpace.sm - 2,
-            children: [
-              SizedBox(height: 36, width: 86, child: _choice('Exacto', received == null, () => _pay.receive(null))),
-              for (final b in bills.take(3))
-                SizedBox(height: 36, width: 96, child: _choice(CurrencyFormatter.format(b), received == b, () => _pay.receive(b))),
-              SizedBox(
-                height: 36,
-                width: 110,
-                child: TextField(
-                  keyboardType: TextInputType.number,
-                  inputFormatters: MoneyInput.formatters,
-                  onChanged: (t) => _pay.receive(t.isEmpty ? null : MoneyInput.parse(t)),
-                  style: AppText.small(context),
-                  decoration: const InputDecoration(isDense: true, hintText: 'Otro valor', contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 9)),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpace.sm),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Expanded(child: Text('Vuelto', style: AppText.body(context, weight: FontWeight.w600))),
-              Text(
-                received != null && received < total ? 'Faltan ${CurrencyFormatter.format(total - received)}' : CurrencyFormatter.format(change),
-                style: AppText.amount(context,
-                    size: AppText.sizeHeading + 2, color: received != null && received < total ? c.danger : c.success),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _choice(String label, bool selected, VoidCallback onTap, {IconData? icon}) =>
+      CompactChoice(label, selected: selected, onTap: onTap, icon: icon);
 
   /// Mixto: cuánto entra por cada medio y cuánto falta repartir
   Widget _mixedBox(double total) {

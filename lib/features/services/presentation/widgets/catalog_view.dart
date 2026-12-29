@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../../core/design/app_card.dart';
 import '../../../../core/design/content_width.dart';
-import '../../../../core/design/primary_action_button.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/join_names.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../business/data/branch_prices.dart';
@@ -14,14 +13,19 @@ import '../../../business/models/business.dart';
 import '../../../team/data/activity_repository.dart';
 import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
+import 'services_actions.dart';
+import 'split_view.dart';
 
-/// Servicios › Catálogo y precios: cada servicio con su precio (o un precio por
+/// Servicios › Precios: cada servicio con su precio (o un precio por
 /// tipo de vehículo), duración, % de comisión y quién lo hace.
 class CatalogView extends StatefulWidget {
   final Business business;
   final ServiceTemplate template;
 
-  const CatalogView({super.key, required this.business, required this.template});
+  /// «+ Agregar servicio» está en la pestaña Servicios y llega por aquí
+  final ServicesActions? actions;
+
+  const CatalogView({super.key, required this.business, required this.template, this.actions});
 
   @override
   State<CatalogView> createState() => _CatalogViewState();
@@ -41,7 +45,18 @@ class _CatalogViewState extends State<CatalogView> {
   @override
   void initState() {
     super.initState();
+    widget.actions?.addListener(_onAction);
     _load();
+  }
+
+  @override
+  void dispose() {
+    widget.actions?.removeListener(_onAction);
+    super.dispose();
+  }
+
+  void _onAction() {
+    if (mounted && (widget.actions?.take(ServicesAction.addService) ?? false)) _edit();
   }
 
   Future<void> _load() async {
@@ -77,82 +92,135 @@ class _CatalogViewState extends State<CatalogView> {
     if (saved == true) await _load();
   }
 
-  String _priceText(ShopService s) {
+  /// Lo que cobra aquí por ese tipo ([kind] null = precio único); null = no aplica
+  double? _price(ShopService s, String? kind) {
     final own = _here[s.id];
-    if (own != null && !own.offered) return 'No se ofrece en ${BranchRepository.instance.nameOf(BranchRepository.active)}';
-    final mark = own != null ? ' · precio de ${BranchRepository.instance.nameOf(BranchRepository.active)}' : '';
-    if (!_t.usesVehicleKinds || s.prices.isEmpty) return CurrencyFormatter.format(own?.price ?? s.price) + mark;
+    if (kind == null || s.prices.isEmpty) return own?.price ?? s.price;
+    return own?.prices[kind] ?? s.priceFor(kind);
+  }
+
+  /// «No se ofrece en X», «precio de X»: lo propio de la sede elegida
+  String? _branchNote(ShopService s) {
+    final own = _here[s.id];
+    if (own == null) return null;
+    final branch = BranchRepository.instance.nameOf(BranchRepository.active);
+    return own.offered ? 'precio de $branch' : 'No se ofrece en $branch';
+  }
+
+  bool _offered(ShopService s) => _here[s.id]?.offered ?? true;
+
+  String _priceText(ShopService s) => !_t.usesVehicleKinds || s.prices.isEmpty
+      ? CurrencyFormatter.format(_price(s, null)!)
+      : [
+          for (final k in _t.vehicleKinds)
+            if (_price(s, k.code) case final p?) '${k.label} ${CurrencyFormatter.format(p)}',
+        ].join(' · ');
+
+  static String _pct(double v) => '${v.toStringAsFixed(v % 1 == 0 ? 0 : 1)} %';
+
+  /// Cuánto dura, quién lo hace y lo que lo hace distinto
+  String _about(ShopService s) {
+    final names = {for (final p in _staff) p.id: p.name.split(' ').first};
     return [
-      for (final k in _t.vehicleKinds)
-        if (own?.prices[k.code] ?? s.priceFor(k.code) case final p?) '${k.label} ${CurrencyFormatter.format(p)}',
-    ].join(' · ') + mark;
+      if (!s.isActive) 'Oculto',
+      if (_branchNote(s) case final note?) note,
+      if (s.durationMin != null) '${s.durationMin} min',
+      s.staffIds.isEmpty
+          ? (_staff.isEmpty ? 'sin personas' : 'lo hace cualquiera')
+          : 'lo ${s.staffIds.length == 1 ? 'hace' : 'hacen'} ${joinNames([for (final id in s.staffIds) names[id] ?? '?'])}',
+    ].join(' · ');
   }
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    final names = {for (final s in _staff) s.id: s.name.split(' ').first};
-
-    return Stack(
-      children: [
-        ContentListView(
-            padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.xs, AppSpace.lg, 120),
-            children: [
-              Text('Toca un servicio para cambiar su precio, su comisión o quién lo hace.',
-                  style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-              const SizedBox(height: AppSpace.md),
-              if (_services.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: AppSpace.xxl),
-                  child: Text('Aún no hay servicios. Toca «Nuevo servicio».',
-                      textAlign: TextAlign.center, style: TextStyle(color: c.inkMuted)),
+  Widget build(BuildContext context) => SplitView(
+        onRefresh: _load,
+        builder: (context, wide) => [
+          if (_loading)
+            const Padding(padding: EdgeInsets.all(AppSpace.xl), child: Center(child: CircularProgressIndicator()))
+          else ...[
+            if (widget.actions == null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpace.md),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton(onPressed: _edit, child: const Text('Agregar servicio')),
                 ),
-              for (final s in _services) ...[
-                AppCard(
-                  onTap: () => _edit(s),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(s.name,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: s.isActive ? c.ink : c.inkFaint,
-                                  decoration: s.isActive ? null : TextDecoration.lineThrough,
-                                )),
-                            Text(_priceText(s), style: TextStyle(fontSize: AppText.sizeSmall, color: c.ink)),
-                            Text(
-                              [
-                                if (s.durationMin != null) '${s.durationMin} min',
-                                '${s.commissionPct.toStringAsFixed(s.commissionPct % 1 == 0 ? 0 : 1)} % de comisión',
-                                s.staffIds.isEmpty
-                                    ? (_staff.isEmpty ? 'sin personas' : 'lo hace cualquiera')
-                                    : 'lo hacen ${s.staffIds.map((id) => names[id] ?? '?').join(', ')}',
-                                if (!s.isActive) 'oculto',
-                              ].join(' · '),
-                              style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkMuted),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Icon(Icons.chevron_right_outlined, color: c.inkFaint),
-                    ],
+              ),
+            if (_services.isEmpty)
+              const EmptyList('Aún no hay servicios', detail: 'Toca «Agregar servicio» para empezar.')
+            else
+              ListCard(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(AppSpace.lg),
+                    child: Text('Toca un servicio para cambiar su precio, su comisión o quién lo hace.',
+                        style: AppText.body(context, color: context.colors.inkMuted)),
                   ),
-                ),
-                const SizedBox(height: AppSpace.sm),
-              ],
-            ],
+                  if (wide) ..._table() else ...[Divider(height: 1, color: context.colors.line), for (final s in _services) _row(s)],
+                ],
+              ),
+          ],
+        ],
+      );
+
+  /// Celular: un servicio por fila
+  Widget _row(ShopService s) => SplitRow(
+        title: s.name,
+        subtitle: _offered(s) ? '${_priceText(s)}\n${_about(s)} · ${_pct(s.commissionPct)}' : _about(s),
+        subtitleLines: 4,
+        trailing: Icon(Icons.chevron_right_outlined, color: context.colors.inkFaint),
+        onTap: () => _edit(s),
+      );
+
+  /// Computador: una columna por tipo de vehículo (o largo) y la comisión
+  List<Widget> _table() {
+    final c = context.colors;
+    // Si ninguno cambia de precio, una sola columna
+    final kinds = _t.usesVehicleKinds && _services.any((s) => s.prices.isNotEmpty) ? _t.vehicleKinds : const <VehicleKind>[];
+    Widget cell(Widget child, {int flex = 2}) => Expanded(flex: flex, child: child);
+    Widget cells(List<Widget> children, {Color? color, VoidCallback? onTap}) => Material(
+          color: color ?? c.surface,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
+              child: Row(children: children),
+            ),
           ),
-        Positioned(
-          left: AppSpace.lg,
-          bottom: MediaQuery.of(context).padding.bottom + AppSpace.lg,
-          child: PrimaryActionButton(label: 'Nuevo servicio', onPressed: () => _edit()),
+        );
+    Widget head(String text) => Text(text, textAlign: TextAlign.end, style: AppText.small(context, weight: FontWeight.w700, color: c.ink));
+    Widget value(double? p) => Text(p == null ? 'No aplica' : CurrencyFormatter.format(p),
+        textAlign: TextAlign.end, style: p == null ? AppText.small(context, color: c.inkFaint) : AppText.amount(context));
+    return [
+      cells([
+        cell(Text('Servicio', style: AppText.small(context, weight: FontWeight.w700, color: c.ink)), flex: 5),
+        if (kinds.isEmpty) cell(head('Precio')) else for (final k in kinds) cell(head(k.label)),
+        cell(head('Comisión')),
+        const SizedBox(width: 36),
+      ], color: c.surfaceMuted),
+      for (final s in _services) ...[
+        cells(
+          [
+            cell(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s.name, style: AppText.bodyLarge(context, weight: FontWeight.w600, color: s.isActive ? c.ink : c.inkFaint)),
+                  Text(_about(s), style: AppText.small(context)),
+                ],
+              ),
+              flex: 5,
+            ),
+            for (final k in kinds.isEmpty ? <VehicleKind?>[null] : kinds)
+              cell(_offered(s) ? value(_price(s, k?.code)) : const SizedBox()),
+            cell(Text(_pct(s.commissionPct), textAlign: TextAlign.end, style: AppText.body(context))),
+            SizedBox(width: 36, child: Align(alignment: Alignment.centerRight, child: Icon(Icons.chevron_right_outlined, color: c.inkFaint))),
+          ],
+          onTap: () => _edit(s),
         ),
+        Divider(height: 1, color: c.line),
       ],
-    );
+    ];
   }
 }
 

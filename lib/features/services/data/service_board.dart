@@ -40,7 +40,7 @@ typedef LineRef = ({WorkOrder order, int index});
 ///   • Ningún servicio empieza sin un empleado que haya venido hoy, esté libre y
 ///     esté habilitado para ese servicio.
 ///   • Un empleado hace hasta [ServiceBoard.defaultMax] servicios a la vez (0.13.1);
-///     con «Habilitar múltiples servicios» no hay límite.
+///     con «Más de dos servicios a la vez» no hay límite.
 ///   • Si no hay nadie libre, el servicio queda en cola por orden de llegada.
 ///   • Cuando alguien se libera, se le sugiere el primer servicio de la cola que
 ///     puede hacer (el cajero confirma).
@@ -62,7 +62,7 @@ class ServiceBoard {
   /// Asistencia de hoy por empleado
   final Map<String, StaffAttendance> attendance;
 
-  /// Servicios a la vez por empleado; null = sin límite («Habilitar múltiples servicios»)
+  /// Servicios a la vez por empleado; null = sin límite («Más de dos servicios a la vez»)
   final int? maxPerStaff;
 
   /// Horario del negocio (para quien no tiene uno propio)
@@ -159,12 +159,16 @@ class ServiceBoard {
     return service == null || service.doneBy(staffId);
   }
 
-  /// Quiénes pueden empezar este servicio ahora
+  /// Quiénes pueden empezar este servicio ahora; primero los que no están haciendo nada (0.18.31)
   List<StaffMember> eligibleFor(WorkOrder order, int index) {
     final line = order.lines[index];
-    return [
+    final able = [
       for (final s in staff)
         if (s.isActive && isFree(s.id) && canDo(s.id, line.serviceId)) s,
+    ];
+    return [
+      for (final s in able) if (activeLinesOf(s.id).isEmpty) s,
+      for (final s in able) if (activeLinesOf(s.id).isNotEmpty) s,
     ];
   }
 
@@ -179,13 +183,13 @@ class ServiceBoard {
     if (person == null || !person.isActive) return '$name ya no está en el equipo.';
     if (!canDo(staffId, line.serviceId)) return '$name no hace ${line.name}.';
     return switch (stateOf(staffId)) {
-      StaffState.notMarked => 'Primero marca la llegada de $name en Equipo.',
+      StaffState.notMarked => 'Primero marca la llegada de $name en Empleados.',
       StaffState.absent => '$name no vino hoy.',
       StaffState.left => '$name ya se fue.',
       StaffState.paused => '$name está en pausa.',
       StaffState.busy => maxPerStaff == null
           ? '$name ya está haciendo otro servicio.'
-          : '$name ya tiene $maxPerStaff servicios a la vez. Si hay mucha cola, activa «Habilitar múltiples servicios» en Equipo.',
+          : '$name ya tiene $maxPerStaff servicios a la vez. Si hay mucha cola, enciende «Más de dos servicios a la vez» en Empleados.',
       StaffState.available => null,
     };
   }
@@ -241,12 +245,20 @@ class ServiceBoard {
   /// de un trabajo: lo que falta de lo que está en proceso más lo que hay antes en
   /// la cola, repartido entre quienes pueden trabajar. null si no hay nadie hoy.
   int? estimatedWait(WorkOrder order, {DateTime? now}) {
-    final at = now ?? appNow();
-    final workers = staff.where((s) => s.isActive && (attendance[s.id]?.canWork ?? false)).length;
-    if (workers == 0) return null;
     final refs = queue;
     final first = refs.indexWhere((r) => r.order.id == order.id);
-    if (first < 0) return null;
+    return first < 0 ? null : _waitAfter(refs.take(first), now ?? appNow());
+  }
+
+  /// El turno que le tocaría a quien llegue ahora (0.18.31)
+  int get nextTurn => {for (final r in queue) r.order.id}.length + 1;
+
+  /// Espera aproximada de quien llegue ahora; null si no hay nadie trabajando hoy
+  int? waitForNext({DateTime? now}) => _waitAfter(queue, now ?? appNow());
+
+  int? _waitAfter(Iterable<LineRef> before, DateTime at) {
+    final workers = staff.where((s) => s.isActive && (attendance[s.id]?.canWork ?? false)).length;
+    if (workers == 0) return null;
     var minutes = 0;
     for (final o in orders) {
       if (!o.isOpen) continue;
@@ -254,10 +266,25 @@ class ServiceBoard {
         if (l.isInProgress) minutes += remainingOf(l, at);
       }
     }
-    for (final r in refs.take(first)) {
+    for (final r in before) {
       minutes += durationOf(r.order.lines[r.index]);
     }
     return (minutes / workers).ceil();
+  }
+
+  /// Lo que puede empezar ya: a cada persona libre, lo primero de la cola que hace, sin
+  /// repetir (0.18.31). El cajero confirma.
+  List<({StaffMember staff, LineRef ref})> get nextStarts {
+    final used = <String>{};
+    final out = <({StaffMember staff, LineRef ref})>[];
+    for (final ref in queue) {
+      if (ref.order.extra.awaitingApproval) continue;
+      final who = eligibleFor(ref.order, ref.index).where((s) => !used.contains(s.id)).firstOrNull;
+      if (who == null) continue;
+      used.add(who.id);
+      out.add((staff: who, ref: ref));
+    }
+    return out;
   }
 
   /// Hay servicios esperando y nadie libre que pueda hacerlos

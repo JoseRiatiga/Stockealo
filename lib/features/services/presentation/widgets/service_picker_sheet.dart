@@ -152,7 +152,7 @@ class _ServicePickerSheetState extends State<ServicePickerSheet> {
         Text('Servicios', style: AppText.small(context, weight: FontWeight.w700, color: c.ink)),
         const SizedBox(height: AppSpace.xs),
         if (all.isEmpty)
-          Text('Primero agrega servicios en Catálogo y precios.', style: AppText.small(context))
+          Text('Primero agrega servicios en Precios.', style: AppText.small(context))
         else
           Wrap(
             spacing: AppSpace.xs,

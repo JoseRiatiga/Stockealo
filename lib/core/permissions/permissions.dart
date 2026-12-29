@@ -59,7 +59,7 @@ enum Perm {
   exportExcel(PermGroup.reports, 'Descargar Excel', 'Bajar los reportes con costos y márgenes'),
 
   // Servicios
-  servicesWork(PermGroup.services, 'Recibir y mover trabajos', 'Usar el tablero: recibir, empezar y terminar'),
+  servicesWork(PermGroup.services, 'Recibir y mover trabajos', 'Usar Hoy: recibir, empezar y terminar'),
   servicesCharge(PermGroup.services, 'Cobrar trabajos', 'Cobrar las órdenes listas'),
   appointments(PermGroup.services, 'Agendar citas', 'Crear y mover citas de la agenda'),
   myCommissions(PermGroup.services, 'Ver mis comisiones', 'Lo que lleva ganado'),
@@ -274,6 +274,15 @@ class Permissions {
 
   /// El límite del rol activo; null = sin límite
   static double? myLimit(RoleLimit limit) => limitOf(viewAs.value ?? current, limit);
+
+  /// Por qué un descuento de [pct] % pide autorización; null = se puede dar. La misma
+  /// regla en Vender y en Cobrar de Servicios (0.18.31)
+  static String? discountReason(double pct) {
+    if (!mine(Perm.discount)) return 'Tu rol no permite dar descuentos.';
+    final limit = myLimit(RoleLimit.discountPct);
+    if (limit == null || pct <= limit + 0.01) return null;
+    return 'El descuento es de ${pct.toStringAsFixed(pct % 1 == 0 ? 0 : 1)} % y tu límite es ${limit.round()} %.';
+  }
 
   /// Enciende también los permisos de los que depende (en cadena)
   static Set<Perm> withDependencies(Set<Perm> perms) {

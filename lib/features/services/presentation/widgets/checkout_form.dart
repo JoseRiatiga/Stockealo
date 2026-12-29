@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../../core/design/app_card.dart';
-import '../../../../core/design/content_width.dart';
+import '../../../../core/design/choice_box.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
@@ -22,13 +21,21 @@ import '../../../sales/presentation/widgets/transfer_fields.dart';
 import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
 import '../../../team/presentation/widgets/authorization_gate.dart';
+import '../../../../core/utils/business_clock.dart';
+import '../../../../core/utils/money_input.dart';
+import '../../../../core/utils/join_names.dart';
+import '../../../home/navigation/app_pane.dart';
+import '../../../sales/presentation/widgets/cash_received_box.dart';
+import '../../data/service_board.dart';
+import 'order_tag.dart';
+import 'service_form.dart';
 import 'service_receipt.dart';
 
 /// Cobrar un trabajo listo: efectivo, Nequi, transferencia o fiado, con descuento y
 /// propina. Cada servicio queda como una línea de venta; después se entrega.
 /// 0.14.0: también se cobran productos o repuestos (pomada, shampoo, una llanta),
 /// que salen del inventario y no dejan comisión.
-class CheckoutSheet extends StatefulWidget {
+class CheckoutForm extends StatefulWidget {
   final WorkOrder order;
   final Business business;
   final Map<String, String> staffNames;
@@ -36,36 +43,62 @@ class CheckoutSheet extends StatefulWidget {
   /// Avisa apenas el servicio queda cobrado, aunque falten los productos (0.18.30)
   final VoidCallback? onCharged;
 
-  const CheckoutSheet({super.key, required this.order, required this.business, required this.staffNames, this.onCharged});
+  /// Al lado de la lista (computador) en vez de pantalla completa
+  final bool embedded;
+
+  /// Mientras guarda, la lista de al lado no se toca
+  final ValueChanged<bool>? onBusy;
+
+  /// Se cerró: cobrado, a medias o sin cobrar
+  final VoidCallback onDone;
+
+  const CheckoutForm({
+    super.key,
+    required this.order,
+    required this.business,
+    required this.staffNames,
+    this.onCharged,
+    this.embedded = false,
+    this.onBusy,
+    required this.onDone,
+  });
 
   /// true si el servicio quedó cobrado, así se haya cerrado la ventana sin cobrar el resto
-  static Future<bool> show(
+  static Future<bool> open(
     BuildContext context, {
     required WorkOrder order,
     required Business business,
     required Map<String, String> staffNames,
   }) async {
     var charged = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (_) => CheckoutSheet(order: order, business: business, staffNames: staffNames, onCharged: () => charged = true),
+    await AppPane.open<void>(
+      context,
+      (ctx) => CheckoutForm(
+        order: order,
+        business: business,
+        staffNames: staffNames,
+        onCharged: () => charged = true,
+        onDone: () => Navigator.pop(ctx),
+      ),
     );
     return charged;
   }
 
   @override
-  State<CheckoutSheet> createState() => _CheckoutSheetState();
+  State<CheckoutForm> createState() => _CheckoutFormState();
 }
 
-class _CheckoutSheetState extends State<CheckoutSheet> {
+class _CheckoutFormState extends State<CheckoutForm> {
   final _discount = TextEditingController();
   final _tip = TextEditingController();
   late final _customer = TextEditingController(text: widget.order.customerName ?? '');
   String _method = 'EFECTIVO';
   bool _saving = false;
+
+  /// Efectivo: con cuánto pagó; null = exacto (0.18.31)
+  double? _received;
+  bool _showDiscount = false;
+  bool _showTip = false;
 
   /// La hora del cobro del servicio, cuando ya quedó hecho. Si después falla el abono o un
   /// producto, «Cobrar» solo termina lo que falta: el servicio no se repite (0.18.30)
@@ -91,10 +124,10 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
 
   Map<String, double> get _splitValues => {
         for (final e in _split.entries)
-          if ((double.tryParse(e.value.text.trim()) ?? 0) > 0) e.key: double.parse(e.value.text.trim()),
+          if (MoneyInput.parse(e.value.text) > 0) e.key: MoneyInput.parse(e.value.text),
       };
 
-  double get _depositValue => double.tryParse(_deposit.text.trim()) ?? 0;
+  double get _depositValue => MoneyInput.parse(_deposit.text);
 
   double get _productsTotal => _products.fold(0.0, (t, l) => t + l.subtotal);
 
@@ -121,15 +154,24 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
   }
 
   double get _sub => widget.order.subtotal;
-  double get _disc => (double.tryParse(_discount.text.trim()) ?? 0).clamp(0, _sub).toDouble();
-  double get _tipValue => double.tryParse(_tip.text.trim()) ?? 0;
+  double get _disc => MoneyInput.parse(_discount.text).clamp(0, _sub).toDouble();
+  double get _tipValue => MoneyInput.parse(_tip.text);
   double get _total => _sub - _disc + _productsTotal;
+
+  /// Lo que entrega el cliente: la propina también sale de su bolsillo
+  double get _toPay => _total + _tipValue;
+
+  void _busy(bool saving) {
+    if (!mounted) return;
+    setState(() => _saving = saving);
+    widget.onBusy?.call(saving);
+  }
 
   bool get _owesDeposit => _method == 'FIADO' && _depositValue > 0 && !_deposited;
 
   /// El servicio ya se cobró: lo que falta es el abono, los productos o nada
   Future<void> _finish() async {
-    setState(() => _saving = true);
+    _busy(true);
     try {
       // Fiado con abono: lo que paga ahora baja la deuda de una vez
       if (_owesDeposit) {
@@ -162,7 +204,8 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
           now: _chargedAt,
         );
       }
-      if (mounted) Navigator.pop(context);
+      _busy(false);
+      if (mounted) widget.onDone();
     } catch (e) {
       _failed(e);
     }
@@ -170,10 +213,8 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
 
   void _failed(Object e) {
     if (!mounted) return;
-    setState(() {
-      _saving = false;
-      _halfDone = _chargedAt != null;
-    });
+    _busy(false);
+    setState(() => _halfDone = _chargedAt != null);
     AppToast.showError(context, e.toString().replaceFirst('Exception: ', ''));
   }
 
@@ -194,41 +235,50 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
         return;
       }
     }
+    final received = _received;
+    if (_method == PaymentMethod.cash && received != null && received < _toPay) {
+      AppToast.showWarning(context, 'Recibiste menos del total: faltan ${CurrencyFormatter.format(_toPay - received)}.');
+      return;
+    }
     if (_method == 'FIADO' && _depositValue >= servicesTotal && servicesTotal > 0) {
       AppToast.showWarning(context, 'El abono cubre todo: mejor cóbralo en efectivo o Nequi.');
       return;
     }
-    // Fiar sin permiso o por encima del fiado máximo pide autorización (0.15.0)
-    // con los productos, que también quedan fiados (0.18.30)
-    String? authId;
-    if (_method == 'FIADO') {
-      final credit = servicesTotal + _productsTotal;
+    // Pide autorización: un descuento por encima del tope del rol, igual que en Vender
+    // (0.18.31), y fiar sin permiso o por encima del fiado máximo (0.15.0), con los
+    // productos, que también quedan fiados (0.18.30)
+    final discountReason = _disc > 0 && _sub > 0 ? Permissions.discountReason(_disc * 100 / _sub) : null;
+    final credit = _method == 'FIADO' ? servicesTotal + _productsTotal : 0.0;
+    final reasons = [if (discountReason != null) discountReason];
+    if (credit > 0) {
       final name = _customer.text.trim();
       final limit = Permissions.myLimit(RoleLimit.creditMax);
       final owes = (await CustomerRepository.instance.findByName(widget.business.id, name))?.debtBalance ?? 0;
-      final reasons = [
-        if (!Permissions.mine(Perm.credit)) 'Tu rol no permite fiar.',
-        if (limit != null && owes + credit > limit + 0.5)
-          '$name quedaría debiendo ${CurrencyFormatter.format(owes + credit)} y el límite de fiado es '
-              '${CurrencyFormatter.format(limit)}.',
-      ];
-      if (!mounted) return;
-      if (reasons.isNotEmpty) {
-        authId = await AuthorizationGate.allow(
-          context,
-          businessId: widget.business.id,
-          action: 'Fiar ${CurrencyFormatter.format(credit)} a $name',
-          reasons: reasons,
-          amount: credit,
-        );
-        if (authId == null || !mounted) return;
+      if (!Permissions.mine(Perm.credit)) reasons.add('Tu rol no permite fiar.');
+      if (limit != null && owes + credit > limit + 0.5) {
+        reasons.add('$name quedaría debiendo ${CurrencyFormatter.format(owes + credit)} y el límite de fiado es '
+            '${CurrencyFormatter.format(limit)}.');
       }
+      if (!mounted) return;
+    }
+    String? authId;
+    if (reasons.isNotEmpty) {
+      authId = await AuthorizationGate.allow(
+        context,
+        businessId: widget.business.id,
+        action: credit > 0
+            ? 'Fiar ${CurrencyFormatter.format(credit)} a ${_customer.text.trim()}'
+            : 'Descuento de ${CurrencyFormatter.format(_disc)} a ${widget.order.title}',
+        reasons: reasons,
+        amount: credit > 0 ? credit : _disc,
+      );
+      if (authId == null || !mounted) return;
     }
     // Caja obligatoria: si el negocio la usa y está cerrada, se abre aquí mismo
     final user = AuthRepository.instance.currentUser;
     if (!await CashGate.ensureOpen(context, business: widget.business, userName: user?.displayName ?? '')) return;
     if (!mounted) return;
-    setState(() => _saving = true);
+    _busy(true);
     try {
       // Guarda la venta, las comisiones y el trabajo pagado en la misma operación
       final sales = await SalesRepository.instance.recordServiceSale(
@@ -248,7 +298,8 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
     } catch (e) {
       return _failed(e);
     }
-    if (mounted) await _finish();
+    // Aunque se haya salido de la pantalla: el abono y los productos son del mismo cobro
+    await _finish();
   }
 
   /// Productos o repuestos que se llevan con el servicio
@@ -294,158 +345,149 @@ class _CheckoutSheetState extends State<CheckoutSheet> {
           const SizedBox(height: AppSpace.sm),
         ],
         OutlinedButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
+          onPressed: _saving ? null : widget.onDone,
           child: Text(_owesDeposit || _products.isNotEmpty ? 'Terminar sin cobrar lo demás' : 'Terminar'),
         ),
       ];
+
+  Widget _moneyField(TextEditingController controller, String label, {String? helper}) => TextField(
+        controller: controller,
+        keyboardType: TextInputType.number,
+        inputFormatters: MoneyInput.formatters,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(labelText: label, prefixText: '\$ ', helperText: helper, helperMaxLines: 2),
+      );
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final o = widget.order;
-    final digits = [FilteringTextInputFormatter.digitsOnly];
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: ContentWidth(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.lg),
-          children: [
-            Text('Cobrar ${o.title}', style: TextStyle(fontSize: AppText.sizeHeading, fontWeight: FontWeight.w700, color: c.ink)),
-            const SizedBox(height: AppSpace.md),
-            if (_halfDone) ..._pending(c) else ...[
-              for (final l in o.lines)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${l.name}${l.staffIds.isEmpty ? '' : ' · ${l.staffIds.map((id) => widget.staffNames[id] ?? 'Empleado').join(', ')}'}',
-                          style: TextStyle(color: c.ink, fontSize: AppText.sizeBody),
-                        ),
-                      ),
-                      Text(CurrencyFormatter.format(l.price), style: TextStyle(color: c.ink)),
-                    ],
-                  ),
-                ),
-              ..._productRows(c),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _addProduct,
-                  icon: const Icon(Icons.add_shopping_cart_outlined, size: 18),
-                  label: const Text('Agregar producto o repuesto'),
-                ),
-              ),
-              Divider(color: c.line),
-              const SizedBox(height: AppSpace.sm),
-              // La ayuda de Propina no baja la casilla de Descuento
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _discount,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: digits,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(labelText: 'Descuento', prefixText: '\$ ', isDense: true),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpace.md),
-                  Expanded(
-                    child: TextField(
-                      controller: _tip,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: digits,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Propina',
-                        prefixText: '\$ ',
-                        isDense: true,
-                        helperText: 'Completa para quien atendió',
-                        helperMaxLines: 2,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpace.md),
-              Wrap(
-                spacing: AppSpace.sm,
-                children: [
-                  for (final (code, label) in const [
-                    ('EFECTIVO', 'Efectivo'),
-                    ('NEQUI', 'Nequi'),
-                    ('TRANSFERENCIA', 'Transferencia'),
-                    ('MIXTO', 'Mixto'),
-                    ('FIADO', 'Fiado'),
-                  ])
-                    ChoiceChip(label: Text(label), selected: _method == code, onSelected: (_) => setState(() => _method = code)),
-                ],
-              ),
-              if (_method == PaymentMethod.mixed) ...[
-                const SizedBox(height: AppSpace.md),
-                Text('¿Cuánto en cada medio? (los servicios: ${CurrencyFormatter.format(_sub - _disc)})',
-                    style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-                const SizedBox(height: AppSpace.xs),
-                Wrap(
-                  spacing: AppSpace.sm,
-                  runSpacing: AppSpace.sm,
-                  children: [
-                    for (final e in _split.entries)
-                      SizedBox(
-                        width: 150,
-                        child: TextField(
-                          controller: e.value,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: digits,
-                          onChanged: (_) => setState(() {}),
-                          decoration: InputDecoration(labelText: PaymentMethod.label(e.key), prefixText: '\$ ', isDense: true),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-              // Banco y referencia, opcionales (0.18.12)
-              if (_asksTransfer) ...[
-                const SizedBox(height: AppSpace.md),
-                TransferFields(controller: _transfer),
-              ],
-              if (_method == 'FIADO') ...[
-                const SizedBox(height: AppSpace.md),
-                TextField(
-                  controller: _customer,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(labelText: 'Cliente que queda debiendo'),
-                ),
-                const SizedBox(height: AppSpace.sm),
-                TextField(
-                  controller: _deposit,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: digits,
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: 'Abona ahora (opcional)',
-                    prefixText: '\$ ',
-                    helperText: _depositValue > 0
-                        ? 'Queda debiendo ${CurrencyFormatter.format((_sub - _disc - _depositValue).clamp(0, double.infinity))}'
-                        : 'En efectivo; el resto queda fiado',
-                  ),
-                ),
-              ],
-              const SizedBox(height: AppSpace.lg),
-              FilledButton(
+    final name = (o.customerName ?? '').trim();
+    return ServiceForm(
+      title: 'Cobrar',
+      embedded: widget.embedded,
+      onClose: _saving ? () {} : widget.onDone,
+      footer: _halfDone
+          ? null
+          : SizedBox(
+              width: double.infinity,
+              child: FilledButton(
                 onPressed: _saving ? null : _pay,
                 child: Text(_saving
                     ? 'Cobrando...'
                     : 'Cobrar ${CurrencyFormatter.format(_total)}${_tipValue > 0 ? ' + ${CurrencyFormatter.format(_tipValue)} de propina' : ''}'),
               ),
-            ],
+            ),
+      children: [
+        Row(
+          children: [
+            OrderTag(order: o, template: ServiceTemplate.of(widget.business.serviceType), large: true),
+            const SizedBox(width: AppSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name.isEmpty ? 'Sin nombre' : name, style: AppText.title(context)),
+                  Text('Listo ${ServiceBoard.waited(appNow().difference(o.since).inMinutes)}', style: AppText.small(context)),
+                ],
+              ),
+            ),
           ],
         ),
-      ),
+        const SizedBox(height: AppSpace.md),
+        if (_halfDone) ..._pending(c) else ...[
+          for (final l in o.lines) ...[
+            Divider(height: 1, color: c.line),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(l.quantityLabel == null ? l.name : '${l.name} (${l.quantityLabel})',
+                            style: AppText.body(context, weight: FontWeight.w600)),
+                        if (l.staffIds.isNotEmpty)
+                          Text(joinNames([for (final id in l.staffIds) widget.staffNames[id] ?? 'Empleado']), style: AppText.small(context)),
+                      ],
+                    ),
+                  ),
+                  Text(CurrencyFormatter.format(l.price), style: AppText.amount(context)),
+                ],
+              ),
+            ),
+          ],
+          Divider(height: 1, color: c.line),
+          ..._productRows(c),
+          const SizedBox(height: AppSpace.md),
+          Wrap(
+            spacing: AppSpace.sm,
+            runSpacing: AppSpace.sm,
+            children: [
+              OutlinedButton.icon(onPressed: _addProduct, icon: const Icon(Icons.add_outlined, size: 18), label: const Text('Producto')),
+              if (!_showDiscount) OutlinedButton(onPressed: () => setState(() => _showDiscount = true), child: const Text('Descuento')),
+              if (!_showTip) OutlinedButton(onPressed: () => setState(() => _showTip = true), child: const Text('Propina')),
+            ],
+          ),
+          if (_showDiscount) ...[const SizedBox(height: AppSpace.md), _moneyField(_discount, 'Descuento')],
+          if (_showTip) ...[
+            const SizedBox(height: AppSpace.md),
+            _moneyField(_tip, 'Propina', helper: 'Completa para quien atendió'),
+          ],
+          const FormLabel('¿Cómo paga?'),
+          LayoutBuilder(
+            builder: (context, box) => ChoiceBoxes<String>(
+              neutral: true,
+              columns: box.maxWidth >= 620 ? 5 : 2,
+              options: const [
+                (value: 'EFECTIVO', label: 'Efectivo', detail: null),
+                (value: 'NEQUI', label: 'Nequi', detail: null),
+                (value: 'TRANSFERENCIA', label: 'Transferencia', detail: null),
+                (value: 'MIXTO', label: 'Mixto', detail: null),
+                (value: 'FIADO', label: 'Fiado', detail: null),
+              ],
+              value: _method,
+              onChanged: (code) => setState(() {
+                _method = code;
+                _received = null;
+              }),
+            ),
+          ),
+          if (_method == PaymentMethod.cash) ...[
+            const SizedBox(height: AppSpace.md),
+            CashReceivedBox(total: _toPay, received: _received, onChanged: (v) => setState(() => _received = v)),
+          ],
+          if (_method == PaymentMethod.mixed) ...[
+            FormLabel('¿Cuánto en cada medio? (los servicios: ${CurrencyFormatter.format(_sub - _disc)})'),
+            Wrap(
+              spacing: AppSpace.sm,
+              runSpacing: AppSpace.sm,
+              children: [
+                for (final e in _split.entries) SizedBox(width: 150, child: _moneyField(e.value, PaymentMethod.label(e.key))),
+              ],
+            ),
+          ],
+          // Banco y referencia, opcionales (0.18.12)
+          if (_asksTransfer) ...[const SizedBox(height: AppSpace.md), TransferFields(controller: _transfer)],
+          if (_method == 'FIADO') ...[
+            const SizedBox(height: AppSpace.md),
+            TextField(
+              controller: _customer,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Cliente que queda debiendo'),
+            ),
+            const SizedBox(height: AppSpace.md),
+            _moneyField(
+              _deposit,
+              'Abona ahora (opcional)',
+              helper: _depositValue > 0
+                  ? 'Queda debiendo ${CurrencyFormatter.format((_sub - _disc - _depositValue).clamp(0, double.infinity))}'
+                  : 'En efectivo; el resto queda fiado',
+            ),
+          ],
+        ],
+      ],
     );
   }
 }

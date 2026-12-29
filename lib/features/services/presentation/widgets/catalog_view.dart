@@ -76,6 +76,11 @@ class _CatalogViewState extends State<CatalogView> {
   }
 
   Future<void> _edit([ShopService? service]) async {
+    // «Todas las sedes» es solo para mirar, como en Productos (0.18.31)
+    if (BranchRepository.instance.viewAll.value) {
+      AppToast.showWarning(context, 'Para cambiar servicios o precios, elige una sede. «Todas las sedes» es solo para mirar.');
+      return;
+    }
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,

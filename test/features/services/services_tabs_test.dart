@@ -18,6 +18,7 @@ import 'package:stockealo/core/utils/business_clock.dart';
 import 'package:stockealo/features/auth/data/auth_repository.dart';
 import 'package:stockealo/features/auth/models/app_user.dart';
 import 'package:stockealo/features/business/models/business.dart';
+import 'package:stockealo/features/business/data/branch_repository.dart';
 import 'package:stockealo/features/business/data/business_repository.dart';
 import 'package:stockealo/features/pro/data/pro_service.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
@@ -441,6 +442,27 @@ void main() {
       });
     }
   }
+
+  testWidgets('Precios con «Todas las sedes» es solo para mirar', (tester) async {
+    BranchRepository.instance.viewAll.value = true;
+    addTearDown(() => BranchRepository.instance.viewAll.value = false);
+    await open(tester, 1240);
+    await go(tester, 'Precios');
+    expect(find.text('+ Agregar servicio'), findsNothing);
+    await tester.tap(find.text('Lavado completo'));
+    await settle(tester);
+    expect(find.textContaining('Para cambiar servicios o precios, elige una sede'), findsOneWidget);
+    expect(find.text('Editar servicio'), findsNothing);
+    await done(tester);
+    // Con una sede elegida sí se edita
+    BranchRepository.instance.viewAll.value = false;
+    await open(tester, 1240);
+    await go(tester, 'Precios');
+    await tester.tap(find.text('Lavado completo'));
+    await settle(tester);
+    expect(find.text('Editar servicio'), findsOneWidget);
+    await done(tester);
+  });
 
   testWidgets('sin permiso para configurar no se agregan empleados ni se cambia el horario', (tester) async {
     await open(tester, 1240, role: 'EMPLOYEE');

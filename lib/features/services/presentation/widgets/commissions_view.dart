@@ -1,10 +1,10 @@
 import 'dart:math' as math;
 
+import '../../../../core/utils/business_clock.dart';
 import '../../../../core/utils/clock_text.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
-import '../../../../core/design/content_width.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
@@ -17,13 +17,15 @@ import '../../models/service_models.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../sales/presentation/widgets/sale_document.dart';
+import 'order_tag.dart';
+import 'split_view.dart';
 
 /// Periodo para ver lo pendiente
 enum CommissionPeriod {
+  all('Sin pagar'),
   today('Hoy'),
   week('Esta semana'),
-  month('Este mes'),
-  all('Todo lo pendiente');
+  month('Este mes');
 
   final String label;
   const CommissionPeriod(this.label);
@@ -40,12 +42,15 @@ enum CommissionPeriod {
   }
 }
 
-/// Servicios › Comisiones y liquidaciones: lo pendiente de cada persona, pagar
-/// (queda como pagado) y enviar el detalle por WhatsApp. Debajo, los pagos hechos.
+/// Servicios › Comisiones (0.18.31): a quién se le debe y quién está al día; al lado, de
+/// dónde sale cada peso, pagar (queda como pagado), enviar el detalle y los pagos hechos.
 class CommissionsView extends StatefulWidget {
   final Business business;
 
-  const CommissionsView({super.key, required this.business});
+  /// La persona que se abre de una (desde Empleados)
+  final String? initialStaffId;
+
+  const CommissionsView({super.key, required this.business, this.initialStaffId});
 
   @override
   State<CommissionsView> createState() => _CommissionsViewState();
@@ -53,11 +58,23 @@ class CommissionsView extends StatefulWidget {
 
 class _CommissionsViewState extends State<CommissionsView> {
   final _repo = CommissionsRepository.instance;
+
+  /// Avisa al detalle del celular que los datos cambiaron
+  final _changed = ValueNotifier<int>(0);
+
+  /// Qué parte de lo pendiente se ve (y se paga) de la persona elegida
   CommissionPeriod _period = CommissionPeriod.all;
-  List<StaffEarnings> _pending = const [];
+  late String? _selectedId = widget.initialStaffId;
+  Map<String, StaffEarnings> _pending = const {};
   List<StaffPayout> _payouts = const [];
   Map<String, StaffMember> _staff = const {};
+
+  /// Los trabajos de lo pendiente, para mostrar su placa
+  Map<String, WorkOrder> _orders = const {};
   bool _loading = true;
+  bool _paying = false;
+
+  late final ServiceTemplate _t = ServiceTemplate.of(widget.business.serviceType);
 
   @override
   void initState() {
@@ -65,20 +82,40 @@ class _CommissionsViewState extends State<CommissionsView> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _changed.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
-    final (from, to) = _period.range(DateTime.now());
-    final results = await Future.wait([
-      _repo.pending(widget.business.id, from: from, to: to),
-      _repo.payouts(widget.business.id, limit: 20),
-      ServicesRepository.instance.getStaff(widget.business.id, includeInactive: true, where: StaffWhere.all),
-    ]);
+    final services = ServicesRepository.instance;
+    final pending = await _repo.pending(widget.business.id);
+    final payouts = await _repo.payouts(widget.business.id, limit: 500);
+    final staff = await services.getStaff(widget.business.id, includeInactive: true, where: StaffWhere.all);
+    final orders = await services.ordersByIds({
+      for (final e in pending)
+        for (final i in e.items)
+          if (i.workOrderId != null) i.workOrderId!,
+    });
     if (!mounted) return;
     setState(() {
-      _pending = (results[0] as List<StaffEarnings>)..sort((a, b) => b.total.compareTo(a.total));
-      _payouts = results[1] as List<StaffPayout>;
-      _staff = {for (final s in results[2] as List<StaffMember>) s.id: s};
+      _pending = {for (final e in pending) e.staffId: e};
+      _payouts = payouts;
+      _staff = {for (final s in staff) s.id: s};
+      _orders = orders;
       _loading = false;
     });
+    _changed.value++;
+  }
+
+  /// Lo pendiente de una persona en el periodo elegido
+  StaffEarnings _earningsOf(String staffId) {
+    final (from, to) = _period.range(appNow());
+    return StaffEarnings(staffId, [
+      for (final i in _pending[staffId]?.items ?? const <Commission>[])
+        if ((from == null || !i.date.isBefore(from)) && (to == null || i.date.isBefore(to))) i,
+    ]);
   }
 
   String _name(String id) => _staff[id]?.name ?? 'Persona eliminada';
@@ -92,7 +129,8 @@ class _CommissionsViewState extends State<CommissionsView> {
             '${e.tips != 0 ? ' · propinas ${CurrencyFormatter.format(e.tips)}' : ''}'}';
   }
 
-  Future<void> _pay(StaffEarnings e) async {
+  Future<void> _pay(BuildContext context, StaffEarnings e) async {
+    if (_paying) return;
     // Servicios por sede (0.18.13): con «Todas las sedes» se mira; se paga en cada sede
     if (BranchRepository.instance.viewAll.value) {
       AppToast.showWarning(context, 'Para pagar, elige la sede donde se ganó. «Todas las sedes» es solo para mirar.');
@@ -110,28 +148,31 @@ class _CommissionsViewState extends State<CommissionsView> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AppDialog(
-title: '¿Pagar ${CurrencyFormatter.format(bal.balance)} a $name?',
-content: Text(
+        title: '¿Pagar ${CurrencyFormatter.format(bal.balance)} a $name?',
+        content: Text(
           '${_summary(e)}.\n'
           '${bal.rent > 0 ? '${CommissionsRepository.rentLabel(renter!, bal.periods)}: −${CurrencyFormatter.format(bal.rent)}. '
               'Le pagas ${CurrencyFormatter.format(bal.balance)}.\n' : ''}\n'
           'Queda como pagado y ya no aparece pendiente.',
         ),
-actions: [
+        actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Marcar como pagado')),
         ],
-),
+      ),
     );
-    if (ok != true) return;
+    if (ok != true || _paying) return;
+    _paying = true;
     try {
       if (bal.rent > 0) e = await _repo.withChairRent(widget.business.id, e, renter!);
       await _repo.pay(widget.business.id, e, staffName: name);
       if (!mounted) return;
+      await _load();
+      if (!context.mounted) return;
       final staff = _staff[e.staffId];
       // La liquidación como tiquete (0.14.0): cada servicio con su comisión, las
       // propinas y el sello PAGADO. Se comparte como imagen o por WhatsApp.
-      final now = DateTime.now();
+      final now = appNow();
       await TicketViewer.show(
         context,
         business: widget.business,
@@ -163,153 +204,207 @@ actions: [
               ),
       );
     } on StateError catch (err) {
-      if (mounted) AppToast.showWarning(context, err.message);
+      if (mounted) AppToast.showWarning(this.context, err.message);
+      if (mounted) await _load();
+    } finally {
+      _paying = false;
     }
-    await _load();
   }
 
-  Future<void> _detail(StaffEarnings e) async {
-    final staff = _staff[e.staffId];
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (ctx) {
-        final c = ctx.colors;
-        return ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.lg),
-          children: [
-            Text(_name(e.staffId), style: TextStyle(fontSize: AppText.sizeHeading, fontWeight: FontWeight.w700, color: c.ink)),
-            Text('Pendiente: ${CurrencyFormatter.format(e.total)}', style: TextStyle(color: c.inkMuted)),
-            const SizedBox(height: AppSpace.md),
-            for (final item in e.items)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${dayText(item.date)} · ${item.label}'
-                        '${item.kind == Commission.kindService ? ' (${item.pct.toStringAsFixed(item.pct % 1 == 0 ? 0 : 1)} % de ${CurrencyFormatter.format(item.base)})' : ''}',
-                        style: TextStyle(fontSize: AppText.sizeSmall, color: c.ink),
-                      ),
-                    ),
-                    Text(CurrencyFormatter.format(item.amount),
-                        style: TextStyle(color: item.amount < 0 ? c.danger : c.ink, fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
-            const SizedBox(height: AppSpace.lg),
-            if (staff != null)
-              OutlinedButton.icon(
-                onPressed: () => CommissionsRepository.sendDetail(staff: staff, business: widget.business, earnings: e),
-                icon: const Icon(Icons.chat_outlined, size: 18),
-                label: const Text('Enviar detalle por WhatsApp'),
-              ),
-          ],
-        );
-      },
+  void _setPeriod(CommissionPeriod p) {
+    setState(() => _period = p);
+    _changed.value++;
+  }
+
+  void _open(String staffId, bool wide) {
+    setState(() {
+      _selectedId = staffId;
+      _period = CommissionPeriod.all;
+    });
+    if (wide) return;
+    DetailPage.open(
+      context,
+      DetailPage(
+        title: _name(staffId),
+        refresh: _changed,
+        children: (ctx) => _detail(ctx, staffId, page: true),
+        footer: (ctx) => _payButton(ctx, staffId),
+      ),
     );
   }
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    if (_loading) return const Center(child: CircularProgressIndicator());
-    // Con el alquiler de la silla ya descontado (0.18.21); quien debe no resta
-    final balances = {for (final e in _pending) e.staffId: CommissionsRepository.balanceFor(_staff[e.staffId], e)};
-    final total = _pending.fold(0.0, (s, e) => s + math.max(0.0, balances[e.staffId]!.balance));
+  Widget build(BuildContext context) => SplitView(
+        onRefresh: _load,
+        builder: (context, wide) {
+          if (_loading) {
+            return const [Padding(padding: EdgeInsets.all(AppSpace.xl), child: Center(child: CircularProgressIndicator()))];
+          }
+          // Con el alquiler de la silla ya descontado (0.18.21); quien debe no resta
+          final balances = {for (final e in _pending.values) e.staffId: CommissionsRepository.balanceFor(_staff[e.staffId], e)};
+          final total = balances.values.fold(0.0, (s, b) => s + math.max(0.0, b.balance));
+          final due = balances.keys.toList()..sort((a, b) => balances[b]!.balance.compareTo(balances[a]!.balance));
+          final upToDate = [for (final s in _staff.values) if (s.isActive && !balances.containsKey(s.id)) s.id];
+          final everyone = [...due, ...upToDate];
+          if (everyone.isEmpty) {
+            return const [EmptyList('Aún no hay comisiones', detail: 'Cada servicio cobrado suma la comisión de quien lo hizo.')];
+          }
+          final selected = everyone.contains(_selectedId) ? _selectedId! : everyone.first;
+          Widget row(String id) {
+            final b = balances[id];
+            final c = context.colors;
+            final n = _pending[id]?.services ?? 0;
+            final last = _payouts.where((p) => p.staffId == id).firstOrNull;
+            return SplitRow(
+              leading: PersonTag(name: _name(id)),
+              title: _name(id),
+              subtitle: b != null
+                  ? '$n ${n == 1 ? 'servicio' : 'servicios'} sin pagar'
+                  : (last == null ? 'Sin pagos todavía' : 'Último pago: ${dayText(last.paidAt, now: appNow())}'),
+              trailing: b == null
+                  ? null
+                  : Text(b.owes ? 'Te debe ${CurrencyFormatter.format(-b.balance)}' : CurrencyFormatter.format(b.balance),
+                      style: AppText.amount(context, color: b.owes ? c.warning : c.ink)),
+              selected: wide && id == selected,
+              onTap: () => _open(id, wide),
+            );
+          }
 
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ContentListView(
-          padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.xs, AppSpace.lg, AppSpace.xxl),
-          children: [
-            Text('Cada servicio cobrado suma la comisión de quien lo hizo. Paga al final del día, la semana o el mes.',
-                style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-            const SizedBox(height: AppSpace.md),
-            Wrap(
-              spacing: AppSpace.sm,
-              runSpacing: AppSpace.sm,
-              children: [
-                for (final p in CommissionPeriod.values)
-                  ChoiceChip(
-                    label: Text(p.label),
-                    selected: _period == p,
-                    onSelected: (_) {
-                      setState(() => _period = p);
-                      _load();
-                    },
-                  ),
-              ],
+          return [
+            SplitView.columns(
+              wide: wide,
+              list: ListCard(
+                children: [
+                  if (due.isNotEmpty) GroupTitle('Por pagar', CurrencyFormatter.format(total)),
+                  for (final id in due) row(id),
+                  if (upToDate.isNotEmpty) GroupTitle('Al día', '${upToDate.length}'),
+                  for (final id in upToDate) row(id),
+                ],
+              ),
+              detail: () => _detail(context, selected),
             ),
-            const SizedBox(height: AppSpace.md),
-            if (_pending.isEmpty)
-              AppCard(child: Text('No hay nada pendiente por pagar en este periodo.', style: TextStyle(color: c.inkMuted)))
-            else ...[
-              Text('Pendiente: ${CurrencyFormatter.format(total)}',
-                  style: TextStyle(fontSize: AppText.sizeBodyLarge, fontWeight: FontWeight.w700, color: c.ink)),
-              const SizedBox(height: AppSpace.sm),
-              for (final e in _pending) ...[
-                if (balances[e.staffId]! case final bal)
-                AppCard(
-                  onTap: () => _detail(e),
-                  padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.sm, AppSpace.md),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(_name(e.staffId), style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
-                            Text(_summary(e), style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
-                            // Alquiler de la silla (0.18.21): se ve antes de pagar
-                            if (bal.rent > 0)
-                              Text(
-                                '${CommissionsRepository.rentLabel(_staff[e.staffId]!, bal.periods)} −${CurrencyFormatter.format(bal.rent)}',
-                                style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted),
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (bal.owes)
-                        Text('Te debe ${CurrencyFormatter.format(-bal.balance)}',
-                            style: TextStyle(fontWeight: FontWeight.w700, color: c.warning))
-                      else ...[
-                        Text(CurrencyFormatter.format(bal.balance), style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
-                        const SizedBox(width: AppSpace.sm),
-                        FilledButton(onPressed: bal.balance <= 0 ? null : () => _pay(e), child: const Text('Pagar')),
+          ];
+        },
+      );
+
+  /// «Pagar $32.000»; null si no hay nada que pagarle
+  Widget? _payButton(BuildContext context, String staffId) {
+    final e = _earningsOf(staffId);
+    final balance = CommissionsRepository.balanceFor(_staff[staffId], e).balance;
+    if (e.items.isEmpty || balance <= 0) return null;
+    return FilledButton(onPressed: () => _pay(context, e), child: Text('Pagar ${CurrencyFormatter.format(balance)}'));
+  }
+
+  static String _pct(double v) => v.toStringAsFixed(v % 1 == 0 ? 0 : 1);
+
+  List<Widget> _detail(BuildContext context, String staffId, {bool page = false}) {
+    final c = context.colors;
+    final staff = _staff[staffId];
+    final e = _earningsOf(staffId);
+    final b = CommissionsRepository.balanceFor(staff, e);
+    final first = _name(staffId).split(' ').first;
+    final payouts = _payouts.where((p) => p.staffId == staffId).take(12).toList();
+    final pay = page ? null : _payButton(context, staffId);
+    final dates = [...e.items]..sort((a, b) => b.date.compareTo(a.date));
+
+    Widget line(Widget? leading, String title, String detail, double amount) => Column(
+          children: [
+            Divider(height: 1, color: c.line),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
+              child: Row(
+                children: [
+                  if (leading != null) ...[leading, const SizedBox(width: AppSpace.md)],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: AppText.body(context, weight: FontWeight.w600)),
+                        Text(detail, style: AppText.small(context)),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: AppSpace.sm),
-              ],
+                  const SizedBox(width: AppSpace.sm),
+                  Text(CurrencyFormatter.format(amount), style: AppText.amount(context, color: amount < 0 ? c.danger : c.ink)),
+                ],
+              ),
+            ),
+          ],
+        );
+
+    return [
+      AppCard(
+        padding: const EdgeInsets.all(AppSpace.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(b.owes ? '$first te debe' : 'Le debes a $first', style: AppText.body(context, color: c.inkMuted)),
+            Text(CurrencyFormatter.format(b.balance.abs()), style: AppText.display(context, color: b.owes ? c.warning : c.ink)),
+            if (e.items.isNotEmpty) Text(_summary(e), style: AppText.small(context)),
+            // Alquiler de la silla (0.18.21): se ve antes de pagar
+            if (b.rent > 0)
+              Text('${CommissionsRepository.rentLabel(staff!, b.periods)} −${CurrencyFormatter.format(b.rent)}', style: AppText.small(context)),
+            if (e.items.isNotEmpty) ...[
+              const SizedBox(height: AppSpace.md),
+              Wrap(
+                spacing: AppSpace.sm,
+                runSpacing: AppSpace.sm,
+                children: [
+                  if (pay != null) pay,
+                  if (staff != null)
+                    OutlinedButton.icon(
+                      onPressed: () => CommissionsRepository.sendDetail(staff: staff, business: widget.business, earnings: e),
+                      icon: const Icon(Icons.chat_outlined, size: 18),
+                      label: const Text('Enviar detalle'),
+                    ),
+                ],
+              ),
             ],
-            if (_payouts.isNotEmpty) ...[
-              const SizedBox(height: AppSpace.lg),
-              Text('Pagos hechos', style: TextStyle(fontSize: AppText.sizeBodyLarge, fontWeight: FontWeight.w700, color: c.ink)),
-              const SizedBox(height: AppSpace.sm),
-              for (final p in _payouts)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${dayText(p.paidAt)} · ${_name(p.staffId)}',
-                          style: TextStyle(color: c.ink),
-                        ),
-                      ),
-                      Text(CurrencyFormatter.format(p.total), style: TextStyle(color: c.ink, fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                ),
-            ],
+            const SizedBox(height: AppSpace.lg),
+            ChoicePills<CommissionPeriod>(
+              options: {for (final p in CommissionPeriod.values) p: p.label},
+              value: _period,
+              onChanged: _setPeriod,
+            ),
+            const SizedBox(height: AppSpace.lg),
+            if (dates.isEmpty)
+              Text(_period == CommissionPeriod.all ? 'Está al día.' : 'No hay nada sin pagar en esos días.',
+                  style: AppText.body(context, color: c.inkMuted)),
+            for (final i in dates)
+              line(
+                (_orders[i.workOrderId]?.plate ?? '').isEmpty ? null : OrderTag(order: _orders[i.workOrderId]!, template: _t),
+                i.label,
+                [
+                  whenText(i.date, now: appNow()),
+                  if (i.kind == Commission.kindService) '${_pct(i.pct)} % de ${CurrencyFormatter.format(i.base)}',
+                ].join(' · '),
+                i.amount,
+              ),
           ],
         ),
-    );
+      ),
+      if (payouts.isNotEmpty) ...[
+        const SizedBox(height: AppSpace.md),
+        AppCard(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl, vertical: AppSpace.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Pagos hechos', style: AppText.title(context)),
+              for (final p in payouts)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpace.md),
+                  child: Row(
+                    children: [
+                      Expanded(child: Text(dayText(p.paidAt, now: appNow()), style: AppText.body(context))),
+                      Text(CurrencyFormatter.format(p.total), style: AppText.amount(context)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ];
   }
 }

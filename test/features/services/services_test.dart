@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:stockealo/core/database/app_database.dart';
@@ -17,6 +18,21 @@ import 'package:stockealo/features/services/data/order_whatsapp.dart';
 import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
 import 'package:stockealo/features/services/presentation/screens/services_tab.dart';
+
+/// Las siete pestañas se deslizan: primero se trae a la vista
+Future<void> openTab(WidgetTester tester, String label) async {
+  await tester.ensureVisible(find.text(label));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label));
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// Cierra Recibir: «Cerrar» al lado de la lista, o atrás en el celular
+Future<void> closeForm(WidgetTester tester) async {
+  final close = find.text('Cerrar');
+  close.evaluate().isEmpty ? await tester.pageBack() : await tester.tap(close);
+  await tester.pumpAndSettle();
+}
 
 void main() {
   sqfliteFfiInit();
@@ -44,6 +60,7 @@ void main() {
   }
 
   setUpAll(() async {
+    await initializeDateFormatting('es_CO');
     dbDir = await Directory.systemTemp.createTemp('stockealo_services_');
     await databaseFactory.setDatabasesPath(dbDir.path);
   });
@@ -224,12 +241,9 @@ void main() {
           await tester.tap(find.text('+ Recibir ${t.unit.toLowerCase()}'));
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull, reason: 'recibir de ${t.code}');
-          await tester.tapAt(const Offset(5, 5));
-          await tester.pumpAndSettle();
+          await closeForm(tester);
 
-          await tester.tap(find.text('Más'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Catálogo y precios'));
+          await openTab(tester, 'Precios');
           await settle(tester, find.text((await tester.runAsync(() => repo.getServices(businessId)))!.first.name));
           expect(tester.takeException(), isNull, reason: 'catálogo de ${t.code}');
         });
@@ -273,13 +287,16 @@ void main() {
         });
       }
 
-      // Tablero (0.14.0): cada servicio con su propia tarjeta, cada una con su vehículo
-      expect(find.text('ABC12D'), findsNWidgets(2));
+      // Hoy (0.18.31): en el computador el detalle está al lado; en el celular se toca la fila
+      if (width < 860) {
+        await tester.tap(find.text('ABC12D'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('ABC12D'), findsNWidgets(width < 860 ? 1 : 2));
       expect(find.text('Lavado completo'), findsOneWidget);
       expect(find.text('Polichado'), findsOneWidget);
       expect(find.text('Empezar'), findsNWidgets(2));
       expect(find.textContaining('Marca quién vino hoy'), findsOneWidget);
-      expect(find.text('Juan · Sin marcar'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // Recibir: los precios cambian según el tipo de vehículo
@@ -288,32 +305,39 @@ void main() {
       await settle(tester, find.text('Tipo de vehículo'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Carro'));
-      await settle(tester, find.text('Lavado completo · \$30.000'));
-      expect(find.text('Lavado completo · \$30.000'), findsOneWidget);
+      await settle(tester, find.text('\$30.000'));
+      expect(find.text('\$30.000'), findsOneWidget);
       expect(find.textContaining('Lavado de casco'), findsNothing, reason: 'el casco es solo para motos');
       expect(tester.takeException(), isNull);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
+      await closeForm(tester);
 
-      await tester.tap(find.text('Equipo'));
+      await openTab(tester, 'Empleados');
       await settle(tester, find.text('Juan Gómez'));
-      expect(find.text('Llegó'), findsOneWidget);
-      expect(find.text('No vino'), findsOneWidget);
+      // Un toque dice que vino; lo demás está en su detalle (0.18.31)
+      expect(find.text('No ha llegado'), findsNWidgets(width < 860 ? 1 : 2));
+      expect(find.byType(Switch), findsWidgets);
+      expect(find.text('No vino'), width < 860 ? findsNothing : findsOneWidget);
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.text('Más'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Historial'));
+      await openTab(tester, 'Historial');
+      await settle(tester, find.text('Nada terminado en estos días'));
+      expect(find.textContaining('ABC12D'), findsNothing, reason: 'sigue en Hoy');
+      await tester.enterText(find.byType(TextField), 'abc');
+      await tester.pump(const Duration(milliseconds: 250));
       await settle(tester, find.textContaining('ABC12D'));
-      expect(find.textContaining('ABC12D'), findsOneWidget);
+      expect(find.textContaining('ABC12D'), findsNWidgets(width < 860 ? 1 : 2), reason: 'al buscar sale todo');
       expect(tester.takeException(), isNull);
 
-      await tester.tap(find.text('Más: Historial'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Catálogo y precios'));
+      await openTab(tester, 'Precios');
       await settle(tester, find.textContaining('Camioneta'));
-      expect(find.text('Moto \$15.000 · Carro \$30.000 · Camioneta \$35.000'), findsOneWidget);
-      expect(find.text('Moto \$5.000'), findsOneWidget, reason: 'lavado de casco');
+      if (width < 860) {
+        expect(find.textContaining('Moto \$15.000 · Carro \$30.000 · Camioneta \$35.000'), findsOneWidget);
+        expect(find.textContaining('Moto \$5.000\n'), findsOneWidget, reason: 'lavado de casco');
+      } else {
+        expect(find.text('Comisión'), findsOneWidget);
+        expect(find.text('\$35.000'), findsOneWidget);
+        expect(find.text('No aplica'), findsNWidgets(3), reason: 'casco (2) y aspirado (1)');
+      }
       expect(tester.takeException(), isNull);
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
     });

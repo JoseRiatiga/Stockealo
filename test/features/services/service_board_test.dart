@@ -494,12 +494,18 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await tester.pumpWidget(MaterialApp(theme: AppTheme.lightTheme, home: Scaffold(body: CommissionsView(business: business))));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
-    await tester.pump();
+    for (var i = 0; i < 40 && find.textContaining('Te debe').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    expect(find.textContaining('Te debe'), findsOneWidget, reason: 'en la lista');
+    await tester.tap(find.textContaining('Te debe'));
+    await tester.pumpAndSettle();
     expect(find.textContaining('le toca'), findsOneWidget);
     expect(find.textContaining('Alquiler de la semana −'), findsOneWidget);
-    expect(find.textContaining('Te debe \$90.000'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Pagar'), findsNothing);
+    expect(find.text('Juan te debe'), findsOneWidget);
+    expect(find.text('\$90.000'), findsWidgets);
+    expect(find.textContaining('Pagar'), findsNothing);
   });
 
   test('historial en vivo por placa, nombre o teléfono', () async {
@@ -511,7 +517,13 @@ void main() {
     expect((await repo.searchHistory(businessId, 'carl')).length, 1);
     expect((await repo.searchHistory(businessId, '3001112')).length, 1);
     expect(await repo.searchHistory(businessId, 'nadie'), isEmpty);
-    expect((await repo.lastVisit(businessId, 'XYZ98K'))?.customerName, 'Carlos Gómez');
+    // Para llenar los datos solo sirve la placa, el nombre o el teléfono completo (0.18.31)
+    expect((await repo.exactVisits(businessId, plate: 'xyz 98k')).single.customerName, 'Carlos Gómez');
+    expect(await repo.exactVisits(businessId, plate: 'XYZ98'), isEmpty);
+    expect(await repo.exactVisits(businessId, name: 'carlos'), isEmpty);
+    expect((await repo.exactVisits(businessId, name: ' carlos  GÓMEZ ')).length, 1);
+    expect((await repo.exactVisits(businessId, phone: '300 111 2233')).length, 1);
+    expect(await repo.exactVisits(businessId, phone: '3001112'), isEmpty);
   });
 
   test('horarios: el propio reemplaza al del negocio y fuera de turno solo se avisa', () async {

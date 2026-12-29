@@ -79,7 +79,7 @@ class AppPlace {
       label: 'Servicios',
       icon: Icons.view_kanban_outlined,
       group: groupDay,
-      subtitle: 'Tablero, agenda y equipo',
+      subtitle: 'Hoy, agenda y empleados',
       needsServices: true,
     ),
     AppPlace(id: productos, label: 'Productos', icon: Icons.inventory_2_outlined, group: groupInventory, subtitle: 'Catálogo, precios, tallas y colores'),

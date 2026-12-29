@@ -2,7 +2,9 @@ import '../../../../core/utils/business_clock.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
+import '../../../../core/design/content_width.dart';
 import '../../../../core/design/primary_action_button.dart';
+import '../../../../core/permissions/permissions.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
@@ -14,28 +16,35 @@ import '../../models/phase_messages.dart';
 import '../../models/service_models.dart';
 import '../../../sales/data/sales_repository.dart';
 import 'service_receipt.dart';
-import 'checkout_sheet.dart';
-import 'receive_sheet.dart';
+import 'checkout_form.dart';
+import 'order_tag.dart';
+import 'receive_form.dart';
 import 'service_picker_sheet.dart';
 import 'services_actions.dart';
+import 'split_view.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../sales/presentation/widgets/sale_document.dart';
 import '../../models/order_extra.dart';
+import '../../models/work_schedule.dart';
 
-/// Servicios › Tablero: los trabajos del día por columna, cada servicio con su
-/// estado y quién lo hace. Aplica las reglas de [ServiceBoard].
+/// Servicios › Hoy (0.18.31): la lista de lo que hay en el local, en tres grupos (por
+/// cobrar, en proceso y en espera), y el detalle del que se elige: al lado en el
+/// computador, ahí mismo en el celular. Aplica las reglas de [ServiceBoard].
 class ServiceBoardView extends StatefulWidget {
   final Business business;
   final ServiceTemplate template;
   final VoidCallback? onOpenAttendance;
 
   /// Rediseño 0.18.15: el botón principal («+ Recibir cliente») está en la pestaña
-  /// Servicios y llega por aquí. Sin esto, el tablero muestra su propio botón.
+  /// Servicios y llega por aquí. Sin esto, Hoy muestra su propio botón.
   final ServicesActions? actions;
 
+  /// Recibir o Cobrar se abrió (o se cerró) al lado de la lista
+  final ValueChanged<bool>? onFormOpen;
+
   const ServiceBoardView(
-      {super.key, required this.business, required this.template, this.onOpenAttendance, this.actions});
+      {super.key, required this.business, required this.template, this.onOpenAttendance, this.actions, this.onFormOpen});
 
   @override
   State<ServiceBoardView> createState() => _ServiceBoardViewState();
@@ -46,6 +55,34 @@ class _ServiceBoardViewState extends State<ServiceBoardView> {
   ServiceBoard? _board;
   bool _busy = false;
 
+  /// El trabajo elegido: abierto en la lista (celular) o en el detalle (computador)
+  String? _selectedId;
+
+  /// Computador: la lista a la izquierda y el detalle a la derecha
+  bool _wide = false;
+
+  /// Recibir o Cobrar abiertos al lado de la lista; null = se ve el detalle
+  bool _receiving = false;
+  WorkOrder? _charging;
+  bool _formBusy = false;
+
+  /// El servicio del cobro abierto ya quedó cobrado (puede faltar un producto)
+  bool _paid = false;
+
+  final _receiveKey = GlobalKey<ReceiveFormState>();
+
+  bool get _formOpen => _receiving || _charging != null;
+
+  void _setForm({bool receiving = false, WorkOrder? charging}) {
+    setState(() {
+      _receiving = receiving;
+      _charging = charging;
+      _formBusy = false;
+      _paid = false;
+    });
+    widget.onFormOpen?.call(_formOpen);
+  }
+
   ServiceTemplate get _t => widget.template;
 
   @override
@@ -53,7 +90,7 @@ class _ServiceBoardViewState extends State<ServiceBoardView> {
     super.initState();
     widget.actions?.addListener(_onAction);
     _load();
-    // «Llegó sin cita» desde la Agenda: el tablero se abre y recibe de una
+    // Una acción pedida justo antes de abrir Hoy no se pierde
     WidgetsBinding.instance.addPostFrameCallback((_) => _onAction());
   }
 
@@ -133,7 +170,7 @@ actions: [
         if (PhaseMessages.of(widget.business.serviceMessages, _t).phases[p]!.enabled) p,
     ];
     if (enabled.isEmpty) {
-      AppToast.showWarning(context, 'Todos los mensajes están apagados. Enciéndelos en Servicios › Más › Mensajes.');
+      AppToast.showWarning(context, 'Todos los mensajes están apagados. Enciéndelos en Servicios › Mensajes.');
       return;
     }
     final phase = await showModalBottomSheet<MessagePhase>(
@@ -158,11 +195,17 @@ actions: [
   }
 
   Future<void> _receive() async {
-    final saved = await ReceiveSheet.show(context, business: widget.business, template: _t);
-    if (saved != null) {
-      await _load();
-      await _showOrderTicket(saved);
-    }
+    if (_wide) return _setForm(receiving: true);
+    await _received(await ReceiveForm.open(context, business: widget.business, template: _t));
+  }
+
+  Future<void> _received(ReceiveResult? result) async {
+    if (!mounted) return;
+    if (_formOpen) _setForm();
+    if (result == null) return;
+    setState(() => _selectedId = result.order.id);
+    await _load();
+    if (result.created) await _showOrderTicket(result.order);
   }
 
   /// La orden de servicio como tiquete (0.14.0): número, placa o cliente, servicios y
@@ -338,7 +381,7 @@ actions: [
       context: context,
       builder: (ctx) => AppDialog(
 title: '¿Cancelar ${order.title}?',
-content: const Text('Sale del tablero sin cobrar nada.'),
+content: const Text('Sale de Hoy sin cobrar nada.'),
 actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Volver')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Cancelar trabajo')),
@@ -356,22 +399,21 @@ actions: [
       return;
     }
     if (!mounted) return;
-    final paid = await CheckoutSheet.show(
-      context,
-      order: order,
-      business: widget.business,
-      staffNames: {for (final s in _board?.staff ?? const <StaffMember>[]) s.id: s.name},
-    );
-    if (paid) {
-      await _load();
-      // Sale el recibo; desde ahí se le escribe al cliente (0.18.29)
-      final delivered = await _repo.getOrder(order.id);
-      final sale = delivered == null || delivered.saleIds.isEmpty ? null : await SalesRepository.instance.getSaleById(delivered.saleIds.first);
-      final receipt = sale == null ? null : await ServiceReceipt.of(sale);
-      if (!mounted) return;
-      if (receipt == null) return AppToast.showSuccess(context, 'Cobrado. ${order.title} se entregó.');
-      await receipt.show(context, justPaid: true);
-    }
+    setState(() => _selectedId = order.id);
+    if (_wide) return _setForm(charging: order);
+    final paid = await CheckoutForm.open(context, order: order, business: widget.business, staffNames: _staffNames);
+    if (paid) await _charged(order);
+  }
+
+  /// Quedó cobrado: sale el recibo; desde ahí se le escribe al cliente (0.18.29)
+  Future<void> _charged(WorkOrder order) async {
+    await _load();
+    final delivered = await _repo.getOrder(order.id);
+    final sale = delivered == null || delivered.saleIds.isEmpty ? null : await SalesRepository.instance.getSaleById(delivered.saleIds.first);
+    final receipt = sale == null ? null : await ServiceReceipt.of(sale);
+    if (!mounted) return;
+    if (receipt == null) return AppToast.showSuccess(context, 'Cobrado. ${order.title} se entregó.');
+    await receipt.show(context, justPaid: true);
   }
 
   /// Elegir quién hace el servicio: solo quienes vinieron, están libres y lo hacen
@@ -389,7 +431,7 @@ actions: [
 title: 'Nadie libre para este servicio',
 content: Text(
             reasons.isEmpty
-                ? 'Agrega a los empleados en Servicios › Equipo.'
+                ? 'Agrega a los empleados en Servicios › Empleados.'
                 : '${line.name} queda en cola y se le sugiere a quien se libere primero.\n\n${reasons.join('\n')}',
           ),
 actions: [
@@ -399,7 +441,7 @@ actions: [
                   Navigator.pop(ctx);
                   widget.onOpenAttendance!();
                 },
-                child: const Text('Ir a Equipo'),
+                child: const Text('Ir a Empleados'),
               ),
             FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Entendido')),
           ],
@@ -448,210 +490,491 @@ actions: [
 
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
-    final board = _board;
-    if (board == null) return const Center(child: CircularProgressIndicator());
-
-    final open = board.orders.where((o) => o.isOpen).toList();
-    final deliveredToday = board.orders.where((o) => o.status == WorkOrder.delivered).length;
-    final noneMarked = board.staff.isNotEmpty && board.attendance.isEmpty;
-
-    // 0.14.0: el tablero es de SERVICIOS, no de vehículos. Cada servicio tiene su
-    // tarjeta y avanza solo; el vehículo completo aparece al final, para cobrar.
-    final pending = [
-      for (final o in open)
-        if (o.status != WorkOrder.ready)
-          for (var i = 0; i < o.lines.length; i++)
-            if (o.lines[i].isPending) (o, i),
-    ];
-    final working = [
-      for (final o in open)
-        for (var i = 0; i < o.lines.length; i++)
-          if (o.lines[i].isInProgress) (o, i),
-    ];
-    final ready = open.where((o) => o.status == WorkOrder.ready).toList();
-    // Servicios terminados de un vehículo que todavía tiene otros por hacer
-    final doneWaiting = [
-      for (final o in open)
-        if (o.status != WorkOrder.ready)
-          for (var i = 0; i < o.lines.length; i++)
-            if (o.lines[i].isDone) (o, i),
-    ];
-
-    final columns = <(String, int, List<Widget>)>[
-      (_t.waitingLabel, pending.length, [for (final (o, i) in pending) _serviceCard(board, o, i)]),
-      (_t.inProgress, working.length, [for (final (o, i) in working) _serviceCard(board, o, i)]),
-      (
-        'Por cobrar',
-        ready.length,
-        [
-          for (final o in ready) _orderCard(board, o),
-          for (final (o, i) in doneWaiting) _serviceCard(board, o, i),
-        ],
-      ),
-    ];
-
-    return Stack(
-      children: [
-        RefreshIndicator(
-          onRefresh: _load,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 900;
-              return ListView(
-                padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.xs, AppSpace.lg, 120),
-                children: [
-                  _staffStrip(board),
-                  if (noneMarked) ...[
-                    const SizedBox(height: AppSpace.sm),
-                    AppCard(
-                      color: c.warningSoft,
-                      onTap: widget.onOpenAttendance,
-                      child: Row(
-                        children: [
-                          Icon(Icons.how_to_reg_outlined, color: c.warning),
-                          const SizedBox(width: AppSpace.md),
-                          Expanded(
-                            child: Text('Marca quién vino hoy en Equipo: sin eso nadie puede empezar servicios.',
-                                style: TextStyle(color: c.ink)),
-                          ),
-                          Icon(Icons.chevron_right_outlined, color: c.inkFaint),
-                        ],
-                      ),
-                    ),
-                  ],
-                  if (board.queueBlocked) ...[
-                    const SizedBox(height: AppSpace.sm),
-                    AppCard(
-                      color: c.infoSoft,
-                      child: Text(
-                        '${board.queue.length} ${board.queue.length == 1 ? 'servicio espera' : 'servicios esperan'} en cola: '
-                        'se le sugieren a quien se libere primero.',
-                        style: TextStyle(color: c.ink),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: AppSpace.md),
-                  if (open.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: AppSpace.xxl),
-                      child: Column(
-                        children: [
-                          Icon(Icons.view_kanban_outlined, size: 48, color: c.inkFaint),
-                          const SizedBox(height: AppSpace.md),
-                          Text('No hay ${_t.unitPlural.toLowerCase()} en el tablero',
-                              style: TextStyle(color: c.ink, fontWeight: FontWeight.w600, fontSize: AppText.sizeBodyLarge)),
-                          const SizedBox(height: AppSpace.xs),
-                          Text('Toca «Recibir» cuando llegue un cliente.', style: TextStyle(color: c.inkMuted)),
-                          if (deliveredToday > 0) ...[
-                            const SizedBox(height: AppSpace.sm),
-                            Text('Hoy se entregaron $deliveredToday.', style: TextStyle(color: c.inkMuted)),
-                          ],
-                        ],
-                      ),
-                    )
-                  else if (wide)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final (title, count, cards) in columns)
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: AppSpace.xs),
-                              child: _column(title, count, cards),
-                            ),
-                          ),
-                      ],
-                    )
-                  else
-                    for (final (title, count, cards) in columns)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: AppSpace.md),
-                        child: _column(title, count, cards),
-                      ),
-                  if (open.isNotEmpty && deliveredToday > 0)
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppSpace.sm),
-                      child: Text('Hoy se entregaron $deliveredToday. Míralos en Historial.',
-                          style: TextStyle(color: c.inkMuted, fontSize: AppText.sizeSmall)),
-                    ),
-                ],
-              );
-            },
-          ),
-        ),
-        if (widget.actions == null)
-          Positioned(
-            left: AppSpace.lg,
-            bottom: MediaQuery.of(context).padding.bottom + AppSpace.lg,
-            child: PrimaryActionButton(label: 'Recibir', onPressed: _busy ? null : _receive),
-          ),
-      ],
+    return LayoutBuilder(
+      builder: (context, box) {
+        _wide = box.maxWidth >= SplitView.wideFrom;
+        final board = _board;
+        // Recibir se abre sin esperar la lista
+        if (board == null && !_receiving) return const Center(child: CircularProgressIndicator());
+        return Stack(
+          children: [
+            RefreshIndicator(
+              onRefresh: _load,
+              child: ContentListView(
+                maxWidth: SplitView.maxWidth,
+                padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.lg, AppSpace.lg, 120),
+                children: board == null ? [_form()] : _content(board),
+              ),
+            ),
+            if (widget.actions == null && !_formOpen)
+              Positioned(
+                left: AppSpace.lg,
+                bottom: MediaQuery.of(context).padding.bottom + AppSpace.lg,
+                child: PrimaryActionButton(label: 'Recibir', onPressed: _busy ? null : _receive),
+              ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _staffStrip(ServiceBoard board) {
+  /// Recibir o Cobrar, al lado de la lista
+  Widget _form() {
+    final order = _charging;
+    if (order == null) {
+      return ReceiveForm(
+        key: _receiveKey,
+        business: widget.business,
+        template: _t,
+        embedded: true,
+        onDone: _received,
+      );
+    }
+    return CheckoutForm(
+      key: ValueKey('form-charge-${order.id}'),
+      order: order,
+      business: widget.business,
+      staffNames: _staffNames,
+      embedded: true,
+      onBusy: (busy) => setState(() => _formBusy = busy),
+      onCharged: () => _paid = true,
+      onDone: () {
+        final paid = _paid;
+        _setForm();
+        if (paid) _charged(order);
+      },
+    );
+  }
+
+  List<Widget> _content(ServiceBoard board) {
+    final open = board.orders.where((o) => o.isOpen).toList()..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final ready = [for (final o in open) if (o.status == WorkOrder.ready) o];
+    final working = [for (final o in open) if (o.status == WorkOrder.inProgress) o];
+    final waiting = [for (final o in open) if (o.status != WorkOrder.ready && o.status != WorkOrder.inProgress) o];
+    final starts = board.nextStarts;
+    final deliveredToday = board.orders.where((o) => o.status == WorkOrder.delivered).length;
+
+    final list = ListCard(
+          children: [
+            for (final (title, value, orders) in [
+              (_t.feminine ? 'Listas para cobrar' : 'Listos para cobrar', CurrencyFormatter.format(ready.fold(0.0, (t, o) => t + o.subtotal)), ready),
+              (_t.inProgress, '${working.length}', working),
+              (_t.waitingLabel, '${waiting.length}', waiting),
+            ])
+              if (orders.isNotEmpty) ...[
+                GroupTitle(title, value),
+                for (final o in orders) _row(board, o, starts),
+              ],
+          ],
+    );
+    final empty = EmptyList('No hay ${_t.unitPlural.toLowerCase()} por ahora', detail: 'Toca «Recibir» cuando llegue un cliente.');
+    final left = open.isEmpty ? empty : list;
+    final selected = open.where((o) => o.id == _selectedId).firstOrNull;
+
+    return [
+      ..._notices(board),
+      if (!_wide || (open.isEmpty && !_formOpen))
+        _formOpen ? _form() : left
+      else
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Mientras se guarda un cobro no se cambia de trabajo
+            SizedBox(width: 400, child: IgnorePointer(ignoring: _formBusy, child: left)),
+            const SizedBox(width: AppSpace.lg),
+            Expanded(
+              child: _formOpen
+                  ? _form()
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (open.isNotEmpty) _panel(board, selected ?? _first(ready, working, waiting)),
+                        for (final s in starts.where((s) => s.ref.order.id != (selected ?? _first(ready, working, waiting)).id).take(3))
+                          Padding(padding: const EdgeInsets.only(top: AppSpace.md), child: _freeCard(s)),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      if (deliveredToday > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: AppSpace.md),
+          child: Text('Hoy se entregaron $deliveredToday. Míralos en Historial.', style: AppText.small(context)),
+        ),
+    ];
+  }
+
+  WorkOrder _first(List<WorkOrder> ready, List<WorkOrder> working, List<WorkOrder> waiting) =>
+      [...ready, ...working, ...waiting].first;
+
+  /// Sin empleados o sin asistencia nadie puede empezar: se dice y lleva a Empleados
+  List<Widget> _notices(ServiceBoard board) {
     final c = context.colors;
-    final people = board.staff.where((s) => s.isActive).toList();
-    if (people.isEmpty) {
-      // Se puede tocar (0.18.14): lleva a Empleados
-      return AppCard(
+    final text = !board.staff.any((s) => s.isActive)
+        ? 'Aún no hay empleados. Toca aquí para agregarlos.'
+        : board.attendance.isEmpty
+            ? 'Marca quién vino hoy en Empleados: sin eso nadie puede empezar servicios.'
+            : null;
+    if (text == null) return const [];
+    return [
+      AppCard(
         color: c.warningSoft,
         onTap: widget.onOpenAttendance,
         child: Row(
           children: [
-            Expanded(child: Text('Aún no hay empleados. Toca aquí para agregarlos en Equipo.', style: TextStyle(color: c.ink))),
-            if (widget.onOpenAttendance != null) Icon(Icons.chevron_right_outlined, color: c.inkMuted),
+            Icon(Icons.how_to_reg_outlined, color: c.warning),
+            const SizedBox(width: AppSpace.md),
+            Expanded(child: Text(text, style: AppText.body(context))),
+            if (widget.onOpenAttendance != null) Icon(Icons.chevron_right_outlined, color: c.inkFaint),
           ],
         ),
-      );
-    }
-    return Wrap(
-      spacing: AppSpace.sm,
-      runSpacing: AppSpace.sm,
+      ),
+      const SizedBox(height: AppSpace.md),
+    ];
+  }
+
+  /// Un trabajo en la lista: cómo se reconoce, de quién es, qué se le hace y cuánto falta
+  Widget _row(ServiceBoard board, WorkOrder o, List<({StaffMember staff, LineRef ref})> starts) {
+    final c = context.colors;
+    final on = o.id == _selectedId;
+    final expanded = !_wide && on;
+    final name = (o.customerName ?? '').trim();
+    final pills = _extraPills(o);
+    final (value, color) = _progress(board, o, starts);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final s in people)
-          Builder(builder: (context) {
-            final state = board.stateOf(s.id);
-            final (fg, bg) = switch (state) {
-              StaffState.available => (c.success, c.successSoft),
-              StaffState.busy => (c.info, c.infoSoft),
-              StaffState.paused => (c.warning, c.warningSoft),
-              _ => (c.inkMuted, c.surfaceMuted),
-            };
-            final active = board.activeLinesOf(s.id);
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(AppRadius.pill)),
-              child: Text(
-                '${s.name.split(' ').first} · ${active.isNotEmpty && state == StaffState.available ? 'Con ${active.length}' : state.label}'
-                '${active.isEmpty ? '' : ' (${{for (final r in active) r.order.title}.join(', ')})'}'
-                '${board.outOfShift(s.id, appNow()) ? ' · fuera de turno' : ''}',
-                style: TextStyle(fontSize: AppText.sizeSmall, fontWeight: FontWeight.w600, color: fg),
+        Material(
+          color: on ? (_wide ? c.accent.withValues(alpha: 0.1) : c.infoSoft) : c.surface,
+          child: Semantics(
+            button: true,
+            selected: on,
+            child: InkWell(
+              onTap: () => _tap(o),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg, vertical: AppSpace.md),
+                child: Row(
+                  children: [
+                    OrderTag(order: o, template: _t),
+                    const SizedBox(width: AppSpace.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(name.isEmpty ? ((o.plate ?? '').isEmpty ? o.title : 'Sin nombre') : name,
+                              maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.body(context, weight: FontWeight.w600)),
+                          Text(o.servicesText,
+                              maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.small(context)),
+                          if (pills.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: AppSpace.xs),
+                              child: Wrap(spacing: AppSpace.xs, runSpacing: AppSpace.xs, children: pills),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppSpace.sm),
+                    Text(value, style: AppText.body(context, weight: FontWeight.w700, color: color)),
+                  ],
+                ),
               ),
-            );
-          }),
+            ),
+          ),
+        ),
+        if (expanded)
+          Container(
+            color: c.infoSoft,
+            padding: const EdgeInsets.fromLTRB(AppSpace.lg, 0, AppSpace.lg, AppSpace.lg),
+            child: _detail(board, o),
+          ),
+        Divider(height: 1, color: c.line),
       ],
     );
   }
 
-  Widget _column(String title, int count, List<Widget> cards) {
+  /// En el computador, tocar uno que está listo abre el cobro de una
+  Future<void> _tap(WorkOrder o) async {
+    if (_paid) return AppToast.showWarning(context, 'Primero termina el cobro que está abierto.');
+    if (_receiving && (_receiveKey.currentState?.hasContent ?? false)) {
+      final leave = await AppDialog.confirm(
+        context: context,
+        title: '¿Dejar de recibir?',
+        message: 'Lo que escribiste en Recibir se pierde.',
+        confirmText: 'Sí, dejarlo',
+      );
+      if (!leave || !mounted) return;
+    }
+    if (_formOpen) _setForm();
+    setState(() => _selectedId = !_wide && _selectedId == o.id ? null : o.id);
+    if (_wide && o.status == WorkOrder.ready && Permissions.mine(Perm.servicesCharge)) _checkout(o);
+  }
+
+  /// Lo de la derecha de la fila: lo que se cobra, cuánto lleva o cuándo empieza. La hora
+  /// de terminar no se promete: hoy la app no la sabe
+  (String, Color) _progress(ServiceBoard board, WorkOrder o, List<({StaffMember staff, LineRef ref})> starts) {
     final c = context.colors;
+    final now = appNow();
+    if (o.status == WorkOrder.ready) return (CurrencyFormatter.format(o.subtotal), c.success);
+    if (o.status == WorkOrder.inProgress) {
+      final late = [for (final l in o.lines) board.delayOf(l, now) ?? 0].fold(0, (a, b) => a > b ? a : b);
+      if (late > 0) return ('Demorado $late min', c.danger);
+      final since = [for (final l in o.lines) if (l.isInProgress && l.startedAt != null) l.startedAt!]..sort();
+      final minutes = since.isEmpty ? 0 : now.difference(since.first).inMinutes;
+      return (minutes < 1 ? 'Recién empezó' : 'Lleva $minutes min', c.info);
+    }
+    if (o.extra.awaitingApproval) return ('Por aprobar', c.warning);
+    if (starts.any((s) => s.ref.order.id == o.id)) return ('Ya puede', c.ink);
+    final wait = board.estimatedWait(o, now: now);
+    return (wait == null ? 'Turno ${board.turnOf(o) ?? 1}' : (wait == 0 ? 'Pronto' : 'En $wait min'), c.ink);
+  }
+
+  static String _clock(DateTime at) {
+    final now = appNow();
+    final hour = ShiftTime.clock(at.hour * 60 + at.minute);
+    return at.year == now.year && at.month == now.month && at.day == now.day ? 'a las $hour' : 'el ${at.day}/${at.month}, $hour';
+  }
+
+  /// Computador: el trabajo elegido, con su encabezado
+  Widget _panel(ServiceBoard board, WorkOrder o) {
+    final name = (o.customerName ?? '').trim();
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpace.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              OrderTag(order: o, template: _t, large: true),
+              const SizedBox(width: AppSpace.lg),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name.isEmpty ? ((o.plate ?? '').isEmpty ? o.title : 'Sin nombre') : name, style: AppText.heading(context)),
+                    Text(_arrived(o), style: AppText.body(context, color: context.colors.inkMuted)),
+                  ],
+                ),
+              ),
+              _menu(o),
+            ],
+          ),
+          const SizedBox(height: AppSpace.lg),
+          _detail(board, o, header: false),
+        ],
+      ),
+    );
+  }
+
+  String _arrived(WorkOrder o) {
+    final kind = o.vehicleKind == null ? '' : _t.vehicleLabel(o.vehicleKind);
+    return kind.isEmpty ? 'Llegó ${_clock(o.createdAt)}' : '$kind, llegó ${_clock(o.createdAt)}';
+  }
+
+  PopupMenuButton<String> _menu(WorkOrder o) => PopupMenuButton<String>(
+        tooltip: 'Más opciones',
+        onSelected: (v) => switch (v) {
+          'revert' => _revert(o),
+          'cancel' => _cancel(o),
+          _ => _onExtra(o, v),
+        },
+        itemBuilder: (_) => [
+          ..._extraMenu(o),
+          const PopupMenuItem(value: 'revert', child: Text('Retroceder un servicio')),
+          PopupMenuItem(value: 'cancel', child: Text('Cancelar ${o.title}')),
+        ],
+      );
+
+  /// Los servicios de un trabajo, cada uno con quién lo hace y su botón, y lo que sigue
+  Widget _detail(ServiceBoard board, WorkOrder o, {bool header = true}) {
+    final c = context.colors;
+    final done = o.lines.where((l) => l.isDone).length;
+    // Lo que anota la app al anular o retroceder se ve en Historial, no como nota del cliente
+    final notes = {
+      for (final n in (o.notes ?? '').split('\n'))
+        if (n.trim().isNotEmpty && !n.startsWith('Se anuló el cobro') && !n.startsWith('Se retrocedió ')) n.trim(),
+    };
+    final turn = board.turnOf(o);
+    final wait = board.estimatedWait(o);
+    final (status, tone, soft) = switch (o.status) {
+      WorkOrder.ready => ('${_t.readyLabel} para cobrar desde ${_clock(o.since)}'.replaceFirst('desde a las', 'desde las'), c.success, c.successSoft),
+      WorkOrder.inProgress => ('$done de ${o.lines.length} ${o.lines.length == 1 ? 'servicio listo' : 'servicios listos'}', c.info, c.infoSoft),
+      _ => (
+          [
+            if (turn != null) 'Turno $turn',
+            if (done > 0) '$done de ${o.lines.length} listos',
+            if (wait != null && wait > 0) 'empieza en unos $wait min',
+          ].join(', '),
+          c.ink,
+          c.surfaceMuted
+        ),
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(AppSpace.xs, 0, 0, AppSpace.sm),
-          child: Text('${title.toUpperCase()} · $count',
-              style: TextStyle(fontSize: AppText.sizeCaption, fontWeight: FontWeight.w700, letterSpacing: 0.6, color: c.inkFaint)),
-        ),
-        for (final card in cards) ...[card, const SizedBox(height: AppSpace.sm)],
-        if (cards.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(AppSpace.xs, 0, 0, AppSpace.sm),
-            child: Text('Nada por ahora.', style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
+        if (header)
+          Row(children: [Expanded(child: Text(_arrived(o), style: AppText.small(context, color: c.ink))), _menu(o)]),
+        Container(
+          padding: const EdgeInsets.all(AppSpace.md),
+          decoration: BoxDecoration(color: header ? c.surface : soft, borderRadius: BorderRadius.circular(AppRadius.control)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(status, style: AppText.body(context, weight: FontWeight.w700, color: tone)),
+              if (o.status == WorkOrder.inProgress) ...[
+                const SizedBox(height: AppSpace.sm),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  child: LinearProgressIndicator(value: done / o.lines.length, minHeight: 6, color: c.info, backgroundColor: c.line),
+                ),
+              ],
+            ],
           ),
+        ),
+        for (var i = 0; i < o.lines.length; i++) ...[
+          if (i > 0) Divider(height: 1, color: c.line),
+          _line(board, o, i),
+        ],
+        if (notes.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpace.md),
+            child: Text('Nota: ${notes.join('\n')}', style: AppText.small(context, color: c.ink)),
+          ),
+        Divider(height: 1, color: c.lineStrong),
+        const SizedBox(height: AppSpace.md),
+        Row(
+          children: [
+            Expanded(child: Text('Total', style: AppText.body(context, color: c.inkMuted))),
+            Text(CurrencyFormatter.format(o.subtotal), style: AppText.amount(context, size: AppText.sizePage)),
+          ],
+        ),
+        const SizedBox(height: AppSpace.md),
+        Wrap(
+          spacing: AppSpace.sm,
+          runSpacing: AppSpace.sm,
+          children: [
+            // Por kilos (lavandería) los servicios se ponen al recibir
+            if (!_t.byWeight) OutlinedButton(onPressed: _busy ? null : () => _changeServices(o), child: const Text('Cambiar servicios')),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : () => _chooseMessage(o),
+              icon: const Icon(Icons.chat_outlined, size: 18),
+              label: const Text('WhatsApp'),
+            ),
+          ],
+        ),
+        if (o.status == WorkOrder.ready) ...[
+          const SizedBox(height: AppSpace.md),
+          FilledButton(
+            onPressed: _busy ? null : () => _checkout(o),
+            child: Text('Cobrar ${CurrencyFormatter.format(o.subtotal)}'),
+          ),
+        ],
       ],
+    );
+  }
+
+  /// UN servicio (0.14.0: cada uno avanza solo): quién lo hace, su precio y su botón
+  Widget _line(ServiceBoard board, WorkOrder o, int i) {
+    final c = context.colors;
+    final l = o.lines[i];
+    final delay = board.delayOf(l, appNow());
+    final who = l.staffIds.isEmpty ? null : _names(l.staffIds);
+    final status = switch (l.status) {
+      WorkOrderLine.inProgress =>
+        '${who ?? _t.inProgress}${l.startedAt == null ? '' : ', desde ${_clock(l.startedAt!)}'.replaceFirst('desde a las', 'desde las')}',
+      WorkOrderLine.done => '${who ?? 'Terminado'}${l.finishedAt == null ? '' : ', terminó ${_clock(l.finishedAt!)}'}',
+      _ => 'Pendiente',
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (who != null) ...[
+                PersonTag(name: who, size: 34, background: l.isDone ? c.successSoft : c.surfaceMuted, color: l.isDone ? c.success : c.ink),
+                const SizedBox(width: AppSpace.md),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(l.quantityLabel == null ? l.name : '${l.name} · ${l.quantityLabel}',
+                        style: AppText.bodyLarge(context, weight: FontWeight.w600)),
+                    Text(status, style: AppText.small(context)),
+                    if (delay != null)
+                      Text('Lleva $delay min más de lo normal', style: AppText.small(context, weight: FontWeight.w600, color: c.danger)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpace.sm),
+              Text(CurrencyFormatter.format(l.price), style: AppText.amount(context)),
+              if (l.isInProgress) ...[
+                const SizedBox(width: AppSpace.md),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: c.ink, foregroundColor: c.surface),
+                  onPressed: _busy ? null : () => _finish(o, i),
+                  child: const Text('Terminar'),
+                ),
+              ],
+              if (l.isDone) ...[const SizedBox(width: AppSpace.md), StatusPill(_t.readyLabel, tone: AppTone.success, compact: true)],
+            ],
+          ),
+          if (l.isPending) Padding(padding: const EdgeInsets.only(top: AppSpace.sm), child: _startButtons(board, o, i)),
+        ],
+      ),
+    );
+  }
+
+  /// «Empezar con ANDRÉS» cuando alguien que vino está libre y lo hace (boceto 0.18.15);
+  /// «Otro» para elegir a otra persona. Si nadie puede, «Empezar» explica por qué.
+  Widget _startButtons(ServiceBoard board, WorkOrder o, int i) {
+    final eligible = board.eligibleFor(o, i);
+    if (eligible.isEmpty) {
+      return OutlinedButton(onPressed: _busy ? null : () => _start(o, i), child: const Text('Empezar'));
+    }
+    final first = eligible.first;
+    return Wrap(
+      spacing: AppSpace.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: context.colors.ink, foregroundColor: context.colors.surface),
+          onPressed: _busy ? null : () => _start(o, i, who: first.id),
+          child: Text('Empezar con ${first.name.split(' ').first}'),
+        ),
+        if (eligible.length > 1) TextButton(onPressed: _busy ? null : () => _start(o, i), child: const Text('Otro')),
+      ],
+    );
+  }
+
+  /// «Luis está libre: le toca FGT26E»
+  Widget _freeCard(({StaffMember staff, LineRef ref}) s) {
+    final c = context.colors;
+    final first = s.staff.name.split(' ').first;
+    final o = s.ref.order;
+    final busy = _board?.activeLineOf(s.staff.id) != null;
+    return AppCard(
+      child: Row(
+        children: [
+          PersonTag(name: first, background: c.successSoft, color: c.success),
+          const SizedBox(width: AppSpace.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(busy ? '$first puede tomar otro' : '$first está libre', style: AppText.bodyLarge(context, weight: FontWeight.w600)),
+                Text('Le toca ${o.lines[s.ref.index].name} de ${o.title}', style: AppText.small(context)),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpace.sm),
+          OutlinedButton(
+            onPressed: _busy ? null : () => _start(o, s.ref.index, who: s.staff.id),
+            child: Text('Empezar con $first'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -712,232 +1035,5 @@ actions: [
           compact: true,
         ),
     ];
-  }
-
-  /// La tarjeta de UN servicio (0.14.0): qué es, de qué vehículo o cliente, quién lo
-  /// hace y su botón. Cada servicio avanza solo, sin mover el vehículo completo.
-  Widget _serviceCard(ServiceBoard board, WorkOrder o, int i) {
-    final c = context.colors;
-    final l = o.lines[i];
-    final delay = board.delayOf(l, appNow());
-    final turn = l.isPending && o.status == WorkOrder.waiting ? board.turnOf(o) : null;
-    final since = l.startedAt ?? o.since;
-    // Hora del negocio contra hora del negocio (0.18.14): con el reloj del equipo, un
-    // equipo en otra zona veía «hace 300 min» (5 horas de diferencia con Colombia)
-    final minutes = appNow().difference(since).inMinutes;
-    final missing = l.isDone ? [for (final x in o.lines) if (!x.isDone) x.name] : const <String>[];
-    final who = l.staffIds.isEmpty ? null : _names(l.staffIds);
-    final detail = [
-      if (o.vehicleKind != null) _t.vehicleLabel(o.vehicleKind),
-      if ((o.customerName ?? '').isNotEmpty && o.title != o.customerName) o.customerName!,
-      if (turn != null) 'turno $turn',
-      if (!l.isDone) ServiceBoard.waited(minutes),
-    ].join(' · ');
-    final (tone, statusText) = switch (l.status) {
-      WorkOrderLine.inProgress => (AppTone.info, who == null ? _t.inProgress : 'Lo hace $who'),
-      WorkOrderLine.done => (AppTone.success, 'Terminado${who == null ? '' : ' · $who'}'),
-      _ => (AppTone.neutral, 'Pendiente'),
-    };
-
-    return Opacity(
-      opacity: l.isDone ? 0.75 : 1,
-      child: AppCard(
-        padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.xs, AppSpace.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(l.quantityLabel == null ? l.name : '${l.name} · ${l.quantityLabel}',
-                          style: AppText.bodyLarge(context, weight: FontWeight.w700)),
-                      // El vehículo o cliente, para saber de quién es
-                      Text(o.title, style: AppText.body(context, weight: FontWeight.w600, color: c.accent)),
-                      if (detail.isNotEmpty) Text(detail, style: AppText.caption(context)),
-                    ],
-                  ),
-                ),
-                Text(CurrencyFormatter.format(l.price), style: AppText.body(context, weight: FontWeight.w700)),
-                PopupMenuButton<String>(
-                  tooltip: 'Más opciones',
-                  onSelected: (v) => switch (v) {
-                    'revert' => _revert(o),
-                    'services' => _changeServices(o),
-                    'cancel' => _cancel(o),
-                    'message' => _chooseMessage(o),
-                    _ => _onExtra(o, v),
-                  },
-                  itemBuilder: (_) => [
-                    ..._extraMenu(o),
-                    // Por kilos (lavandería) los servicios se ponen al recibir
-                    if (!_t.byWeight) const PopupMenuItem(value: 'services', child: Text('Cambiar servicios')),
-                    const PopupMenuItem(value: 'revert', child: Text('Retroceder un servicio')),
-                    const PopupMenuItem(value: 'message', child: Text('Enviar mensaje por WhatsApp')),
-                    PopupMenuItem(value: 'cancel', child: Text('Cancelar ${o.title}')),
-                  ],
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpace.xs),
-            Wrap(
-              spacing: AppSpace.xs,
-              runSpacing: AppSpace.xs,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                StatusPill(statusText, tone: tone, compact: true),
-                ..._extraPills(o),
-                if (delay != null) StatusPill('Demorado $delay min', tone: AppTone.danger, compact: true),
-                if (missing.isNotEmpty) StatusPill('Falta: ${missing.join(', ')}', tone: AppTone.warning, compact: true),
-              ],
-            ),
-            if (!l.isDone)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpace.sm, right: AppSpace.md),
-                child: l.isPending
-                    ? _startButtons(board, o, i)
-                    : FilledButton.icon(
-                        onPressed: _busy ? null : () => _finish(o, i),
-                        icon: const Icon(Icons.check_outlined, size: 18),
-                        label: const Text('Terminar'),
-                      ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// «Empezar con ANDRÉS» cuando alguien que vino está libre y lo hace (boceto 0.18.15);
-  /// «Otro» para elegir a otra persona. Si nadie puede, «Empezar» explica por qué.
-  Widget _startButtons(ServiceBoard board, WorkOrder o, int i) {
-    final eligible = board.eligibleFor(o, i);
-    if (eligible.isEmpty) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: FilledButton.tonalIcon(
-          onPressed: _busy ? null : () => _start(o, i),
-          icon: const Icon(Icons.play_arrow_outlined, size: 18),
-          label: const Text('Empezar'),
-        ),
-      );
-    }
-    final first = eligible.first;
-    return Wrap(
-      spacing: AppSpace.xs,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        FilledButton.icon(
-          onPressed: _busy ? null : () => _start(o, i, who: first.id),
-          icon: const Icon(Icons.play_arrow_outlined, size: 18),
-          label: Text('Empezar con ${first.name.split(' ').first}'),
-        ),
-        if (eligible.length > 1) TextButton(onPressed: _busy ? null : () => _start(o, i), child: const Text('Otro')),
-      ],
-    );
-  }
-
-  Widget _orderCard(ServiceBoard board, WorkOrder o) {
-    final c = context.colors;
-    final turn = o.status == WorkOrder.inProgress ? null : board.turnOf(o);
-    final wait = turn == null ? null : board.estimatedWait(o);
-    final minutes = appNow().difference(o.since).inMinutes;
-    final subtitle = [
-      if (o.vehicleKind != null) _t.vehicleLabel(o.vehicleKind),
-      if ((o.customerName ?? '').isNotEmpty && o.title != o.customerName) o.customerName!,
-      o.statusLabelFor(_t),
-      if (turn != null) wait == null ? 'turno $turn' : 'turno $turn, unos $wait min',
-      ServiceBoard.waited(minutes),
-    ].join(' · ');
-
-    return AppCard(
-      padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.md, AppSpace.xs, AppSpace.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(o.title, style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w700, color: c.ink)),
-                    Text(subtitle, style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkMuted)),
-                  ],
-                ),
-              ),
-              Text(CurrencyFormatter.format(o.subtotal), style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
-              PopupMenuButton<String>(
-                tooltip: 'Más opciones',
-                onSelected: (v) => switch (v) {
-                  'revert' => _revert(o),
-                  'services' => _changeServices(o),
-                  'cancel' => _cancel(o),
-                  'message' => _chooseMessage(o),
-                  _ => null,
-                },
-                itemBuilder: (_) => [
-                  // Por kilos (lavandería) los servicios se ponen al recibir
-                  if (!_t.byWeight) const PopupMenuItem(value: 'services', child: Text('Cambiar servicios')),
-                  const PopupMenuItem(value: 'revert', child: Text('Retroceder un servicio')),
-                  const PopupMenuItem(value: 'message', child: Text('Enviar mensaje por WhatsApp')),
-                  const PopupMenuItem(value: 'cancel', child: Text('Cancelar trabajo')),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpace.xs),
-          for (var i = 0; i < o.lines.length; i++) _lineRow(board, o, i),
-          if (o.status == WorkOrder.ready)
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpace.sm, right: AppSpace.md),
-              child: FilledButton.icon(
-                onPressed: _busy ? null : () => _checkout(o),
-                icon: const Icon(Icons.payments_outlined, size: 18),
-                label: Text('Cobrar ${CurrencyFormatter.format(o.subtotal)}'),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _lineRow(ServiceBoard board, WorkOrder o, int i) {
-    final c = context.colors;
-    final l = o.lines[i];
-    final delay = board.delayOf(l, appNow());
-    final (icon, color, status) = switch (l.status) {
-      WorkOrderLine.inProgress => (Icons.timelapse_outlined, c.info, '${_t.inProgress} · ${_names(l.staffIds)}'),
-      WorkOrderLine.done => (Icons.check_circle_outlined, c.success, 'Terminado · ${_names(l.staffIds)}'),
-      _ => (Icons.radio_button_unchecked_outlined, c.inkFaint, 'Pendiente'),
-    };
-    return Padding(
-      padding: const EdgeInsets.only(right: AppSpace.sm),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: color),
-          const SizedBox(width: AppSpace.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(l.name, style: TextStyle(fontSize: AppText.sizeBody, color: c.ink, fontWeight: FontWeight.w600)),
-                Text(status, style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkMuted)),
-                if (delay != null)
-                  Text('Demorado: lleva $delay min más de lo estimado',
-                      style: TextStyle(fontSize: AppText.sizeCaption, fontWeight: FontWeight.w600, color: c.danger)),
-              ],
-            ),
-          ),
-          if (l.isPending)
-            TextButton(onPressed: _busy ? null : () => _start(o, i), child: const Text('Empezar'))
-          else if (l.isInProgress)
-            TextButton(onPressed: _busy ? null : () => _finish(o, i), child: const Text('Terminar')),
-        ],
-      ),
-    );
   }
 }

@@ -266,8 +266,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('unos 60 min'), findsOneWidget);
     await tester.tap(find.text('Guardar servicios'));
-    await waitFor(tester, find.text('Manicure'));
-    expect(find.text('Manicure'), findsOneWidget);
+    await waitFor(tester, find.text('Manicure · en línea'));
+    expect(find.text('Manicure · en línea'), findsOneWidget);
     expect(find.text('Cambiar servicios'), findsNothing, reason: 'el panel se cerró');
     final saved = (await tester.runAsync(() => agenda.forDay(businessId, now)))!.single;
     expect(saved.serviceNames, 'Manicure');
@@ -278,13 +278,13 @@ void main() {
   testWidgets('«Llegó» en una cita «Sin definir»: se eligen servicios y largo y pasa al tablero', (tester) async {
     await openAgenda(tester);
     await tester.tap(find.text('Llegó'));
-    await waitFor(tester, find.text('Pasar al tablero'));
+    await waitFor(tester, find.text('Pasar a Hoy'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Largo'));
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Corte ·'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Pasar al tablero'));
+    await tester.tap(find.text('Pasar a Hoy'));
     await waitFor(tester, find.text('Llegó').hitTestable());
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
     await tester.pump();
@@ -294,7 +294,7 @@ void main() {
     expect(board.single.lines.single.price, 30000);
     expect(board.single.customerName, 'Laura');
     expect(tester.takeException(), isNull);
-    // El aviso «pasó al tablero» se cierra solo
+    // El aviso «pasó a Hoy» se cierra solo
     await tester.pump(const Duration(seconds: 10));
     // Que termine lo que la Agenda dejó cargando antes de cerrar la base
     await tester.pumpWidget(const SizedBox());

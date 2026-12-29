@@ -315,6 +315,19 @@ class ServicesRepository {
     return rows.map(WorkOrder.fromMap).toList();
   }
 
+  /// Varios trabajos de una vez, por su id (0.18.31)
+  Future<Map<String, WorkOrder>> ordersByIds(Set<String> ids) async {
+    final db = await _dbProvider.database;
+    final all = ids.toList();
+    return {
+      // De a 500: la base no acepta más parámetros en una consulta
+      for (var i = 0; i < all.length; i += 500)
+        for (final r in await db.query('work_orders',
+            where: 'id IN (${List.filled(all.skip(i).take(500).length, '?').join(',')})', whereArgs: all.skip(i).take(500).toList()))
+          r['id'] as String: WorkOrder.fromMap(r),
+    };
+  }
+
   Future<WorkOrder?> getOrder(String id) async {
     final db = await _dbProvider.database;
     final rows = await db.query('work_orders', where: 'id = ?', whereArgs: [id], limit: 1);
@@ -737,14 +750,29 @@ class ServicesRepository {
     return rows.map(WorkOrder.fromMap).toList();
   }
 
-  /// Último trabajo de una placa, nombre o teléfono, para completar los datos al recibir
+  /// Lo cobrado y lo cancelado de [from] a [to] (sin incluir), por el día en que se cerró y
+  /// lo más nuevo primero (0.18.31). Es de la sede elegida; con «Todas las sedes», de todas.
+  Future<List<WorkOrder>> finishedBetween(String businessId, DateTime from, DateTime to) async {
+    final db = await _dbProvider.database;
+    // Lo que se recibió antes y se cobró en esos días también cuenta: la base descarta lo
+    // que no cambió desde [from] y el día exacto se mira aquí
+    final rows = await db.query('work_orders',
+        where: "business_id = ? AND status IN ('${WorkOrder.delivered}', '${WorkOrder.cancelled}') "
+            'AND created_at < ? AND updated_at >= ?${BranchRepository.scope()}',
+        whereArgs: [businessId, to.toIso8601String(), from.toIso8601String(), ...BranchRepository.scopeArgs()]);
+    return [
+      for (final o in rows.map(WorkOrder.fromMap))
+        if (!o.closedAt.isBefore(from) && o.closedAt.isBefore(to)) o,
+    ]..sort((a, b) => b.closedAt.compareTo(a.closedAt));
+  }
+
   /// Todo lo de un cliente (por placa, teléfono o nombre): sus visitas, cuánto ha
   /// gastado, cada cuánto viene, lo que más pide y con quién (0.14.0)
   Future<CustomerProfile> customerProfile(String businessId, WorkOrder o) async {
-    final key = (o.plate ?? '').isNotEmpty
-        ? o.plate!
-        : ((o.customerPhone ?? '').isNotEmpty ? o.customerPhone! : (o.customerName ?? ''));
-    final visits = key.isEmpty ? [o] : await searchHistory(businessId, key, limit: 200);
+    // Completos, no por pedazos: «Ana» traía también lo de «Mariana» (0.18.31)
+    final phone = samePhone(o.customerPhone ?? '').length >= 7;
+    var visits = await exactVisits(businessId, plate: o.plate, phone: o.customerPhone, name: phone ? null : o.customerName);
+    if (visits.isEmpty) visits = [o];
     final done = visits.where((v) => v.status != WorkOrder.cancelled).toList()
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     int? everyDays;
@@ -772,9 +800,40 @@ class ServicesRepository {
     );
   }
 
-  Future<WorkOrder?> lastVisit(String businessId, String query) async {
-    final found = await searchHistory(businessId, query, limit: 1);
-    return found.isEmpty ? null : found.first;
+  /// Las visitas de ESA placa, ese nombre o ese teléfono, completos (0.18.31). Con un
+  /// pedazo se traían los datos de otro cliente que empezaba igual.
+  Future<List<WorkOrder>> exactVisits(String businessId, {String? plate, String? name, String? phone}) async {
+    final db = await _dbProvider.database;
+    final code = WorkOrder.normalizePlate(plate ?? '');
+    if (code.isNotEmpty) {
+      final rows = await db.query('work_orders',
+          where: 'business_id = ? AND plate = ?', whereArgs: [businessId, code], orderBy: 'created_at DESC', limit: 200);
+      return rows.map(WorkOrder.fromMap).toList();
+    }
+    final who = sameName(name ?? '');
+    final digits = samePhone(phone ?? '');
+    if (who.isEmpty && digits.length < 7) return const [];
+    // La base solo descarta lo que seguro no es (no compara tildes en mayúscula ni
+    // espacios de más); la comparación completa se hace aquí
+    final loose = (who.isNotEmpty ? who : digits.split('').join(' ')).replaceAll(RegExp('[^a-z0-9]+'), '%');
+    final rows = await db.query('work_orders',
+        where: 'business_id = ? AND ${who.isNotEmpty ? 'customer_name' : 'customer_phone'} LIKE ?',
+        whereArgs: [businessId, '%$loose%'],
+        orderBy: 'created_at DESC',
+        limit: 500);
+    return [
+      for (final o in rows.map(WorkOrder.fromMap))
+        if (who.isNotEmpty ? sameName(o.customerName ?? '') == who : samePhone(o.customerPhone ?? '') == digits) o,
+    ];
+  }
+
+  /// Un nombre sin mayúsculas ni espacios de más, para comparar
+  static String sameName(String raw) => raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// Los números de un teléfono, sin el indicativo del país
+  static String samePhone(String raw) {
+    final d = raw.replaceAll(RegExp(r'[^0-9]'), '');
+    return d.length > 10 ? d.substring(d.length - 10) : d;
   }
 
   // ---------------------------------------------------------------------------

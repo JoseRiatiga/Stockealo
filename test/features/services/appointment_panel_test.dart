@@ -21,6 +21,7 @@ import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/appointment.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
 import 'package:stockealo/features/services/presentation/widgets/agenda_view.dart';
+import 'package:stockealo/features/services/presentation/widgets/split_view.dart';
 
 /// 0.18.26, Fase 2: la cita con un solo botón principal; lo que no se deshace, pregunta
 void main() {
@@ -145,11 +146,12 @@ void main() {
   testWidgets('celular: la tarjeta trae un solo botón y confirma con un toque', (tester) async {
     await open(tester, status: Appointment.pending);
     await snapshot(tester, 'cita_lista_390');
-    expect(find.byType(FilledButton), findsNWidgets(2), reason: '«Nueva cita» y «Confirmar»');
+    expect(find.byType(FilledButton), findsNWidgets(2), reason: '«Agendar cita» y «Confirmar»');
     for (final hidden in ['No vino', 'Cancelar cita', 'Cambiar servicios', 'Recordar']) {
       expect(find.text(hidden), findsNothing);
     }
     await tester.tap(find.text('Confirmar'));
+    await settle(tester);
     await settle(tester);
     expect((await saved(tester)).status, Appointment.confirmed);
     expect(find.text('Llegó'), findsOneWidget, reason: 'confirmada, el principal es «Llegó»');
@@ -195,12 +197,22 @@ void main() {
     await finish(tester);
   });
 
+  /// Cuántas horas ofrece «Agendar en un espacio libre»
+  Future<int> freeHours(WidgetTester tester) async {
+    await tester.tap(find.text('Agendar en un espacio libre'));
+    await settle(tester);
+    final n = tester.widget<ChoicePills<DateTime>>(find.byType(ChoicePills<DateTime>)).options.length;
+    Navigator.of(tester.element(find.byType(ChoicePills<DateTime>))).pop();
+    await settle(tester);
+    return n;
+  }
+
   testWidgets('una hora con la cita cancelada se puede volver a agendar; con la cita viva, no', (tester) async {
     // La prueba del archivo usa un día que ya pasó: aquí hace falta uno por venir
     day = DateTime.now().add(const Duration(days: 2));
     addTearDown(() => day = DateTime(2026, 12, 10));
     await open(tester, status: Appointment.confirmed);
-    final free = find.text('Libre · tocar para agendar').evaluate().length;
+    final free = await freeHours(tester);
     await tester.runAsync(() async {
       final a = (await agenda.forDay(businessId, day)).single;
       await agenda.setStatus(a, Appointment.cancelled);
@@ -214,7 +226,7 @@ void main() {
       await settle(tester);
     }
     expect(find.text('Cancelada'), findsOneWidget);
-    expect(find.text('Libre · tocar para agendar').evaluate().length, free + 1);
+    expect(await freeHours(tester), free + 1);
     await finish(tester);
   });
 
@@ -244,18 +256,18 @@ void main() {
     await finish(tester);
   });
 
-  testWidgets('«Nueva cita» desde un día que ya pasó propone el que sigue, y la Agenda pasa a ese día (0.18.27)', (tester) async {
+  testWidgets('«Agendar cita» desde un día que ya pasó propone el que sigue, y la Agenda pasa a ese día (0.18.27)', (tester) async {
     await open(tester, status: Appointment.arrived);
-    await tester.tap(find.text('Nueva cita').first);
-    for (var i = 0; i < 20 && find.text('Agendar cita').evaluate().isEmpty; i++) {
+    await tester.tap(find.text('Agendar cita').first);
+    for (var i = 0; i < 20 && find.byType(FilterChip).evaluate().isEmpty; i++) {
       await settle(tester);
     }
     await tester.enterText(find.widgetWithText(TextField, 'Cliente').first, 'Marta Nueva');
     await tester.tap(find.byType(FilterChip).first);
     await tester.pump();
-    await tester.ensureVisible(find.text('Agendar cita'));
-    await tester.tap(find.text('Agendar cita'));
-    for (var i = 0; i < 20 && (find.text('Agendar cita').evaluate().isNotEmpty || find.textContaining('Marta Nueva').evaluate().isEmpty); i++) {
+    await tester.ensureVisible(find.text('Agendar cita').last);
+    await tester.tap(find.text('Agendar cita').last);
+    for (var i = 0; i < 20 && (find.byType(FilterChip).evaluate().isNotEmpty || find.textContaining('Marta Nueva').evaluate().isEmpty); i++) {
       await settle(tester);
     }
     expect(find.textContaining('Marta Nueva'), findsOneWidget, reason: 'se ve la cita recién agendada');

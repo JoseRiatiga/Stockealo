@@ -121,6 +121,17 @@ void main() {
     }
   }
 
+  /// Va al día de mañana en la Agenda, aunque caiga en la otra semana
+  Future<void> tomorrow(WidgetTester tester) async {
+    await waitFor(tester, find.byTooltip('Semana siguiente'));
+    final today = appNow();
+    if (today.weekday == 7) await tester.tap(find.byTooltip('Semana siguiente'));
+    await tester.pump();
+    final day = DateTime(today.year, today.month, today.day + 1).day;
+    await tester.tap(find.byKey(ValueKey('agenda-day-$day')));
+    await tester.pump();
+  }
+
   void size(WidgetTester tester, double width) {
     tester.view.physicalSize = Size(width, 1600);
     tester.view.devicePixelRatio = 1;
@@ -154,7 +165,7 @@ void main() {
     });
   });
 
-  testWidgets('celular: Agenda por horas, filtro por barbero y botones abajo', (tester) async {
+  testWidgets('celular: Agenda del día, filtro por barbero y botones abajo', (tester) async {
     size(tester, 390);
     await tester.runAsync(() async {
       final (carlos, _, corte) = await team();
@@ -166,10 +177,11 @@ void main() {
     ));
     await waitFor(tester, find.text('BARBERÍA · Caja cerrada'));
     expect(find.text('BARBERÍA · Caja cerrada'), findsOneWidget);
-    expect(find.text('Tablero'), findsOneWidget);
-    expect(find.text('Equipo'), findsOneWidget);
-    expect(find.text('Más'), findsOneWidget);
-    expect(find.text('Historial'), findsNothing, reason: 'va en «Más»');
+    for (final tab in ['Hoy', 'Agenda', 'Historial', 'Empleados', 'Precios']) {
+      expect(find.text(tab), findsOneWidget, reason: 'cada sección con su nombre (0.18.31)');
+    }
+    expect(find.text('Comisiones'), findsNothing, reason: 'es de Pro Servicios');
+    expect(find.text('Más'), findsNothing);
     expect(find.text('+ Recibir cliente'), findsOneWidget);
 
     // La pestaña no se cierra (IndexedStack): abrir la caja en otra parte cambia la línea
@@ -178,38 +190,39 @@ void main() {
     expect(find.text('BARBERÍA · Caja abierta'), findsOneWidget);
 
     await tester.tap(find.text('Agenda'));
-    await waitFor(tester, find.byTooltip('Día siguiente'));
-    await tester.tap(find.byTooltip('Día siguiente'));
+    await tomorrow(tester);
     await waitFor(tester, find.textContaining('Pedro'));
-    expect(find.text('9:00 a.\u202Fm.'), findsWidgets, reason: 'dice si es mañana o tarde');
-    expect(find.text('1:00 p.\u202Fm.'), findsOneWidget);
-    expect(find.text('Llegó sin cita'), findsOneWidget);
-    expect(find.text('+ Nueva cita'), findsOneWidget);
-    expect(find.text('Libre · tocar para agendar'), findsWidgets);
+    expect(find.text('9:00 a.\u202Fm.'), findsOneWidget, reason: 'dice si es mañana o tarde');
+    expect(find.text('Mañana'), findsOneWidget);
+    expect(find.text('1 cita'), findsOneWidget);
+    expect(find.text('Corte, con Carlos'), findsOneWidget);
+    expect(find.text('+ Agendar cita'), findsOneWidget);
+    expect(find.text('Agendar en un espacio libre'), findsOneWidget);
     expect(find.text('Todos'), findsOneWidget);
-    expect(find.text('1 cita · 2 barberos'), findsOneWidget);
     await tester.tap(find.text('Andrés'));
     await tester.pump();
     expect(find.textContaining('Pedro'), findsNothing, reason: 'la cita es con Carlos');
     expect(tester.takeException(), isNull);
 
-    // Llegó sin cita: pasa al tablero y abre «Recibir»
-    await tester.tap(find.text('Llegó sin cita'));
+    // Quien llega sin cita se recibe en Hoy
+    await tester.tap(find.text('Hoy').first);
+    await waitFor(tester, find.text('+ Recibir cliente'));
+    await tester.tap(find.text('+ Recibir cliente'));
     await waitFor(tester, find.text('Recibir'));
-    expect(find.text('Recibir'), findsOneWidget, reason: 'la hoja de recibir quedó abierta');
+    expect(find.text('Recibir'), findsOneWidget, reason: 'Recibir quedó abierto');
     for (var i = 0; i < 10; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(tester.binding.hasScheduledFrame, isFalse, reason: 'sin un ciclo de reconstrucción');
-    expect(find.text('+ Recibir cliente'), findsOneWidget, reason: 'quedó en el tablero');
     expect(tester.takeException(), isNull);
-    await tester.tapAt(const Offset(5, 5));
-    for (var i = 0; i < 5; i++) {
+    await tester.pageBack();
+    for (var i = 0; i < 12; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(find.text('Recibir'), findsNothing, reason: 'la hoja se cerró');
+    expect(find.text('Recibir'), findsNothing, reason: 'se cerró');
+    expect(find.text('+ Recibir cliente'), findsOneWidget, reason: 'quedó en Hoy');
     await drain(tester);
   });
 
@@ -226,26 +239,32 @@ void main() {
     ));
     await waitFor(tester, find.text('Agenda'));
     await tester.tap(find.text('Agenda'));
-    await waitFor(tester, find.byTooltip('Día siguiente'));
-    await tester.tap(find.byTooltip('Día siguiente'));
-    await waitFor(tester, find.text('Pedro · Corte'));
+    await tomorrow(tester);
+    await waitFor(tester, find.text('Pedro'));
     expect(find.text('Carlos Pérez'), findsWidgets, reason: 'nombre completo, sin mayúsculas de más');
     expect(find.text('Andrés Gil'), findsWidgets);
     expect(find.text('Cualquiera'), findsOneWidget, reason: 'Luis no tiene barbero');
-    expect(find.text('Pedro · Corte'), findsOneWidget);
-    expect(find.text('Libre · agendar'), findsWidgets);
-    // Las columnas llenan el ancho (antes cada una medía 220 px y sobraba media pantalla)
-    final free = find.ancestor(of: find.text('Libre · agendar').first, matching: find.byType(TextButton));
+    expect(find.text('Pedro'), findsOneWidget);
+    // Las columnas llenan el ancho y cada espacio libre se puede tocar
+    final free = find.byKey(const ValueKey('slot-any-540'));
     expect(tester.getSize(free).width, greaterThan(300));
-    expect(find.text('+ Nueva cita'), findsOneWidget);
+    expect(tester.widget<InkWell>(free).onTap, isNotNull);
+    // Media hora mide lo mismo que su espacio
+    expect(tester.getTopLeft(find.text('Pedro')).dy, closeTo(tester.getTopLeft(free).dy, 12));
+    expect(find.text('+ Agendar cita'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Ayer ya pasó: no ofrece agendar
-    await tester.tap(find.byTooltip('Día anterior'));
-    await tester.tap(find.byTooltip('Día anterior'));
-    await waitFor(tester, find.text('Ya pasó'));
-    expect(find.text('Ya pasó'), findsWidgets);
-    expect(find.text('Libre · agendar'), findsNothing);
+    // La semana pasada ya pasó: no ofrece agendar
+    await tester.tap(find.byTooltip('Semana anterior'));
+    await tester.tap(find.byTooltip('Semana anterior'));
+    final slots = find.byWidgetPredicate((w) => w is InkWell && w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('slot-'));
+    bool offers() => tester.widgetList<InkWell>(slots).any((w) => w.onTap != null);
+    for (var i = 0; i < 40 && (slots.evaluate().isEmpty || offers()); i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    expect(slots, findsWidgets);
+    expect(offers(), isFalse);
     await drain(tester);
   });
 
@@ -261,10 +280,9 @@ void main() {
     ));
     await waitFor(tester, find.text('Agenda'));
     await tester.tap(find.text('Agenda'));
-    await waitFor(tester, find.byTooltip('Día siguiente'));
-    await tester.tap(find.byTooltip('Día siguiente'));
-    await waitFor(tester, find.text('Pedro · Corte'));
-    await tester.tap(find.text('Pedro · Corte'));
+    await tomorrow(tester);
+    await waitFor(tester, find.text('Pedro'));
+    await tester.tap(find.text('Pedro'));
     await waitFor(tester, find.text('Llegó'));
     await tester.pump(const Duration(seconds: 1)); // el panel termina de entrar
     await tester.tap(find.text('Llegó'));
@@ -281,7 +299,7 @@ void main() {
     await drain(tester);
   });
 
-  testWidgets('tablero: En espera, En proceso y Por cobrar; «Empezar con» quien está libre', (tester) async {
+  testWidgets('Hoy en el celular: se toca el cliente y salen sus servicios; «Empezar con» quien está libre', (tester) async {
     size(tester, 390);
     await tester.runAsync(() async {
       final (_, _, corte) = await team();
@@ -292,9 +310,13 @@ void main() {
       theme: AppTheme.build(Brightness.light),
       home: ServicesTab(business: business, userRole: 'OWNER'),
     ));
-    await waitFor(tester, find.textContaining('Empezar con'));
-    expect(find.text('POR COBRAR · 0'), findsOneWidget);
-    expect(find.textContaining('EN ESPERA'), findsOneWidget);
+    await waitFor(tester, find.text('Mario'));
+    expect(find.text('En espera'), findsOneWidget);
+    expect(find.text('Listos para cobrar'), findsNothing, reason: 'un grupo vacío no se muestra');
+    expect(find.text('Ya puede'), findsOneWidget);
+    expect(find.textContaining('Empezar con'), findsNothing);
+    await tester.tap(find.text('Mario'));
+    await tester.pump();
     expect(find.text('Otro'), findsOneWidget, reason: 'los dos lo hacen');
     await tester.tap(find.textContaining('Empezar con'));
     await waitFor(tester, find.text('Terminar'));
@@ -320,8 +342,9 @@ void main() {
       theme: AppTheme.build(Brightness.light),
       home: ServicesTab(business: business.copyWith(cashRegisterEnabled: false), userRole: 'OWNER'),
     ));
-    await waitFor(tester, find.textContaining('Carlos · Ocupado'));
-    expect(find.text('Carlos · Ocupado (Mario)'), findsOneWidget);
+    await waitFor(tester, find.text('Mario'));
+    expect(find.text('Mario'), findsOneWidget);
+    expect(find.text('Corte y cejas'), findsOneWidget);
     expect(find.text('BARBERÍA'), findsOneWidget);
     expect(find.textContaining('Caja'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -355,13 +378,12 @@ void main() {
     ));
     await waitFor(tester, find.textContaining('Todas las sedes'));
     expect(find.textContaining('BARBERÍA · Todas las sedes'), findsOneWidget);
-    for (final section in ['Tablero', 'Agenda', 'Equipo']) {
+    for (final section in ['Hoy', 'Agenda', 'Empleados']) {
       await tester.tap(find.text(section));
       await tester.pump();
       expect(find.textContaining('Estás viendo todas las sedes'), findsOneWidget, reason: section);
       expect(find.textContaining('+ Recibir'), findsNothing);
-      expect(find.text('+ Nueva cita'), findsNothing);
-      expect(find.text('Llegó sin cita'), findsNothing);
+      expect(find.text('+ Agendar cita'), findsNothing);
       expect(find.textContaining('Libre'), findsNothing);
       expect(find.textContaining('Empezar'), findsNothing);
     }

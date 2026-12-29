@@ -11,19 +11,24 @@ class ChoiceBox extends StatelessWidget {
   final bool selected;
   final VoidCallback? onTap;
 
-  const ChoiceBox({super.key, required this.label, this.detail, required this.selected, required this.onTap});
+  /// La elegida va con borde negro y un chulo, sin el color del negocio: para formularios
+  /// donde ese color es solo del botón principal (Servicios, 0.18.31)
+  final bool neutral;
+
+  const ChoiceBox({super.key, required this.label, this.detail, required this.selected, required this.onTap, this.neutral = false});
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final mark = neutral ? c.ink : c.accent;
     return Semantics(
       button: true,
       selected: selected,
       child: Material(
-        color: selected ? c.accent.withValues(alpha: 0.1) : c.surface,
+        color: !selected ? c.surface : (neutral ? c.surfaceMuted : c.accent.withValues(alpha: 0.1)),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppRadius.control),
-          side: BorderSide(color: selected ? c.accent : c.lineStrong, width: selected ? 2 : 1),
+          side: BorderSide(color: selected ? mark : c.lineStrong, width: selected ? 2 : 1),
         ),
         child: InkWell(
           onTap: onTap,
@@ -32,12 +37,19 @@ class ChoiceBox extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 48),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
-                  Text(label, style: AppText.body(context, weight: selected ? FontWeight.w700 : FontWeight.w600)),
-                  if (detail != null) Text(detail!, style: AppText.small(context, color: c.inkMuted)),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(label, style: AppText.body(context, weight: selected ? FontWeight.w700 : FontWeight.w600)),
+                        if (detail != null) Text(detail!, style: AppText.small(context, color: c.inkMuted)),
+                      ],
+                    ),
+                  ),
+                  if (neutral && selected && detail != null) Icon(Icons.check_outlined, size: 18, color: c.ink),
                 ],
               ),
             ),
@@ -54,15 +66,33 @@ class ChoiceBoxes<T> extends StatelessWidget {
   final T? value;
   final ValueChanged<T> onChanged;
   final int columns;
+  final bool neutral;
 
-  const ChoiceBoxes({super.key, required this.options, required this.value, required this.onChanged, this.columns = 2});
+  const ChoiceBoxes(
+      {super.key, required this.options, required this.value, required this.onChanged, this.columns = 2, this.neutral = false});
+
+  @override
+  Widget build(BuildContext context) => EvenGrid(
+        columns: columns,
+        children: [
+          for (final o in options)
+            ChoiceBox(label: o.label, detail: o.detail, selected: o.value == value, neutral: neutral, onTap: () => onChanged(o.value)),
+        ],
+      );
+}
+
+/// Cajitas del mismo ancho y alto, [columns] por fila
+class EvenGrid extends StatelessWidget {
+  final int columns;
+  final List<Widget> children;
+  const EvenGrid({super.key, required this.columns, required this.children});
 
   @override
   Widget build(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (var i = 0; i < options.length; i += columns) ...[
+          for (var i = 0; i < children.length; i += columns) ...[
             if (i > 0) const SizedBox(height: AppSpace.sm),
             IntrinsicHeight(
               child: Row(
@@ -70,16 +100,7 @@ class ChoiceBoxes<T> extends StatelessWidget {
                 children: [
                   for (var j = i; j < i + columns; j++) ...[
                     if (j > i) const SizedBox(width: AppSpace.sm),
-                    Expanded(
-                      child: j >= options.length
-                          ? const SizedBox.shrink()
-                          : ChoiceBox(
-                              label: options[j].label,
-                              detail: options[j].detail,
-                              selected: options[j].value == value,
-                              onTap: () => onChanged(options[j].value),
-                            ),
-                    ),
+                    Expanded(child: j < children.length ? children[j] : const SizedBox.shrink()),
                   ],
                 ],
               ),

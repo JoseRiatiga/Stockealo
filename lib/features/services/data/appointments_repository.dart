@@ -76,10 +76,12 @@ class AppointmentsRepository {
   }
 
   /// Las citas de un día, por hora
-  Future<List<Appointment>> forDay(String businessId, DateTime day) async {
+  Future<List<Appointment>> forDay(String businessId, DateTime day) =>
+      between(businessId, DateTime(day.year, day.month, day.day), DateTime(day.year, day.month, day.day + 1));
+
+  /// Las citas de [from] a [to] (sin incluir), por hora
+  Future<List<Appointment>> between(String businessId, DateTime from, DateTime to) async {
     final db = await _db.database;
-    final from = DateTime(day.year, day.month, day.day);
-    final to = from.add(const Duration(days: 1));
     final rows = await db.query(
       'appointments',
       where: 'business_id = ? AND starts_at >= ? AND starts_at < ?${BranchRepository.here()}',
@@ -156,7 +158,7 @@ class AppointmentsRepository {
       for (final s in chosen)
         WorkOrderLine(serviceId: s.id, name: s.name, price: ServicesRepository.linePrice(s, kind), commissionPct: s.commissionPct),
     ];
-    if (lines.isEmpty) throw StateError('La cita no tiene servicios del catálogo. Elígelos para pasarla al tablero.');
+    if (lines.isEmpty) throw StateError('La cita no tiene servicios del catálogo. Elígelos para pasarla a Hoy.');
     final arrived = services == null ? a : withServices(a, services);
     final order = await repo.createOrder(
       businessId: a.businessId,

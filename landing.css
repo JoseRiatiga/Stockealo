@@ -119,6 +119,8 @@ details.faq { border-bottom: 1px solid var(--line); }
 .swipe-hint { display: none; text-align: center; color: var(--ink-muted); font-size: 13px; margin: 8px 0 0; }
 
 @media (max-width: 940px) { .start-in, .srv-in { grid-template-columns: minmax(0, 1fr); } .scene { max-width: 640px; } }
+/* En computador los tipos de negocio caben en una sola fila (0.18.36) */
+@media (min-width: 941px) { .kind { flex-wrap: nowrap; } .kind button { flex: 1 1 auto; padding: 0 8px; } }
 @media (max-width: 760px) { .f { grid-template-columns: minmax(0, 1fr); } .f:nth-child(even) > :first-child { order: 0; } }
 /* Celular: los planes se deslizan de lado, con «imán» en cada tarjeta */
 @media (max-width: 720px) {

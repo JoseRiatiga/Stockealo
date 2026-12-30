@@ -307,6 +307,12 @@ class WorkOrderLine {
   /// Unidad de la cantidad («kg»); null = un servicio
   final String? unit;
 
+  /// «Falta un poco» (0.18.33): antes de esta hora no se vuelve a preguntar si ya terminó
+  final DateTime? askAgainAt;
+
+  /// Se marcó terminado después de la pregunta: la hora no es exacta y no se promedia
+  final bool lateFinish;
+
   const WorkOrderLine({
     required this.serviceId,
     required this.name,
@@ -318,6 +324,8 @@ class WorkOrderLine {
     this.finishedAt,
     this.quantity = 1,
     this.unit,
+    this.askAgainAt,
+    this.lateFinish = false,
   });
 
   bool get isPending => status == pending;
@@ -330,6 +338,8 @@ class WorkOrderLine {
     String? status,
     DateTime? startedAt,
     DateTime? finishedAt,
+    DateTime? askAgainAt,
+    bool? lateFinish,
     bool clearTimes = false,
   }) =>
       WorkOrderLine(
@@ -343,6 +353,8 @@ class WorkOrderLine {
         finishedAt: clearTimes ? null : (finishedAt ?? this.finishedAt),
         quantity: quantity,
         unit: unit,
+        askAgainAt: clearTimes ? null : (askAgainAt ?? this.askAgainAt),
+        lateFinish: !clearTimes && (lateFinish ?? this.lateFinish),
       );
 
   /// «3,5 kg» o null si es un servicio sin cantidad
@@ -359,6 +371,8 @@ class WorkOrderLine {
         if (finishedAt != null) 'finished_at': finishedAt!.toIso8601String(),
         if (unit != null) 'quantity': quantity,
         if (unit != null) 'unit': unit,
+        if (askAgainAt != null) 'ask_again_at': askAgainAt!.toIso8601String(),
+        if (lateFinish) 'late_finish': true,
       };
 
   /// [orderStatus] completa el estado de las líneas de la 0.11.0, que no lo guardaban
@@ -378,6 +392,8 @@ class WorkOrderLine {
         finishedAt: DateTime.tryParse('${j['finished_at']}'),
         quantity: (j['quantity'] as num?)?.toDouble() ?? 1,
         unit: j['unit'] as String?,
+        askAgainAt: DateTime.tryParse('${j['ask_again_at']}'),
+        lateFinish: j['late_finish'] == true,
       );
 }
 

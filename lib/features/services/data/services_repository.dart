@@ -16,6 +16,7 @@ import '../models/commission_models.dart';
 import '../models/service_models.dart';
 import 'commissions_repository.dart';
 import 'service_board.dart';
+import 'service_times.dart';
 import '../models/work_schedule.dart';
 import '../models/order_extra.dart';
 import '../../../core/utils/business_clock.dart';
@@ -744,13 +745,37 @@ class ServicesRepository {
   }
 
   /// Termina un servicio: quien lo hacía queda libre en ese momento
-  Future<WorkOrder> finishLine(WorkOrder order, int index, {DateTime? now}) async {
+  /// [late]: se marcó después de la pregunta «¿Ya terminaste?» (0.18.33)
+  Future<WorkOrder> finishLine(WorkOrder order, int index, {DateTime? now, bool late = false}) async {
     final line = order.lines[index];
     if (!line.isInProgress) throw StateError('Ese servicio no está en proceso.');
     final at = now ?? appNow();
     final lines = [...order.lines];
-    lines[index] = line.copyWith(status: WorkOrderLine.done, finishedAt: at);
+    lines[index] = line.copyWith(status: WorkOrderLine.done, finishedAt: at, lateFinish: late);
     return _saveDerived(order.copyWith(lines: lines), at);
+  }
+
+  /// «Falta un poco» (0.18.33): queda en el trabajo, así tampoco preguntan los otros equipos
+  Future<WorkOrder> askLater(WorkOrder order, int index, {DateTime? now}) async {
+    final line = order.lines[index];
+    if (!line.isInProgress) throw StateError('Ese servicio no está en proceso.');
+    final at = now ?? appNow();
+    final lines = [...order.lines];
+    lines[index] = line.copyWith(askAgainAt: at.add(ServiceBoard.askEvery));
+    return _saveDerived(order.copyWith(lines: lines), at);
+  }
+
+  /// Lo que se demora cada servicio en esta sede, con los trabajos de los últimos dos meses
+  Future<ServiceTimes> serviceTimes(String businessId, {DateTime? now}) async {
+    final db = await _dbProvider.database;
+    final rows = await db.query(
+      'work_orders',
+      where: "business_id = ? AND status <> '${WorkOrder.cancelled}' AND created_at >= ?${BranchRepository.here()}",
+      whereArgs: [businessId, (now ?? appNow()).subtract(const Duration(days: 60)).toIso8601String(), ...BranchRepository.hereArgs()],
+      orderBy: 'created_at DESC',
+      limit: 400,
+    );
+    return ServiceTimes.from(rows.map(WorkOrder.fromMap));
   }
 
   /// Retrocede un servicio un paso (Terminado → En proceso → Pendiente) con una nota. Con
@@ -1138,6 +1163,7 @@ class ServicesRepository {
       getAttendance(businessId, day: now),
       multipleServices(businessId),
       globalSchedule(businessId),
+      serviceTimes(businessId, now: now),
     ]);
     return ServiceBoard(
       orders: results[0] as List<WorkOrder>,
@@ -1146,6 +1172,7 @@ class ServicesRepository {
       attendance: results[3] as List<StaffAttendance>,
       maxPerStaff: (results[4] as bool) ? null : ServiceBoard.defaultMax,
       globalSchedule: results[5] as WorkSchedule?,
+      times: results[6] as ServiceTimes,
     );
   }
 }

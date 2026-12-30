@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/services/data_events.dart';
+
 import '../../../../core/design/app_card.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/business_clock.dart';
@@ -12,6 +14,7 @@ import '../../../pro/data/pro_service.dart';
 import '../../data/commissions_repository.dart';
 import '../../data/service_board.dart';
 import '../../data/services_repository.dart';
+import '../../data/services_sync.dart';
 import '../../models/commission_models.dart';
 import '../../models/service_models.dart';
 import '../../models/work_schedule.dart';
@@ -62,14 +65,26 @@ class _EmployeesViewState extends State<EmployeesView> {
   void initState() {
     super.initState();
     widget.actions?.addListener(_onAction);
+    DataEvents.instance.servicesVersion.addListener(_onRemote);
     _load();
   }
 
   @override
   void dispose() {
     widget.actions?.removeListener(_onAction);
+    DataEvents.instance.servicesVersion.removeListener(_onRemote);
     _changed.dispose();
     super.dispose();
+  }
+
+  /// Otro equipo marcó una llegada o movió un trabajo (0.18.33)
+  void _onRemote() {
+    if (mounted && !_busy) _load();
+  }
+
+  Future<void> _refresh() async {
+    await ServicesSync.instance.pull(widget.business.id);
+    if (mounted) await _load();
   }
 
   void _onAction() {
@@ -177,7 +192,7 @@ class _EmployeesViewState extends State<EmployeesView> {
 
   @override
   Widget build(BuildContext context) => SplitView(
-        onRefresh: _load,
+        onRefresh: _refresh,
         builder: (context, wide) {
           final board = _board;
           if (board == null) {

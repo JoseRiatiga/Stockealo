@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import '../models/service_models.dart';
+import 'service_times.dart';
 import '../models/work_schedule.dart';
 import '../../../core/utils/business_clock.dart';
 
@@ -68,6 +71,9 @@ class ServiceBoard {
   /// Horario del negocio (para quien no tiene uno propio)
   final WorkSchedule? globalSchedule;
 
+  /// Lo que se demora cada servicio en promedio (0.18.33)
+  final ServiceTimes times;
+
   /// Límite normal (decisión del dueño, 11 nov 2026)
   static const defaultMax = 2;
 
@@ -78,6 +84,7 @@ class ServiceBoard {
     required List<StaffAttendance> attendance,
     this.maxPerStaff = defaultMax,
     this.globalSchedule,
+    this.times = ServiceTimes.none,
   }) : attendance = {for (final a in attendance) a.staffId: a};
 
   ShopService? serviceOf(String serviceId) {
@@ -224,52 +231,123 @@ class ServiceBoard {
     return null;
   }
 
-  /// Duración estimada de un servicio (la del catálogo; 20 min si no tiene)
-  int durationOf(WorkOrderLine line) => serviceOf(line.serviceId)?.durationMin ?? 20;
+  /// Lo que se demora un servicio: el promedio real de ese tipo de vehículo (0.18.33) o,
+  /// si todavía no hay, la duración puesta a mano; null = no se sabe
+  int? knownDurationOf(WorkOrderLine line, {String? kind}) =>
+      times.of(line.serviceId, kind) ?? serviceOf(line.serviceId)?.durationMin;
 
-  /// Minutos que le faltan a un servicio en proceso (0 si ya pasó su duración)
-  int remainingOf(WorkOrderLine line, DateTime now) {
-    if (!line.isInProgress || line.startedAt == null) return durationOf(line);
-    final left = durationOf(line) - now.difference(line.startedAt!).inMinutes;
-    return left < 0 ? 0 : left;
+  int durationOf(WorkOrderLine line, {String? kind}) => knownDurationOf(line, kind: kind) ?? 20;
+
+  /// Minutos que le faltan a un servicio en proceso. El que ya se pasó no está por
+  /// terminar «en 0 minutos»: se cuentan [overtime]
+  int remainingOf(WorkOrderLine line, DateTime now, {String? kind}) {
+    final total = durationOf(line, kind: kind);
+    if (!line.isInProgress || line.startedAt == null) return total;
+    final left = total - now.difference(line.startedAt!).inMinutes;
+    return left <= 0 ? overtime : left;
   }
 
-  /// Servicio en proceso que ya pasó su duración estimada: minutos de más, o null
-  int? delayOf(WorkOrderLine line, DateTime now) {
+  static const overtime = 5;
+
+  /// Servicio en proceso que ya pasó su duración: minutos de más, o null. Frente al
+  /// promedio se da un margen, porque la mitad de los trabajos se demoran un poco más
+  int? delayOf(WorkOrderLine line, DateTime now, {String? kind}) {
     if (!line.isInProgress || line.startedAt == null) return null;
-    final over = now.difference(line.startedAt!).inMinutes - durationOf(line);
-    return over > 0 ? over : null;
+    final total = durationOf(line, kind: kind);
+    final over = now.difference(line.startedAt!).inMinutes - total;
+    final margin = times.of(line.serviceId, kind) == null ? 0 : math.max(5, total ~/ 4);
+    return over > margin ? over : null;
   }
 
-  /// Espera aproximada en minutos hasta que empiece el primer servicio pendiente
-  /// de un trabajo: lo que falta de lo que está en proceso más lo que hay antes en
-  /// la cola, repartido entre quienes pueden trabajar. null si no hay nadie hoy.
-  int? estimatedWait(WorkOrder order, {DateTime? now}) {
-    final refs = queue;
-    final first = refs.indexWhere((r) => r.order.id == order.id);
-    return first < 0 ? null : _waitAfter(refs.take(first), now ?? appNow());
+  /// Cada cuánto se vuelve a preguntar después de «Falta un poco»
+  static const askEvery = Duration(minutes: 15);
+
+  /// Lo que se pasó bastante de su tiempo (0.18.33): la app pregunta si ya terminó, nunca
+  /// lo marca sola. Sin saber cuánto se demora no se pregunta
+  List<LineRef> overdue(DateTime now) => [
+        for (final o in orders)
+          if (o.isOpen)
+            for (final (i, l) in o.lines.indexed)
+              if (_wayOver(l, o.vehicleKind, now) && !(l.askAgainAt?.isAfter(now) ?? false)) (order: o, index: i),
+      ];
+
+  /// Se pasó una vez y media de su tiempo, y al menos 15 minutos
+  bool _wayOver(WorkOrderLine l, String? kind, DateTime now) {
+    final total = knownDurationOf(l, kind: kind);
+    if (!l.isInProgress || l.startedAt == null || total == null) return false;
+    return now.difference(l.startedAt!).inMinutes >= math.max(total * 3 ~/ 2, total + 15);
+  }
+
+  /// Espera aproximada en minutos hasta que empiece el primer servicio pendiente de un
+  /// trabajo. null si no hay nadie hoy que lo haga.
+  int? estimatedWait(WorkOrder order, {DateTime? now}) => _plan(now ?? appNow()).starts[order.id];
+
+  /// Entre qué horas termina un trabajo (0.18.33); null si no se puede decir: falta gente,
+  /// aprobar el presupuesto o saber cuánto se demora, ya se pasó bastante o tiene su propia
+  /// fecha de entrega
+  ({DateTime from, DateTime to})? finishRange(WorkOrder order, {DateTime? now}) {
+    if (!order.isOpen || order.allDone || order.extra.awaitingApproval || order.extra.dueAt != null) return null;
+    if (order.lines.any((l) => !l.isDone && knownDurationOf(l, kind: order.vehicleKind) == null)) return null;
+    final at = now ?? appNow();
+    // Ya se pasó bastante: cualquier hora sería inventada
+    if (order.lines.any((l) => _wayOver(l, order.vehicleKind, at))) return null;
+    final plan = _plan(at);
+    final minutes = plan.ends[order.id];
+    if (minutes == null || plan.stuck.contains(order.id) || minutes > 8 * 60) return null;
+    // De 5 en 5 minutos: una hora exacta promete más de lo que se sabe
+    final end = DateTime(at.year, at.month, at.day, at.hour, at.minute + minutes);
+    final from = end.subtract(Duration(minutes: end.minute % 5));
+    final start = from.isAfter(at) ? from : from.add(const Duration(minutes: 5));
+    return (from: start, to: start.add(Duration(minutes: math.max(10, (minutes / 25).ceil() * 5))));
   }
 
   /// El turno que le tocaría a quien llegue ahora (0.18.31)
   int get nextTurn => {for (final r in queue) r.order.id}.length + 1;
 
-  /// Espera aproximada de quien llegue ahora; null si no hay nadie trabajando hoy
-  int? waitForNext({DateTime? now}) => _waitAfter(queue, now ?? appNow());
+  /// Espera aproximada de quien llegue ahora, para lo que va a pedir; null si no hay nadie
+  /// trabajando hoy que lo haga
+  int? waitForNext({DateTime? now, Iterable<String> serviceIds = const []}) {
+    final free = _plan(now ?? appNow()).free;
+    final able = [
+      for (final MapEntry(:key, :value) in free.entries)
+        if (serviceIds.isEmpty || serviceIds.any((s) => canDo(key, s))) value,
+    ];
+    return able.isEmpty ? null : able.reduce(math.min);
+  }
 
-  int? _waitAfter(Iterable<LineRef> before, DateTime at) {
-    final workers = staff.where((s) => s.isActive && (attendance[s.id]?.canWork ?? false)).length;
-    if (workers == 0) return null;
-    var minutes = 0;
+  /// Reparte la cola entre quienes trabajan hoy, en orden de llegada y según lo que hace
+  /// cada uno (0.18.33), de a un servicio por persona. Los servicios de un mismo trabajo
+  /// van uno detrás de otro. Todo en minutos desde [at]
+  ({Map<String, int> starts, Map<String, int> ends, Set<String> stuck, Map<String, int> free}) _plan(DateTime at) {
+    final free = {for (final s in staff) if (s.isActive && (attendance[s.id]?.canWork ?? false)) s.id: 0};
+    final starts = <String, int>{}, ends = <String, int>{}, stuck = <String>{};
     for (final o in orders) {
       if (!o.isOpen) continue;
       for (final l in o.lines) {
-        if (l.isInProgress) minutes += remainingOf(l, at);
+        if (!l.isInProgress) continue;
+        final left = remainingOf(l, at, kind: o.vehicleKind);
+        ends[o.id] = math.max(ends[o.id] ?? 0, left);
+        for (final id in l.staffIds) {
+          if (free.containsKey(id)) free[id] = math.max(free[id]!, left);
+        }
       }
     }
-    for (final r in before) {
-      minutes += durationOf(r.order.lines[r.index]);
+    for (final r in queue) {
+      final line = r.order.lines[r.index], id = r.order.id;
+      final ready = ends[id] ?? 0;
+      String? who;
+      for (final s in free.keys) {
+        if (canDo(s, line.serviceId) && (who == null || math.max(free[s]!, ready) < math.max(free[who]!, ready))) who = s;
+      }
+      if (who == null) {
+        stuck.add(id);
+        continue;
+      }
+      final start = math.max(free[who]!, ready);
+      starts.putIfAbsent(id, () => start);
+      free[who] = ends[id] = start + durationOf(line, kind: r.order.vehicleKind);
     }
-    return (minutes / workers).ceil();
+    return (starts: starts, ends: ends, stuck: stuck, free: free);
   }
 
   /// Lo que puede empezar ya: a cada persona libre, lo primero de la cola que hace, sin

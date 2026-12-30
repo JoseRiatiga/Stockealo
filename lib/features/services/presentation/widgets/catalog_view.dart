@@ -11,7 +11,9 @@ import '../../../business/data/branch_prices.dart';
 import '../../../business/data/branch_repository.dart';
 import '../../../business/models/business.dart';
 import '../../../team/data/activity_repository.dart';
+import '../../data/service_times.dart';
 import '../../data/services_repository.dart';
+import '../../data/services_sync.dart';
 import '../../models/service_models.dart';
 import 'services_actions.dart';
 import 'split_view.dart';
@@ -59,10 +61,29 @@ class _CatalogViewState extends State<CatalogView> {
     if (mounted && (widget.actions?.take(ServicesAction.addService) ?? false)) _edit();
   }
 
+  /// Lo que se demora cada servicio de verdad, al lado de la duración puesta a mano (0.18.33)
+  ServiceTimes _times = ServiceTimes.none;
+
+  String? _average(ShopService s) {
+    final byKind = [
+      for (final k in _t.vehicleKinds)
+        if (_times.of(s.id, k.code) case final m?) '${k.label.toLowerCase()} $m min',
+    ];
+    if (byKind.isNotEmpty) return 'en promedio ${joinNames(byKind)}';
+    final plain = _times.of(s.id, null);
+    return plain == null ? null : 'en promedio $plain min';
+  }
+
+  Future<void> _refresh() async {
+    await ServicesSync.instance.pull(widget.business.id);
+    if (mounted) await _load();
+  }
+
   Future<void> _load() async {
     final results = await Future.wait([
       _repo.getServices(widget.business.id, includeInactive: true),
       _repo.getStaff(widget.business.id, where: StaffWhere.all),
+      _repo.serviceTimes(widget.business.id),
     ]);
     final branch = BranchRepository.active;
     final here = branch == null || BranchRepository.instance.viewAll.value ? const <String, BranchServicePrice>{} : await BranchPrices.servicesIn(branch);
@@ -71,6 +92,7 @@ class _CatalogViewState extends State<CatalogView> {
       _here = here;
       _services = results[0] as List<ShopService>;
       _staff = results[1] as List<StaffMember>;
+      _times = results[2] as ServiceTimes;
       _loading = false;
     });
   }
@@ -130,6 +152,7 @@ class _CatalogViewState extends State<CatalogView> {
       if (!s.isActive) 'Oculto',
       if (_branchNote(s) case final note?) note,
       if (s.durationMin != null) '${s.durationMin} min',
+      if (_average(s) case final average?) average,
       s.staffIds.isEmpty
           ? (_staff.isEmpty ? 'sin personas' : 'lo hace cualquiera')
           : 'lo ${s.staffIds.length == 1 ? 'hace' : 'hacen'} ${joinNames([for (final id in s.staffIds) names[id] ?? '?'])}',
@@ -138,7 +161,7 @@ class _CatalogViewState extends State<CatalogView> {
 
   @override
   Widget build(BuildContext context) => SplitView(
-        onRefresh: _load,
+        onRefresh: _refresh,
         builder: (context, wide) => [
           if (_loading)
             const Padding(padding: EdgeInsets.all(AppSpace.xl), child: Center(child: CircularProgressIndicator()))

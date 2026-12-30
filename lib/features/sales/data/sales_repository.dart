@@ -672,6 +672,7 @@ class SalesRepository {
       if ((await _liveServiceLines(txn, order.id)).isNotEmpty) {
         throw Exception('Este trabajo ya se cobró. Míralo en el historial.');
       }
+      await _refuseIfChargedElsewhere(txn, order.id);
       if (paymentMethod == 'FIADO' && cleanCustomer != null) {
         final existing = await txn.query(
           'customers',
@@ -785,9 +786,14 @@ class SalesRepository {
     });
 
     await _queueCustomer(db, customerId, customerIsNew, finalTotal, authRequestId: authRequestId, branchId: branch);
-    for (final sale in created) {
-      SupabaseService.instance.insertSaleToCloud(
-          {...sale.toMap(), 'notes': null, if (authRequestId != null) 'auth_request_id': authRequestId});
+    for (final (i, sale) in created.indexed) {
+      SupabaseService.instance.insertSaleToCloud({
+        ...sale.toMap(),
+        'notes': null,
+        // El precio del servicio antes del descuento, como en Vender (0.18.33)
+        'unit_price': lines[i].price,
+        if (authRequestId != null) 'auth_request_id': authRequestId,
+      });
     }
     CommissionsRepository.upload(commissions);
     if (paid != null) SupabaseService.instance.upsertWorkOrderToCloud(paid!.toMap());
@@ -809,6 +815,16 @@ class SalesRepository {
       where: "work_order_id = ? AND COALESCE(product_id, '') = '' AND return_of IS NULL AND voided_at IS NULL",
       whereArgs: [workOrderId],
       orderBy: 'rowid');
+
+  /// El trabajo ya quedó pagado en otro equipo y su venta todavía no ha bajado (0.18.33)
+  static Future<void> _refuseIfChargedElsewhere(DatabaseExecutor txn, String workOrderId) async {
+    final rows = await txn.query('work_orders', columns: ['status', 'sale_ids'], where: 'id = ?', whereArgs: [workOrderId], limit: 1);
+    if (rows.isEmpty || rows.first['status'] != WorkOrder.delivered) return;
+    final ids = [for (final id in jsonDecode(rows.first['sale_ids'] as String? ?? '[]') as List) '$id'];
+    if (ids.isEmpty) return;
+    final here = await txn.query('sales', columns: ['id'], where: 'id IN (${List.filled(ids.length, '?').join(',')})', whereArgs: ids, limit: 1);
+    if (here.isEmpty) throw Exception('Este trabajo ya se cobró en otro equipo.');
+  }
 
   /// El cobro vigente de los servicios de un trabajo; vacío si no se ha cobrado (0.18.30)
   Future<List<Sale>> serviceSalesOf(String workOrderId) async =>

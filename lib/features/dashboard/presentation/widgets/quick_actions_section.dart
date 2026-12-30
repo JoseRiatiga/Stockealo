@@ -19,6 +19,7 @@ import '../../../products/presentation/widgets/catalog_generator_modal.dart';
 import '../../../reports/presentation/screens/guided_import_screen.dart';
 import '../../../reports/presentation/screens/profit_report_screen.dart';
 import '../../../sales/presentation/widgets/quotations_list_modal.dart';
+import '../../../services/presentation/widgets/services_actions.dart';
 import '../../../team/presentation/screens/employees_screen.dart';
 import '../../data/dashboard_repository.dart';
 import '../../../sales/presentation/screens/promotions_screen.dart';
@@ -89,6 +90,10 @@ class _QuickActionsSectionState extends State<QuickActionsSection> {
   Future<void> _open(AppFunction f) async {
     final biz = widget.business;
     switch (f.id) {
+      case 'receive_service':
+        ServicesActions.receiveRequest.value = true;
+        widget.onNavigateToTab(f.tab);
+        return;
       case 'quotes':
         await QuotationsListModal.show(context, businessId: biz.id);
       case 'deliveries':

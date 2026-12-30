@@ -18,6 +18,9 @@ import 'package:stockealo/features/business/data/business_repository.dart';
 import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/dashboard/data/home_data.dart';
 import 'package:stockealo/features/dashboard/presentation/screens/dashboard_screen.dart';
+import 'package:stockealo/features/services/data/services_repository.dart';
+import 'package:stockealo/features/services/models/service_models.dart';
+import 'package:stockealo/features/services/presentation/widgets/services_actions.dart';
 
 /// Inicio del re-diseño: lo que calcula (cifras del día y «Necesita atención») y
 /// cómo se ve en el computador y en el celular, en claro y en oscuro.
@@ -238,5 +241,76 @@ void main() {
         await tester.pump(const Duration(minutes: 2));
       });
     }
+  }
+
+  for (final width in [390.0, 1280.0]) {
+    testWidgets('lavadero: cuántos hay, «Recibir vehículo» y lo que quedó sin cobrar (${width.toInt()})', (tester) async {
+      await tester.runAsync(loadInter);
+      tester.view.physicalSize = Size(width, 2300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(() => ServicesActions.receiveRequest.value = false);
+      final services = ServicesRepository.instance;
+      Future<WorkOrder> receive(String plate, String status, DateTime at) async => services.updateOrder(
+          await services.createOrder(businessId: businessId, plate: plate, vehicleKind: 'MOTO', now: at,
+              lines: [WorkOrderLine(serviceId: 'x', name: 'Lavado', price: 15000, status: status, finishedAt: at)]),
+          now: at);
+      int? tab;
+      // La base corre fuera del reloj de la prueba, y en GitHub va más lento
+      Future<void> waitFor(Finder f) async {
+        for (var i = 0; i < 60 && f.evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(f, findsOneWidget);
+      }
+
+      final key = GlobalKey();
+      await tester.runAsync(() async {
+        await (await appDb.database).update('businesses', {'services_enabled': 1, 'service_type': 'LAVADERO'});
+        await receive('VIE10A', WorkOrderLine.done, today.subtract(const Duration(hours: 34)));
+        await receive('NUE20B', WorkOrderLine.pending, now);
+        await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.build(Brightness.light),
+          home: Scaffold(
+            body: RepaintBoundary(key: key, child: DashboardScreen(userId: 'u1', onLogout: () {}, onNavigateToTab: (t) => tab = t)),
+          ),
+        ));
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+      });
+      await tester.pump(const Duration(milliseconds: 400));
+      await waitFor(find.text('Lavando'));
+      expect(find.text('Por cobrar'), findsWidgets);
+      expect(find.text('VIE10A quedó sin cobrar'), findsOneWidget);
+      expect(find.textContaining('4 cosas necesitan atención'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('Servicios de hoy')).dy, lessThan(tester.getTopLeft(find.text('Ventas de hoy')).dy));
+      final out = Platform.environment['PREVIEW_OUT'];
+      if (out != null) {
+        await tester.runAsync(() async {
+          final image = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          File('$out/inicio_lavadero_${width.toInt()}.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+        });
+      }
+      // Se recibe otro en Servicios: el número cambia sin salir de Inicio
+      final card = find.ancestor(of: find.text('En espera'), matching: find.byType(Column)).first;
+      expect(find.descendant(of: card, matching: find.text('1')), findsOneWidget);
+      await tester.runAsync(() async {
+        await receive('NUE30C', WorkOrderLine.pending, now);
+      });
+      await waitFor(find.descendant(of: card, matching: find.text('2')));
+      // Cambiar el gráfico no repite el aviso
+      await tester.tap(find.text('Mes'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('VIE10A quedó sin cobrar'), findsOneWidget);
+      expect(find.textContaining('4 cosas necesitan atención'), findsOneWidget);
+      await tester.tap(find.text('Recibir vehículo'));
+      expect(tab, 5);
+      expect(ServicesActions.receiveRequest.value, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(minutes: 2));
+    });
   }
 }

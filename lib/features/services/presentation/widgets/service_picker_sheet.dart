@@ -3,12 +3,12 @@ import 'package:flutter/material.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
-import '../../../../core/widgets/app_toast.dart';
 import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
+import 'identifier_field.dart';
 
-/// Lo elegido: los servicios y el largo del cabello o tipo de vehículo
-typedef ServicePick = ({List<ShopService> services, String? kind});
+/// Lo elegido: los servicios, el largo del cabello o tipo de vehículo y, si se pidió, la placa
+typedef ServicePick = ({List<ShopService> services, String? kind, String? plate});
 
 /// LA hoja para agregar, quitar o cambiar servicios en el local (0.18.15): en una cita
 /// (antes de llegar, o al llegar si viene «Sin definir») y en un trabajo del tablero.
@@ -27,6 +27,10 @@ class ServicePickerSheet extends StatefulWidget {
   /// Mostrar el largo o el tipo de vehículo. En la cita no se guarda: se elige al llegar.
   final bool showKinds;
 
+  /// Pedir la placa (o el serial): al llegar una cita (0.18.32)
+  final bool askIdentifier;
+  final String? plate;
+
   const ServicePickerSheet({
     super.key,
     required this.businessId,
@@ -37,6 +41,8 @@ class ServicePickerSheet extends StatefulWidget {
     this.allowEmpty = false,
     required this.action,
     this.showKinds = true,
+    this.askIdentifier = false,
+    this.plate,
   });
 
   static Future<ServicePick?> show(
@@ -51,6 +57,8 @@ class ServicePickerSheet extends StatefulWidget {
     bool allowEmpty = false,
     String action = 'Guardar servicios',
     bool showKinds = true,
+    bool askIdentifier = false,
+    String? plate,
   }) =>
       AppSidePanel.show<ServicePick>(
         context: context,
@@ -65,6 +73,8 @@ class ServicePickerSheet extends StatefulWidget {
           allowEmpty: allowEmpty,
           action: action,
           showKinds: showKinds,
+          askIdentifier: askIdentifier,
+          plate: plate,
         ),
       );
 
@@ -77,7 +87,18 @@ class _ServicePickerSheetState extends State<ServicePickerSheet> {
   late final Set<String> _chosen = {...widget.selected, ...widget.locked};
   late String? _kind = widget.showKinds ? widget.kind : null;
 
+  late final _plate = TextEditingController(text: widget.plate ?? '');
+
+  /// Por qué no se puede guardar: aquí mismo, porque un aviso abajo lo tapa la hoja
+  String? _error;
+
   ServiceTemplate get _t => widget.template;
+
+  @override
+  void dispose() {
+    _plate.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -107,14 +128,22 @@ class _ServicePickerSheetState extends State<ServicePickerSheet> {
   void _save() {
     final picked = _picked;
     if (picked.isEmpty && !widget.allowEmpty) {
-      AppToast.showWarning(context, 'Elige al menos un servicio.');
+      setState(() => _error = 'Elige al menos un servicio.');
       return;
     }
     if (widget.showKinds && _t.kindsRequired && _kind == null) {
-      AppToast.showWarning(context, 'Elige el tipo de vehículo: de eso dependen los precios.');
+      setState(() => _error = 'Elige el tipo de vehículo: de eso dependen los precios.');
       return;
     }
-    Navigator.pop(context, (services: picked, kind: _kind));
+    // Sin precio para ese tipo se cobraría uno que no es (0.18.32)
+    final missing = widget.showKinds && _t.kindsRequired && (widget.askIdentifier || _kind != widget.kind)
+        ? [for (final s in picked) if (!s.offeredFor(_kind)) s.name]
+        : const <String>[];
+    if (missing.isNotEmpty) {
+      setState(() => _error = '${missing.join(' y ')}: no se hace en ${_t.vehicleLabel(_kind)}. Quítalo o cambia el tipo.');
+      return;
+    }
+    Navigator.pop(context, (services: picked, kind: _kind, plate: widget.askIdentifier ? _plate.text : null));
   }
 
   @override
@@ -131,6 +160,10 @@ class _ServicePickerSheetState extends State<ServicePickerSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (widget.askIdentifier) ...[
+          IdentifierField(template: _t, controller: _plate, autofocus: (widget.plate ?? '').isEmpty, fieldKey: const ValueKey('arrive-plate')),
+          const SizedBox(height: AppSpace.lg),
+        ],
         if (widget.showKinds && _t.usesVehicleKinds) ...[
           Text(_t.kindsTitle, style: AppText.small(context, weight: FontWeight.w700, color: c.ink)),
           const SizedBox(height: AppSpace.xs),
@@ -178,6 +211,7 @@ class _ServicePickerSheetState extends State<ServicePickerSheet> {
               : 'Total ${CurrencyFormatter.format(total)} · unos $minutes min',
           style: AppText.body(context, weight: FontWeight.w700),
         ),
+        if (_error != null) Text(_error!, style: AppText.body(context, color: c.danger)),
         const SizedBox(height: AppSpace.lg),
         FilledButton(onPressed: _save, child: Text(widget.action)),
       ],

@@ -17,6 +17,7 @@ import '../../data/service_board.dart';
 import '../../data/services_repository.dart';
 import '../../models/order_extra.dart';
 import '../../models/service_models.dart';
+import 'identifier_field.dart';
 import 'service_form.dart';
 
 /// Con qué se cierra Recibir: el trabajo recién recibido ([created]) o uno que ya estaba
@@ -318,54 +319,6 @@ class ReceiveFormState extends State<ReceiveForm> {
     return wait == null ? turn : (wait == 0 ? '$turn, empieza pronto' : '$turn, empieza en unos $wait min');
   }
 
-  Widget _idField(StockealoColors c) {
-    final upper = TextInputFormatter.withFunction((_, v) => v.copyWith(text: v.text.toUpperCase()));
-    if (_t.identifier != IdentifierKind.plate) {
-      return TextField(
-        controller: _id,
-        autofocus: true,
-        textCapitalization: TextCapitalization.characters,
-        inputFormatters: [upper],
-        onChanged: (_) => _changed(),
-        decoration: InputDecoration(labelText: _t.identifierLabel),
-      );
-    }
-    OutlineInputBorder border(double width) => OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppRadius.control), borderSide: BorderSide(color: AppPalette.ink, width: width));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(_t.identifierLabel!, style: AppText.small(context, weight: FontWeight.w600, color: c.ink)),
-        const SizedBox(height: AppSpace.sm),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 280),
-          child: Semantics(
-            label: _t.identifierLabel,
-            child: TextField(
-              key: const ValueKey('receive-plate'),
-              controller: _id,
-              autofocus: true,
-              textAlign: TextAlign.center,
-              textCapitalization: TextCapitalization.characters,
-              inputFormatters: [upper],
-              onChanged: (_) => _changed(),
-              cursorColor: AppPalette.ink,
-              style: AppText.display(context, color: AppPalette.ink),
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: AppPalette.plate,
-                hintText: 'ABC12D',
-                hintStyle: AppText.display(context, color: AppPalette.ink.withValues(alpha: 0.3)),
-                enabledBorder: border(2),
-                focusedBorder: border(3),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   /// Ya hay un trabajo abierto con esa placa
   Widget _openNotice(StockealoColors c) => Padding(
         padding: const EdgeInsets.only(top: AppSpace.md),
@@ -443,7 +396,11 @@ class ReceiveFormState extends State<ReceiveForm> {
         ],
       ),
       children: [
-        if (_t.usesIdentifier) _idField(c) else ..._customerFields(),
+        if (_t.usesIdentifier)
+          IdentifierField(
+              template: _t, controller: _id, autofocus: true, fieldKey: const ValueKey('receive-plate'), onChanged: (_) => _changed())
+        else
+          ..._customerFields(),
         if (_open != null) _openNotice(c),
         if (_visits.isNotEmpty) _visitsCard(c),
         if (_t.usesVehicleKinds) ...[

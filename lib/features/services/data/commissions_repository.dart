@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
+import 'package:sqflite/sqflite.dart' show ConflictAlgorithm, DatabaseExecutor;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
@@ -11,6 +11,8 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../business/data/branch_repository.dart';
 import '../../business/models/business.dart';
+import '../../cash/data/cash_register_repository.dart';
+import '../../cash/models/cash_session.dart';
 import '../../customers/data/debt_reminder.dart';
 import '../../team/data/activity_repository.dart';
 import '../models/commission_models.dart';
@@ -225,7 +227,6 @@ class CommissionsRepository {
     return [for (final e in byStaff.entries) StaffEarnings(e.key, e.value)];
   }
 
-  /// Paga lo pendiente de una persona: crea la liquidación y marca sus comisiones
   /// Alquiler de silla: cuántos periodos (días, semanas o meses) trabajó en lo que se
   /// le va a pagar, y el valor a descontar
   static ({int periods, double amount}) chairRentFor(StaffMember staff, StaffEarnings earnings) {
@@ -263,7 +264,7 @@ class CommissionsRepository {
   }
 
   /// Descuenta el alquiler de la silla antes de pagar: queda como un ajuste negativo
-  /// («Alquiler de silla · 2 semanas») dentro de lo que se paga
+  /// («Alquiler de silla · 2 semanas») dentro de lo que se paga. Se guarda al pagar (0.18.32)
   ///
   /// Servicios por sede (0.18.13): el alquiler se descuenta una sola vez, en la sede
   /// donde la persona trabaja ahora. Lo que se le paga en otra sede va sin descuento.
@@ -283,17 +284,21 @@ class CommissionsRepository {
       branchId: BranchRepository.active,
       updatedAt: at,
     );
-    await _insert(adj);
     return StaffEarnings(earnings.staffId, [...earnings.items, adj]);
   }
 
-  Future<StaffPayout> pay(String businessId, StaffEarnings earnings, {String? staffName, DateTime? now}) async {
+  /// Paga lo pendiente. Con [fromCash] (0.18.32) la plata salió de esa caja: queda UNA
+  /// salida «Pago a empleado» para que el cuadre dé. [cashAmount]: lo que de verdad salió,
+  /// si la propina ya se la habían entregado antes. Si no alcanza, no se paga nada.
+  Future<StaffPayout> pay(String businessId, StaffEarnings earnings,
+      {String? staffName, CashSession? fromCash, double? cashAmount, String? authRequestId, DateTime? now}) async {
     if (earnings.items.isEmpty) throw StateError('No hay nada pendiente por pagar.');
     // Cada sede paga lo que se ganó allá (0.18.13)
     final branch = BranchRepository.active;
     if (BranchRepository.instance.viewAll.value || earnings.items.any((c) => c.branchId != branch)) {
       throw StateError('Se paga dentro de cada sede: elige la sede donde se ganó.');
     }
+    final out = fromCash == null ? 0.0 : _round(cashAmount ?? earnings.total);
     final at = now ?? appNow();
     final dates = earnings.items.map((c) => c.date).toList()..sort();
     final payout = StaffPayout(
@@ -310,13 +315,38 @@ class CommissionsRepository {
     );
     final db = await _dbProvider.database;
     final row = payout.toMap();
-    await db.insert('staff_payouts', row);
-    _cloud.upsertPayoutToCloud(row);
-    for (final c in earnings.items) {
-      final paid = c.copyWith(payoutId: payout.id, updatedAt: at);
-      await db.update('commissions', paid.toMap(), where: 'id = ?', whereArgs: [c.id]);
-      _cloud.upsertCommissionToCloud(paid.toMap());
+    final paid = [for (final c in earnings.items) c.copyWith(payoutId: payout.id, updatedAt: at).toMap()];
+    // El pago, sus comisiones y la salida de la caja quedan juntos, o no queda nada
+    Future<void> save(DatabaseExecutor txn) async {
+      await txn.insert('staff_payouts', row);
+      for (final c in paid) {
+        final n = await txn.update('commissions', c, where: 'id = ? AND payout_id IS NULL', whereArgs: [c['id']]);
+        if (n > 0) continue;
+        // El alquiler de silla se guarda aquí, ya pagado; lo demás tenía que estar pendiente
+        final exists = await txn.query('commissions', columns: ['id'], where: 'id = ?', whereArgs: [c['id']]);
+        if (c['kind'] != Commission.kindAdjustment || exists.isNotEmpty) {
+          throw StateError('Lo pendiente cambió. Revísalo y vuelve a pagar.');
+        }
+        await txn.insert('commissions', c);
+      }
     }
+
+    if (out > 0) {
+      await CashRegisterRepository.instance.addMovement(
+        session: fromCash!,
+        kind: CashMovement.exit,
+        reason: CashMovement.staffPayReason,
+        amount: out,
+        note: staffName,
+        authRequestId: authRequestId,
+        together: save,
+        now: now,
+      );
+    } else {
+      await db.transaction(save);
+    }
+    _cloud.upsertPayoutToCloud(row);
+    paid.forEach(_cloud.upsertCommissionToCloud);
     ActivityRepository.instance.log(
       businessId: businessId,
       action: 'staff_payout',

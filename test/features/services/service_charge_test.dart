@@ -170,6 +170,51 @@ void main() {
     expect(await repo.settleIfCharged(await job()), isNull);
   });
 
+  testWidgets('al cobrar se puede anotar el WhatsApp que no dejó, y uno malo avisa (0.18.32)', (tester) async {
+    tester.view.physicalSize = const Size(390, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Future<void> settle() async {
+      for (var i = 0; i < 12; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    final order = (await tester.runAsync(job))!;
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.build(Brightness.light),
+      home: Scaffold(
+        body: Builder(
+          builder: (c) => TextButton(
+            onPressed: () => CheckoutForm.open(c, order: order, business: business, staffNames: const {'andres': 'Andrés'}),
+            child: const Text('abrir'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('abrir'));
+    await settle();
+    final field = find.byKey(const ValueKey('checkout-phone'));
+    await tester.enterText(field, '300');
+    await tester.tap(find.textContaining('Cobrar \$30.000'));
+    await settle();
+    expect(find.textContaining('Revisa el WhatsApp'), findsOneWidget);
+    expect((await tester.runAsync(() => repo.getOrder(order.id)))!.isPaid, isFalse);
+    await tester.pump(const Duration(seconds: 10));
+    await settle();
+    await tester.enterText(field, '3001112233');
+    await tester.tap(find.textContaining('Cobrar \$30.000'));
+    await settle();
+    final saved = (await tester.runAsync(() => repo.getOrder(order.id)))!;
+    expect(saved.isPaid, isTrue);
+    expect(saved.customerPhone, '3001112233');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 10));
+    await tester.runAsync(() => SupabaseService.instance.waitForPendingWrites());
+  });
+
   for (final (width, finish) in [(390.0, true), (1200.0, false)]) {
     testWidgets('si falla el producto, ${finish ? 'se cobra solo lo que falta' : 'se puede terminar sin él'} ($width)', (tester) async {
       tester.view.physicalSize = Size(width, 1000);

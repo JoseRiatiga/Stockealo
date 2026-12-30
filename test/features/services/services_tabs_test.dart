@@ -20,6 +20,8 @@ import 'package:stockealo/features/auth/models/app_user.dart';
 import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/business/data/branch_repository.dart';
 import 'package:stockealo/features/business/data/business_repository.dart';
+import 'package:stockealo/features/cash/data/cash_register_repository.dart';
+import 'package:stockealo/features/cash/models/cash_session.dart';
 import 'package:stockealo/features/pro/data/pro_service.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
 import 'package:stockealo/features/services/data/appointments_repository.dart';
@@ -29,6 +31,7 @@ import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/appointment.dart';
 import 'package:stockealo/features/services/models/phase_messages.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
+import 'package:stockealo/features/services/presentation/widgets/services_actions.dart';
 import 'package:stockealo/features/services/presentation/screens/services_tab.dart';
 
 /// 0.18.31: Agenda, Historial, Empleados, Comisiones, Precios y Mensajes con lista y detalle
@@ -128,10 +131,10 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester tester, double width, {Brightness brightness = Brightness.light, double height = 1100, bool barber = false, String? type, String role = 'OWNER'}) async {
+  Future<void> open(WidgetTester tester, double width, {Brightness brightness = Brightness.light, double height = 1100, bool barber = false, String? type, String role = 'OWNER', bool cash = false}) async {
     ProService.instance.status.value = const ProStatus(active: true, kind: 'services', services: true);
     addTearDown(() => ProService.instance.status.value = ProStatus.none);
-    final b = Business.fromMap({...business.toMap(), 'service_type': type ?? (barber ? 'BARBERIA' : business.serviceType)});
+    final b = Business.fromMap({...business.toMap(), 'service_type': type ?? (barber ? 'BARBERIA' : business.serviceType), 'cash_register_enabled': cash ? 1 : 0});
     tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -461,6 +464,79 @@ void main() {
     await tester.tap(find.text('Lavado completo'));
     await settle(tester);
     expect(find.text('Editar servicio'), findsOneWidget);
+    await done(tester);
+  });
+
+  for (final width in [390.0, 1240.0]) {
+    testWidgets('pagar con la plata de la caja: hay que decir de dónde salió (${width.toInt()})', (tester) async {
+      await tester.runAsync(() async {
+        await (await AppDatabase.instance.database).update('businesses', {'cash_register_enabled': 1});
+        await CashRegisterRepository.instance.openSession(businessId: biz, openingAmount: 200000, openedBy: 'Ana');
+        await deliver(await receive('JKL23H', ['Lavado completo'], ago: 90));
+      });
+      final due = (await tester.runAsync(() => CommissionsRepository.instance.pending(biz)))!.single;
+      await open(tester, width, cash: true);
+      await go(tester, 'Comisiones');
+      await tester.tap(find.text('Carlos Pérez').first);
+      await settle(tester);
+      await tester.tap(find.textContaining('Pagar \$'));
+      await settle(tester);
+      FilledButton pay() => tester.widget(find.widgetWithText(FilledButton, 'Marcar como pagado'));
+      expect(pay().onPressed, isNull, reason: 'nada viene marcado');
+      await tester.tap(find.text('De la caja'));
+      await tester.pump();
+      await preview(tester, 'pagar_caja_${width.toInt()}');
+      await tester.tap(find.text('Marcar como pagado'));
+      await settle(tester);
+      expect(find.text('Pago registrado'), findsOneWidget);
+      final moves = (await tester.runAsync(() async => (await AppDatabase.instance.database).query('cash_movements')))!;
+      expect([for (final m in moves) (m['reason'], m['amount'])], [(CashMovement.staffPayReason, due.total)]);
+      await done(tester);
+    });
+  }
+
+  testWidgets('si en la caja no alcanza avisa y no paga; con otro medio sí se puede', (tester) async {
+    await tester.runAsync(() async {
+      await (await AppDatabase.instance.database).update('businesses', {'cash_register_enabled': 1});
+      final session = await CashRegisterRepository.instance.openSession(businessId: biz, openingAmount: 0, openedBy: 'Ana');
+      await deliver(await receive('JKL23H', ['Lavado completo'], ago: 90));
+      await CashRegisterRepository.instance.addMovement(session: session, kind: CashMovement.exit, reason: 'RETIRO', amount: 14000);
+    });
+    Future<int> payouts() async => (await tester.runAsync(() => CommissionsRepository.instance.payouts(biz)))!.length;
+    Future<void> pay(String source) async {
+      await tester.tap(find.textContaining('Pagar \$').first);
+      await settle(tester);
+      await tester.tap(find.text(source));
+      await tester.pump();
+      await tester.tap(find.text('Marcar como pagado'));
+      await settle(tester);
+    }
+
+    await open(tester, 1240, cash: true);
+    await go(tester, 'Comisiones');
+    await tester.tap(find.text('Carlos Pérez').first);
+    await settle(tester);
+    await pay('De la caja');
+    expect(await payouts(), 0);
+    await tester.pump(const Duration(seconds: 10)); // se va el aviso
+    await settle(tester);
+    await pay('Otro medio (Nequi, banco…)');
+    expect(await payouts(), 1);
+    await done(tester);
+  });
+
+  testWidgets('«Recibir» desde Inicio abre el formulario, aunque esté en otra pestaña', (tester) async {
+    ServicesActions.receiveRequest.value = true;
+    addTearDown(() => ServicesActions.receiveRequest.value = false);
+    await open(tester, 390);
+    expect(find.byKey(const ValueKey('receive-plate')), findsOneWidget);
+    expect(ServicesActions.receiveRequest.value, isFalse);
+    await done(tester);
+    await open(tester, 1240);
+    await go(tester, 'Empleados');
+    ServicesActions.receiveRequest.value = true;
+    await settle(tester);
+    expect(find.byKey(const ValueKey('receive-plate')), findsOneWidget);
     await done(tester);
   });
 

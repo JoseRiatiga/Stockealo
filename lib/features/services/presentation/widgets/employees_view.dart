@@ -33,14 +33,12 @@ class EmployeesView extends StatefulWidget {
   /// Lleva a las comisiones de esa persona; null = no las puede ver
   final ValueChanged<String>? onOpenCommissions;
 
-  /// Lleva a Precios, donde se elige quién hace cada servicio
-  final VoidCallback? onOpenCatalog;
 
   /// «+ Agregar empleado» está en la pestaña Servicios y llega por aquí
   final ServicesActions? actions;
 
   const EmployeesView(
-      {super.key, required this.business, this.canEdit = false, this.onOpenCommissions, this.onOpenCatalog, this.actions});
+      {super.key, required this.business, this.canEdit = false, this.onOpenCommissions, this.actions});
 
   @override
   State<EmployeesView> createState() => _EmployeesViewState();
@@ -417,11 +415,13 @@ class _EmployeesViewState extends State<EmployeesView> {
                     ),
                 ],
               ),
-            if (widget.onOpenCatalog != null)
+            if (widget.canEdit) ...[
+              const SizedBox(height: AppSpace.md),
               Align(
                 alignment: Alignment.centerLeft,
-                child: TextButton(onPressed: () => go(widget.onOpenCatalog!), child: const Text('Cambiar en Precios')),
+                child: OutlinedButton(onPressed: () => _edit(s), child: const Text('Cambiar servicios')),
               ),
+            ],
           ],
         ),
       ),

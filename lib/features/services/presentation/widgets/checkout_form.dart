@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/design/app_card.dart';
 import '../../../../core/design/choice_box.dart';
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/utils/countries.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../business/models/business.dart';
@@ -15,6 +16,7 @@ import '../../../products/models/product.dart';
 import '../../../products/data/product_repository.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../customers/data/customer_repository.dart';
+import '../../../customers/data/debt_reminder.dart';
 import '../../../sales/models/payment_method.dart';
 import '../../../sales/models/transfer_info.dart';
 import '../../../sales/presentation/widgets/transfer_fields.dart';
@@ -92,6 +94,8 @@ class _CheckoutFormState extends State<CheckoutForm> {
   final _discount = TextEditingController();
   final _tip = TextEditingController();
   late final _customer = TextEditingController(text: widget.order.customerName ?? '');
+  /// WhatsApp, si no lo dejó al llegar (0.18.32): queda en el trabajo y en su recibo
+  final _phone = TextEditingController();
   String _method = 'EFECTIVO';
   bool _saving = false;
 
@@ -146,12 +150,14 @@ class _CheckoutFormState extends State<CheckoutForm> {
 
   @override
   void dispose() {
-    for (final c in [_discount, _tip, _customer, _deposit, ..._split.values]) {
+    for (final c in [_discount, _tip, _customer, _phone, _deposit, ..._split.values]) {
       c.dispose();
     }
     _transfer.dispose();
     super.dispose();
   }
+
+  bool get _asksPhone => (widget.order.customerPhone ?? '').trim().isEmpty;
 
   double get _sub => widget.order.subtotal;
   double get _disc => MoneyInput.parse(_discount.text).clamp(0, _sub).toDouble();
@@ -225,6 +231,11 @@ class _CheckoutFormState extends State<CheckoutForm> {
       AppToast.showWarning(context, 'Para fiar escribe el nombre del cliente.');
       return;
     }
+    final phone = _phone.text.trim();
+    if (phone.isNotEmpty && DebtReminder.normalizePhone(phone, country: countryByCode(widget.business.country)) == null) {
+      AppToast.showWarning(context, 'Revisa el WhatsApp: le faltan o le sobran números. También puedes dejarlo vacío.');
+      return;
+    }
     // Mixto: los medios suman lo de los servicios (los productos van aparte, en efectivo)
     final servicesTotal = _sub - _disc;
     if (_method == PaymentMethod.mixed) {
@@ -283,7 +294,7 @@ class _CheckoutFormState extends State<CheckoutForm> {
       // Guarda la venta, las comisiones y el trabajo pagado en la misma operación
       final sales = await SalesRepository.instance.recordServiceSale(
         authRequestId: authId,
-        order: widget.order,
+        order: phone.isEmpty ? widget.order : widget.order.copyWith(customerPhone: phone),
         paymentMethod: _method,
         customerName: _customer.text,
         discountAmount: _disc,
@@ -484,6 +495,15 @@ class _CheckoutFormState extends State<CheckoutForm> {
               helper: _depositValue > 0
                   ? 'Queda debiendo ${CurrencyFormatter.format((_sub - _disc - _depositValue).clamp(0, double.infinity))}'
                   : 'En efectivo; el resto queda fiado',
+            ),
+          ],
+          if (_asksPhone) ...[
+            const SizedBox(height: AppSpace.lg),
+            TextField(
+              key: const ValueKey('checkout-phone'),
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'WhatsApp del cliente (opcional)', helperText: 'Para mandarle el recibo'),
             ),
           ],
         ],

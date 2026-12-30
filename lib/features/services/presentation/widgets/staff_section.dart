@@ -6,7 +6,9 @@ import '../../../../core/widgets/app_toast.dart';
 import '../../../business/data/branch_repository.dart';
 import '../../../business/models/business.dart';
 import '../../../business/presentation/widgets/branch_picker_sheet.dart';
+import '../../../../core/permissions/permissions.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../../core/utils/join_names.dart';
 import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
 import '../../models/work_schedule.dart';
@@ -46,7 +48,7 @@ class _StaffSectionState extends State<StaffSection> {
       _staff = staff;
       _servicesOf = {
         for (final s in staff)
-          s.id: [for (final sv in services) if (sv.staffIds.contains(s.id)) sv.name],
+          s.id: [for (final sv in services) if (sv.doneBy(s.id)) sv.name],
       };
     });
   }
@@ -75,7 +77,7 @@ class _StaffSectionState extends State<StaffSection> {
               ),
           ],
         ),
-        Text('No necesitan cuenta en la app. Qué servicios hace cada una se elige en Servicios › Precios.',
+        Text('No necesitan cuenta en la app. Toca a una para elegir qué servicios hace.',
             style: TextStyle(fontSize: AppText.sizeSmall, color: c.inkMuted)),
         const SizedBox(height: AppSpace.sm),
         if (_staff.isEmpty)
@@ -158,7 +160,7 @@ class StaffEditor extends StatefulWidget {
     final saved = await AppSheet.show<bool>(
       context: context,
       title: person == null ? 'Agregar empleado' : 'Editar empleado',
-      subtitle: 'No necesita cuenta en la app. Qué servicios hace se elige en Precios.',
+      subtitle: 'No necesita cuenta en la app.',
       builder: (_) => StaffEditor(business: business, person: person),
     );
     return saved == true;
@@ -183,6 +185,68 @@ class _StaffEditorState extends State<StaffEditor> {
       text: (widget.person?.chairRent ?? 0) > 0 ? widget.person!.chairRent!.round().toString() : '');
   late String _period = widget.person?.rentPeriod ?? 'SEMANA';
   bool _saving = false;
+
+  /// Qué servicios hace (0.18.32): el catálogo del negocio y lo que se tocó aquí
+  late final StaffMember _base = widget.person ?? ServicesRepository.instance.newStaff(widget.business.id, '');
+  List<ShopService> _services = const [];
+  List<StaffMember> _everyone = const [];
+  final Map<String, bool> _choices = {};
+  String? _alone;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.business.servicesEnabled && Permissions.mine(Perm.servicesSetup)) _loadServices();
+  }
+
+  Future<void> _loadServices() async {
+    final repo = ServicesRepository.instance;
+    final services = await repo.getServices(widget.business.id);
+    final everyone = await repo.getStaff(widget.business.id, where: StaffWhere.all);
+    if (mounted) setState(() => (_services = services, _everyone = everyone));
+  }
+
+  void _toggle(ShopService s, bool does) => setState(() {
+        final possible = ServicesRepository.withStaff(s, _base.id, does, _everyone) != null;
+        _alone = possible ? null : s.name;
+        if (possible) _choices[s.id] = does;
+      });
+
+  Widget _servicePicker(BuildContext context) {
+    final forOthers = [for (final s in _services) if (s.staffIds.isEmpty && _choices[s.id] == false) s.name];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: AppSpace.md),
+        Text('¿Qué servicios hace?', style: AppText.small(context, weight: FontWeight.w700)),
+        const SizedBox(height: AppSpace.xs),
+        Wrap(
+          spacing: AppSpace.sm,
+          runSpacing: AppSpace.sm,
+          children: [
+            for (final s in _services)
+              FilterChip(
+                label: Text(s.name),
+                selected: _choices[s.id] ?? s.doneBy(_base.id),
+                onSelected: (v) => _toggle(s, v),
+              ),
+          ],
+        ),
+        if (_alone != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpace.xs),
+            child: Text('Nadie más hace $_alone. Elige primero a otra persona en Servicios › Precios.',
+                style: AppText.small(context, color: context.colors.danger)),
+          ),
+        if (forOthers.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpace.xs),
+            child: Text('${joinNames(forOthers)} ${forOthers.length == 1 ? 'queda' : 'quedan'} para los demás empleados.',
+                style: AppText.small(context)),
+          ),
+      ],
+    );
+  }
 
   Future<void> _editSchedule() async {
     final picked = await ScheduleEditor.show(
@@ -257,7 +321,7 @@ class _StaffEditorState extends State<StaffEditor> {
     }
     setState(() => _saving = true);
     final repo = ServicesRepository.instance;
-    final base = widget.person ?? repo.newStaff(widget.business.id, name);
+    final base = _base;
     final phone = _phone.text.trim();
     final doc = _document.text.trim();
     await repo.saveStaff(StaffMember(
@@ -277,6 +341,12 @@ class _StaffEditorState extends State<StaffEditor> {
       createdAt: base.createdAt,
       updatedAt: DateTime.now(),
     ));
+    try {
+      await repo.setStaffServices(widget.business.id, base.id, _choices);
+    } on StateError catch (e) {
+      // Otra persona cambió Precios mientras tanto: los datos sí quedaron guardados
+      if (mounted) AppToast.showWarning(context, e.message);
+    }
     if (mounted) Navigator.pop(context, true);
   }
 
@@ -303,6 +373,7 @@ class _StaffEditorState extends State<StaffEditor> {
             controller: _document,
             decoration: const InputDecoration(labelText: 'Documento (opcional)'),
           ),
+          if (_services.isNotEmpty) _servicePicker(context),
           // Sede (0.18.13): se traslada con su botón; solo dueño y administradores
           if (widget.person != null && BranchRepository.instance.hasBranches)
             ListTile(

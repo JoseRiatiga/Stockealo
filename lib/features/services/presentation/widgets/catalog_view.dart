@@ -505,11 +505,6 @@ class _ServiceEditorSheetState extends State<ServiceEditorSheet> {
       AppToast.showWarning(context, byKindOnly ? 'Pon el precio de al menos un tipo de vehículo.' : 'Escribe el precio.');
       return;
     }
-    // Todo servicio debe tener quién lo hace (si ya hay personas en el equipo)
-    if (widget.staff.isNotEmpty && _who.isEmpty) {
-      AppToast.showWarning(context, 'Elige al menos una persona que haga este servicio.');
-      return;
-    }
     final pct = (double.tryParse(_pct.text.trim()) ?? 0).clamp(0, 100).toDouble();
     final repo = ServicesRepository.instance;
     final base = widget.service ?? repo.newService(widget.business.id).copyWith(sortOrder: widget.nextOrder);
@@ -615,6 +610,12 @@ class _ServiceEditorSheetState extends State<ServiceEditorSheet> {
                 spacing: AppSpace.sm,
                 runSpacing: AppSpace.sm,
                 children: [
+                  // Sin nadie en particular (0.18.32): lo toma quien esté libre
+                  FilterChip(
+                    label: const Text('Lo hace cualquiera'),
+                    selected: _who.isEmpty,
+                    onSelected: (_) => setState(_who.clear),
+                  ),
                   for (final s in widget.staff)
                     FilterChip(
                       label: Text(s.name),

@@ -1,5 +1,5 @@
 import '../../team/data/person_names.dart';
-import 'package:sqflite/sqflite.dart' show DatabaseException;
+import 'package:sqflite/sqflite.dart' show DatabaseException, DatabaseExecutor;
 import '../../sales/data/sales_repository.dart';
 import 'package:uuid/uuid.dart';
 import '../../business/data/branch_repository.dart';
@@ -152,6 +152,9 @@ class CashRegisterRepository {
 
     /// Autorización usada (0.15.0): la nube la exige si pasa el límite del rol
     String? authRequestId,
+
+    /// Lo que se guarda en el mismo paso (0.18.32): si algo falla, no queda ni eso ni la salida
+    Future<void> Function(DatabaseExecutor txn)? together,
     DateTime? now,
   }) async {
     if (!session.isOpen) throw StateError('La caja ya está cerrada.');
@@ -170,7 +173,14 @@ class CashRegisterRepository {
     );
     final db = await _dbProvider.database;
     final row = {...m.toMap(), 'branch_id': session.branchId};
-    await db.insert('cash_movements', row);
+    await db.transaction((txn) async {
+      // Pudo cerrarse mientras tanto en otra pantalla
+      final closed = await txn.query('cash_sessions',
+          columns: ['id'], where: 'id = ? AND closed_at IS NOT NULL', whereArgs: [session.id]);
+      if (closed.isNotEmpty) throw StateError('La caja ya está cerrada.');
+      await txn.insert('cash_movements', row);
+      await together?.call(txn);
+    });
     _cloud.upsertCashMovementToCloud({...row, if (authRequestId != null) 'auth_request_id': authRequestId});
     ActivityRepository.instance.log(
       businessId: session.businessId,

@@ -182,6 +182,31 @@ void main() {
       expect(await (await appDb.database).query('commissions', where: 'label LIKE ?', whereArgs: ['Alquiler%']), hasLength(1));
     });
 
+    test('si la caja se cerró mientras tanto, no queda ni el pago ni la salida', () async {
+      final session = await openCash(50000);
+      final (juan, _, _) = await chargedOrder();
+      final renter = StaffMember(
+          id: juan.id, businessId: businessId, name: 'Juan', chairRent: 3000, rentPeriod: 'SEMANA', createdAt: now, updatedAt: now);
+      final due = await dueTo(juan);
+      // La pantalla todavía tiene la caja como abierta
+      await (await appDb.database).update('cash_sessions', {'closed_at': now.toIso8601String()});
+      final withRent = await commissions.withChairRent(businessId, due, renter, now: now);
+      await expectLater(commissions.pay(businessId, withRent, fromCash: session, now: now), throwsStateError);
+      expect(await commissions.payouts(businessId), isEmpty);
+      expect(await moves(), isEmpty);
+      expect((await dueTo(juan)).total, due.total, reason: 'el alquiler tampoco se descuenta');
+    });
+
+    test('lo mismo no se paga dos veces', () async {
+      final session = await openCash(50000);
+      final (juan, _, _) = await chargedOrder();
+      final due = await dueTo(juan);
+      await commissions.pay(businessId, due, fromCash: session, now: now);
+      await expectLater(commissions.pay(businessId, due, fromCash: session, now: now), throwsStateError);
+      expect(await moves(), hasLength(1));
+      expect(await commissions.payouts(businessId), hasLength(1));
+    });
+
     test('si no alcanza no se paga nada; con otro medio no toca la caja', () async {
       final session = await openCash(1000);
       final (juan, _, _) = await chargedOrder();

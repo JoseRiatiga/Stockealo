@@ -135,7 +135,7 @@ class DigitalTicketModal {
       ],
       total: difference,
       totalLabel: 'Diferencia',
-      paymentMethod: difference == 0 ? null : TransferInfo.paymentLabel(_differenceMethod(back, taken), taken.transferBank, taken.transferRef),
+      paymentMethod: difference == 0 ? null : TransferInfo.paymentLabel(_differenceMethod(back, taken), taken.transferBank, taken.transferRef, receipt: true),
       customerName: taken.customerName,
       sellerName: taken.sellerName,
       notice: taken.isVoided ? 'Cambio anulado${(taken.voidReason ?? '').isEmpty ? '' : ': ${taken.voidReason}'}' : null,
@@ -215,7 +215,7 @@ class DigitalTicketModal {
       ],
       discount: adjust,
       total: total,
-      paymentMethod: TransferInfo.paymentLabel(first.paymentMethod, first.transferBank, first.transferRef),
+      paymentMethod: TransferInfo.paymentLabel(first.paymentMethod, first.transferBank, first.transferRef, receipt: true),
       customerName: first.customerName,
       sellerName: first.sellerName,
       notice: first.isVoided
@@ -229,7 +229,7 @@ class DigitalTicketModal {
       ),
       branch: BranchRepository.instance.ticketBranch(first.branchId),
       after: [
-        for (final e in split.entries) TicketRow('  ${PaymentMethod.label(e.key)}', CurrencyFormatter.format(e.value)),
+        for (final e in split.entries) TicketRow('  ${PaymentMethod.receiptLabel(e.key)}', CurrencyFormatter.format(e.value)),
         // Es del domiciliario: va aparte y no suma en la venta (0.18.22)
         if (fee > 0) ...DeliveryRows.fee(fee, total, label: 'Domicilio (para el domiciliario)', paid: !toCollect),
         if (received != null && received > 0) TicketRow('Recibido', CurrencyFormatter.format(received)),

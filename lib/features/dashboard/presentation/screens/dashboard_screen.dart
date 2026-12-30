@@ -810,7 +810,8 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
     int count(String status) => board.where((o) => o.status == status).length;
     final delivered = count(WorkOrder.delivered);
     final t = ServiceTemplate.of(_business?.serviceType);
-    final canReceive = _business?.serviceType != null && !BranchRepository.instance.viewAll.value;
+    final canReceive =
+        _business?.serviceType != null && !BranchRepository.instance.viewAll.value && Permissions.mine(Perm.servicesWork);
     return _card(
       title: BranchRepository.instance.viewAll.value ? 'Servicios de hoy · todas las sedes' : 'Servicios de hoy',
       trailing: _link('Ver servicios', () => _go(AppPlace.servicios)),

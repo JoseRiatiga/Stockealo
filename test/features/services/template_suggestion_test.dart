@@ -19,15 +19,27 @@ void main() {
     expect(ServiceTemplate.suggestedFor(null), isNull);
   });
 
-  testWidgets('la sugerida sale primero y marcada; se puede elegir otra', (tester) async {
+  testWidgets('no vuelve a preguntar lo que ya dijo; se puede elegir otra (0.18.35)', (tester) async {
     final business = Business(id: 'b', userId: 'u', name: 'Lavadero', icon: 'lavadero', createdAt: DateTime(2026));
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.lightTheme,
       home: TemplatePicker(business: business, canConfigure: true),
     ));
+    expect(find.text('Vamos a preparar tu lavadero de motos y carros'), findsOneWidget);
+    expect(find.text('Empezar'), findsOneWidget);
+    expect(find.text('¿Qué tipo de negocio es?'), findsNothing);
+    await tester.tap(find.text('Es otro tipo de negocio'));
+    await tester.pump();
     expect(find.text('Sugerida para tu negocio'), findsOneWidget);
     final first = tester.getTopLeft(find.text(ServiceTemplate.lavadero.label)).dy;
     final other = tester.getTopLeft(find.text(ServiceTemplate.barberia.label)).dy;
     expect(first, lessThan(other));
+  });
+
+  testWidgets('quien no puede configurar no ve el botón de empezar', (tester) async {
+    final business = Business(id: 'b', userId: 'u', name: 'Lavadero', icon: 'lavadero', createdAt: DateTime(2026));
+    await tester.pumpWidget(MaterialApp(theme: AppTheme.lightTheme, home: TemplatePicker(business: business, canConfigure: false)));
+    expect(find.text('Empezar'), findsNothing);
+    expect(find.textContaining('El dueño o un administrador debe elegir'), findsOneWidget);
   });
 }

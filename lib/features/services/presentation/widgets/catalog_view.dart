@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/database/app_database.dart';
 import '../../../../core/design/content_width.dart';
+import '../../../../core/services/data_events.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/join_names.dart';
@@ -29,6 +31,9 @@ class CatalogView extends StatefulWidget {
 
   const CatalogView({super.key, required this.business, required this.template, this.actions});
 
+  /// Ya abrió Precios en este aparato (Primeros pasos)
+  static String seenKey(String businessId) => 'prices_seen_$businessId';
+
   @override
   State<CatalogView> createState() => _CatalogViewState();
 }
@@ -49,12 +54,21 @@ class _CatalogViewState extends State<CatalogView> {
     super.initState();
     widget.actions?.addListener(_onAction);
     _load();
+    _markSeen();
   }
 
   @override
   void dispose() {
     widget.actions?.removeListener(_onAction);
     super.dispose();
+  }
+
+  /// «Revisa tus precios» de Primeros pasos: hecho al abrir Precios (0.18.35)
+  Future<void> _markSeen() async {
+    final key = CatalogView.seenKey(widget.business.id);
+    if (await AppDatabase.instance.getSetting(key) == '1') return;
+    await AppDatabase.instance.setSetting(key, '1');
+    DataEvents.instance.servicesChanged();
   }
 
   void _onAction() {

@@ -18,7 +18,7 @@ const String _ownerAuthIdKey = 'db_owner_auth_id';
 const String _ownerEmailKey = 'db_owner_email';
 
 class AppDatabase {
-  static const int _schemaVersion = 40;
+  static const int _schemaVersion = 41;
 
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -81,6 +81,17 @@ class AppDatabase {
         batch.insert('app_settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
       });
       await batch.commit(noResult: true);
+    } finally {
+      if (!identical(shared, _database)) await shared.close();
+    }
+  }
+
+  /// Lee un ajuste de ESTE equipo ([saveDeviceSettings]), sin importar la cuenta abierta
+  Future<String?> deviceSetting(String key) async {
+    await database;
+    final shared = _openFile == _legacyDbFile ? _database! : await _initDB(_legacyDbFile);
+    try {
+      return await _readSetting(shared, key);
     } finally {
       if (!identical(shared, _database)) await shared.close();
     }
@@ -615,6 +626,13 @@ class AppDatabase {
     if (oldVersion < 38 && newVersion >= 38) await cashCloseDaysV38(db);
     if (oldVersion < 39 && newVersion >= 39) await deliveriesV39(db);
     if (oldVersion < 40 && newVersion >= 40) await heldOrdersV40(db);
+    if (oldVersion < 41 && newVersion >= 41) await payoutMethodV41(db);
+  }
+
+  /// 0.18.35: con qué se le pagó a cada empleado y cuánto salió por ese medio
+  static Future<void> payoutMethodV41(Database db) async {
+    await _addColumnIfMissing(db, 'staff_payouts', 'payment_method', 'TEXT');
+    await _addColumnIfMissing(db, 'staff_payouts', 'paid_amount', 'REAL');
   }
 
   /// 0.18.27: el pedido de la tienda que tiene apartado otro equipo (su marca, quién y
@@ -1273,6 +1291,7 @@ class AppDatabase {
     await cashCloseDaysV38(db);
     await deliveriesV39(db);
     await heldOrdersV40(db);
+    await payoutMethodV41(db);
 
     // NOTA: NO se inserta ninguna empresa ni categoría por defecto.
     // El usuario crea todo desde cero.

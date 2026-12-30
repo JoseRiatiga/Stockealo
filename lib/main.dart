@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'core/widgets/tooltip_cleaner.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -17,6 +18,7 @@ import 'core/widgets/maintenance_gate.dart';
 import 'core/theme/theme_controller.dart';
 import 'features/auth/presentation/widgets/stockealo_splash_screen.dart';
 import 'features/onboarding/presentation/welcome_screen.dart';
+import 'features/pro/data/plan_choice.dart';
 import 'core/l10n/app_locale.dart';
 import 'core/services/error_reporter.dart';
 
@@ -34,6 +36,8 @@ void main() => ErrorReporter.instance.run('app', () async {
       MaintenanceService.instance.start(SupabaseService.instance.client);
       await ThemeController.instance.initialize();
       _showWelcome = await WelcomeScreen.shouldShow();
+      // El plan escogido en la página principal espera a que haya cuenta y negocio (0.18.35)
+      if (kIsWeb) await PlanChoice.remember(Uri.base);
       // La sincronización empieza al restaurar o iniciar la sesión (syncFromCloud sube
       // primero los cambios pendientes); subir todo aquí pisaba datos más nuevos.
       runApp(const StockealoApp());

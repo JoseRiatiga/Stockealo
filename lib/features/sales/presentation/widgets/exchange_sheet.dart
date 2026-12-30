@@ -126,6 +126,7 @@ class _ExchangeFormState extends State<ExchangeForm> {
     final to = _to;
     if (to == null || _saving) return;
     final (:paid, :difference) = _amounts(to);
+    if (_asksBank(difference) && _transfer.takeNequi()) _extra = PaymentMethod.nequi;
     setState(() => _saving = true);
     try {
       String? auth;

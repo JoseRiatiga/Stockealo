@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /admin/
+Disallow: /pago/
+
+Sitemap: https://stockealo.online/sitemap.xml

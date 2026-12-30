@@ -95,6 +95,7 @@ SaleDocument cashTicket(CashSession s, CashSummary sum, [List<String> servicesLi
       for (final e in sum.tipsByMethod.entries) TicketRow(CashRegisterRepository.tipsLabel(e.key), money(e.value)),
       // Del domiciliario, no del negocio (0.18.22)
       for (final e in sum.deliveryFees.entries) TicketRow(CashRegisterRepository.deliveryFeesLabel(e.key), money(e.value)),
+      for (final e in sum.staffPaid.entries) TicketRow(CashRegisterRepository.staffPaidLabel(e.key), '-${money(e.value)}'),
       if (sum.tipsOut > 0) TicketRow('Propinas entregadas', '-${money(sum.tipsOut)}'),
       if (sum.entries > 0) TicketRow('Entradas', money(sum.entries)),
       if (sum.exits > 0) TicketRow('Salidas', '-${money(sum.exits)}'),
@@ -808,7 +809,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     const cashCodes = {PaymentMethod.cash, 'ABONO_EFECTIVO', PaymentMethod.credit};
     final others = [for (final e in s.byMethod.entries) if (!cashCodes.contains(e.key) && e.value.abs() >= 0.5) e];
     final credit = s.byMethod[PaymentMethod.credit] ?? 0;
-    if (others.isEmpty && credit.abs() < 0.5 && s.tipsByMethod.isEmpty && s.deliveryFees.isEmpty) return null;
+    if (others.isEmpty && credit.abs() < 0.5 && s.tipsByMethod.isEmpty && s.deliveryFees.isEmpty && s.staffPaid.isEmpty) return null;
     return _card(
       children: [
         Text('Cobrado por otros medios', style: AppText.title(context)),
@@ -824,10 +825,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
           for (final e in s.deliveryFees.entries) _row(CashRegisterRepository.deliveryFeesLabel(e.key), e.value),
           Text('Son del domiciliario: no cuentan como venta ni en el efectivo esperado.', style: AppText.caption(context, color: c.inkMuted)),
         ],
+        // Lo que se les pagó a los empleados por estos medios (0.18.35)
+        for (final e in s.staffPaid.entries) _row(CashRegisterRepository.staffPaidLabel(e.key), -e.value),
         // Transferencias por banco (0.18.12)
         if (s.bankBreakdown.isNotEmpty) ...[
           const SizedBox(height: AppSpace.sm),
-          Text('Transferencias por banco', style: AppText.small(context, weight: FontWeight.w600, color: c.inkMuted)),
+          Text('Por cada banco', style: AppText.small(context, weight: FontWeight.w600, color: c.inkMuted)),
           for (final e in s.bankBreakdown) _row('  ${e.key}', e.value),
         ],
         if (credit.abs() >= 0.5) ...[

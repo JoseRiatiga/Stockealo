@@ -12,6 +12,7 @@ import '../../../auth/data/auth_repository.dart';
 import '../../../business/models/business.dart';
 import '../../../home/navigation/app_pane.dart';
 import '../../data/pro_admin_service.dart';
+import '../../data/plan_choice.dart';
 import '../../data/pro_service.dart';
 import '../widgets/plan_finder.dart';
 
@@ -55,7 +56,7 @@ const proServicesBenefits = [
   (Icons.payments_outlined, 'Comisiones y liquidaciones', 'Lo que gana cada empleado por servicio, para pagar por día, semana o mes.'),
   (Icons.event_available_outlined, 'Agenda y reservas en línea', 'Tus clientes reservan desde tu tienda con la hora de tu negocio.'),
   (Icons.schedule_outlined, 'Horario de acceso', 'Cada persona entra a la app solo en sus días y horas.'),
-  (Icons.support_agent_outlined, 'Soporte incluido', 'Te ayudamos a configurarlo para tu negocio.'),
+  (Icons.playlist_add_check_outlined, 'Servicios de ejemplo para empezar', 'Ya vienen con precios según tu tipo de negocio; los cambias cuando quieras.'),
 ];
 
 /// Stockealo Pro: estado del negocio, planes, pago por Nequi y canje de códigos
@@ -65,11 +66,14 @@ class ProScreen extends StatefulWidget {
   /// Abre bajando hasta el canje de código (para "Ya tengo un código")
   final bool focusCode;
 
-  const ProScreen({super.key, required this.business, this.focusCode = false});
+  /// El plan que escogió en la página principal: abre con ese marcado (0.18.35)
+  final PlanChoice? choice;
+
+  const ProScreen({super.key, required this.business, this.focusCode = false, this.choice});
 
   /// 0.18.9: en el computador se abre en el panel, con el menú a la vista
-  static Future<void> open(BuildContext context, Business business, {bool focusCode = false}) =>
-      AppPane.open(context, (_) => ProScreen(business: business, focusCode: focusCode));
+  static Future<void> open(BuildContext context, Business business, {bool focusCode = false, PlanChoice? choice}) =>
+      AppPane.open(context, (_) => ProScreen(business: business, focusCode: focusCode, choice: choice));
 
   @override
   State<ProScreen> createState() => _ProScreenState();
@@ -83,7 +87,7 @@ class _ProScreenState extends State<ProScreen> {
   String? _selectedPlanId;
 
   /// Selector Mensual / Anual de la comparación (0.17.1)
-  bool _annual = false;
+  late bool _annual = widget.choice?.yearly ?? false;
   bool _redeeming = false;
 
   /// Pago en línea con Wompi en curso / mostrar el pago manual por Nequi
@@ -163,6 +167,25 @@ class _ProScreenState extends State<ProScreen> {
   void initState() {
     super.initState();
     if (widget.focusCode) _data.whenComplete(_goToCode);
+    if (widget.choice != null) _data.then(_markChoice).catchError((_) {});
+  }
+
+  /// Deja marcado el plan que escogió en la página principal, sin abrir el pago: la
+  /// persona lo ve, lo puede cambiar y paga cuando quiera
+  void _markChoice((List<ProPlan>, Map<String, String>) data) {
+    final (plans, settings) = data;
+    final plan = ProService.pricingVisible(settings) ? _planFor(widget.choice!.kind, plans) : null;
+    if (!mounted || plan == null || _alreadyHas(plan)) return;
+    setState(() => _selectedPlanId = plan.id);
+    _quote(plan);
+  }
+
+  /// Pro Servicios ya trae todo lo de Pro
+  bool _alreadyHas(ProPlan plan) => plan.kind == 'business' && ProService.instance.status.value.services;
+
+  void _quote(ProPlan plan) {
+    if (_slotsFor(plan)) _quoteSlots(plan.id, preload: true);
+    if (plan.kind == 'services') _quoteUpgrade(plan.id);
   }
 
   /// El canje está al final: baja hasta allá y deja el cursor en el código
@@ -270,6 +293,7 @@ class _ProScreenState extends State<ProScreen> {
                   child: const Text('¿No sabes cuál elegir? Te ayudamos'),
                 ),
               ),
+              if (_chosen(plans) case final plan?) _choiceNotice(c, plan),
               const SizedBox(height: AppSpace.sm),
               _comparePlans(c, showPricing: showPricing, plans: plans, settings: settings),
               const SizedBox(height: AppSpace.xl),
@@ -308,7 +332,10 @@ class _ProScreenState extends State<ProScreen> {
                 LayoutBuilder(
                   builder: (context, box) => box.maxWidth >= _sideBySide || _selectedPlanId == null
                       ? _payment(c, plans, settings)
-                      : _paymentSummary(c, plans, settings),
+                      // El aviso de arriba ya trae el plan y «Ver el pago»
+                      : _chosen(plans) != null
+                          ? const SizedBox.shrink()
+                          : _paymentSummary(c, plans, settings),
                 ),
               const SizedBox(height: AppSpace.xl),
               // «¿Ya tienes un código?»: enlace que abre el canje
@@ -353,13 +380,12 @@ class _ProScreenState extends State<ProScreen> {
       plans.where((p) => p.kind == kind && p.period == (_annual ? 'year' : 'month')).firstOrNull;
 
   void _pick(ProPlan plan) {
-    if (plan.kind == 'business' && ProService.instance.status.value.services) {
+    if (_alreadyHas(plan)) {
       AppToast.show(context, message: 'Tu Pro Servicios ya incluye todo lo de Pro.', type: ToastType.info);
       return;
     }
     setState(() => _selectedPlanId = plan.id);
-    if (_slotsFor(plan)) _quoteSlots(plan.id, preload: true);
-    if (plan.kind == 'services') _quoteUpgrade(plan.id);
+    _quote(plan);
     // Celular (0.18.10): el pago sube en una hoja. Computador: baja hasta el pago.
     if (MediaQuery.sizeOf(context).width < _sideBySide) {
       _openPaymentSheet();
@@ -423,6 +449,31 @@ class _ProScreenState extends State<ProScreen> {
       ),
     );
   }
+
+  /// El plan que escogió en la página principal, mientras siga marcado
+  ProPlan? _chosen(List<ProPlan> plans) => widget.choice == null
+      ? null
+      : plans.where((p) => p.id == _selectedPlanId && p.kind == widget.choice!.kind).firstOrNull;
+
+  Widget _choiceNotice(StockealoColors c, ProPlan plan) => _card(
+        c,
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Escogiste ${plan.kindLabel} ${plan.periodLabel.toLowerCase()}',
+                      style: AppText.body(context, weight: FontWeight.w700)),
+                  Text('Tu negocio ya está funcionando. Paga cuando quieras.', style: AppText.small(context, color: c.inkMuted)),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpace.sm),
+            FilledButton(onPressed: () => _pick(plan), child: const Text('Ver el pago')),
+          ],
+        ),
+      );
 
   /// Precio de la tarjeta: con Anual, lo que sale por mes y debajo el total y el ahorro
   Widget _priceBlock(StockealoColors c, ProPlan plan, List<ProPlan> plans) {
@@ -618,7 +669,7 @@ class _ProScreenState extends State<ProScreen> {
           if (box.maxWidth < _sideBySide) {
             // 0.18.10: carrusel, como en la portada; abre en el plan que tiene (o Pro)
             final width = box.maxWidth * 0.86;
-            final start = current == 'services' ? 2 : 1;
+            final start = (widget.choice?.kind ?? current) == 'services' ? 2 : 1;
             return _PlanCarousel(width: width, start: start, cards: cards);
           }
           return IntrinsicHeight(

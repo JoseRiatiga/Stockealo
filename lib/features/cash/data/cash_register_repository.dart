@@ -18,6 +18,9 @@ import '../../sales/models/transfer_info.dart';
 import '../../../core/services/phone_alerts_service.dart';
 import '../../../core/utils/business_clock.dart';
 
+/// Una entrada o salida por guardar: cuánto, la nota y la autorización usada
+typedef CashMoveItem = ({double amount, String? note, String? authRequestId});
+
 /// Arqueo de caja por negocio (0.12.0: con movimientos, propinas, cierre por forma
 /// de pago y en la nube).
 ///
@@ -157,40 +160,71 @@ class CashRegisterRepository {
     Future<void> Function(DatabaseExecutor txn)? together,
     DateTime? now,
   }) async {
-    if (!session.isOpen) throw StateError('La caja ya está cerrada.');
-    final problem = await movementProblem(session: session, kind: kind, amount: amount, reason: reason);
-    if (problem != null) throw StateError(problem);
-    final m = CashMovement(
-      id: const Uuid().v4(),
-      businessId: session.businessId,
-      sessionId: session.id,
+    return (await addMovements(
+      session: session,
       kind: kind,
       reason: reason,
-      amount: amount,
-      note: (note ?? '').trim().isEmpty ? null : note!.trim(),
-      createdBy: AuthRepository.instance.currentUser?.email,
-      date: now ?? appNow(),
-    );
+      items: [(amount: amount, note: note, authRequestId: authRequestId)],
+      together: together,
+      now: now,
+    ))
+        .single;
+  }
+
+  /// Varias entradas o salidas de una vez (0.18.35): se revisa que alcance para todas y
+  /// quedan todas, o no queda ninguna
+  Future<List<CashMovement>> addMovements({
+    required CashSession session,
+    required String kind,
+    required String reason,
+    required List<CashMoveItem> items,
+    Future<void> Function(DatabaseExecutor txn)? together,
+    DateTime? now,
+  }) async {
+    if (!session.isOpen) throw StateError('La caja ya está cerrada.');
+    final problem = items.any((i) => i.amount <= 0)
+        ? 'Escribe un valor mayor que cero.'
+        : await movementProblem(session: session, kind: kind, amount: items.fold(0.0, (s, i) => s + i.amount), reason: reason);
+    if (problem != null) throw StateError(problem);
+    final moves = [
+      for (final i in items)
+        CashMovement(
+          id: const Uuid().v4(),
+          businessId: session.businessId,
+          sessionId: session.id,
+          kind: kind,
+          reason: reason,
+          amount: i.amount,
+          note: (i.note ?? '').trim().isEmpty ? null : i.note!.trim(),
+          createdBy: AuthRepository.instance.currentUser?.email,
+          date: now ?? appNow(),
+        ),
+    ];
     final db = await _dbProvider.database;
-    final row = {...m.toMap(), 'branch_id': session.branchId};
+    final rows = [for (final m in moves) {...m.toMap(), 'branch_id': session.branchId}];
     await db.transaction((txn) async {
       // Pudo cerrarse mientras tanto en otra pantalla
       final closed = await txn.query('cash_sessions',
           columns: ['id'], where: 'id = ? AND closed_at IS NOT NULL', whereArgs: [session.id]);
       if (closed.isNotEmpty) throw StateError('La caja ya está cerrada.');
-      await txn.insert('cash_movements', row);
+      for (final row in rows) {
+        await txn.insert('cash_movements', row);
+      }
       await together?.call(txn);
     });
-    _cloud.upsertCashMovementToCloud({...row, if (authRequestId != null) 'auth_request_id': authRequestId});
-    ActivityRepository.instance.log(
-      businessId: session.businessId,
-      action: 'cash_movement',
-      summary: '${m.isExit ? 'Sacó' : 'Metió'} ${CurrencyFormatter.format(amount)} ${m.isExit ? 'de' : 'a'} la caja: '
-          '${m.reasonLabel.toLowerCase()}${m.visibleNote == null ? '' : ' (${m.visibleNote})'}',
-      data: {'session_id': session.id, 'movement_id': m.id},
-    );
+    for (final (n, m) in moves.indexed) {
+      final auth = items[n].authRequestId;
+      _cloud.upsertCashMovementToCloud({...rows[n], if (auth != null) 'auth_request_id': auth});
+      ActivityRepository.instance.log(
+        businessId: session.businessId,
+        action: 'cash_movement',
+        summary: '${m.isExit ? 'Sacó' : 'Metió'} ${CurrencyFormatter.format(m.amount)} ${m.isExit ? 'de' : 'a'} la caja: '
+            '${m.reasonLabel.toLowerCase()}${m.visibleNote == null ? '' : ' (${m.visibleNote})'}',
+        data: {'session_id': session.id, 'movement_id': m.id},
+      );
+    }
     DataEvents.instance.cashChanged();
-    return m;
+    return moves;
   }
 
   /// Ids de los movimientos anulados y de sus anulaciones: no cuentan en los totales
@@ -439,6 +473,18 @@ class CashRegisterRepository {
       cashPurchases = 0;
     }
 
+    // Lo que se les pagó a los empleados por Nequi, otro banco… (0.18.35). Lo de efectivo
+    // ya va en las salidas
+    final staffPaid = <String, double>{};
+    final payouts = await db.query('staff_payouts',
+        columns: ['payment_method', 'paid_amount'],
+        where: 'business_id = ? AND payment_method IS NOT NULL AND payment_method <> ? AND paid_at >= ? AND paid_at <= ? AND $branchWhere',
+        whereArgs: [biz, _cash, from, to, if (branch != null) branch]);
+    for (final p in payouts) {
+      final amount = (p['paid_amount'] as num?)?.toDouble() ?? 0;
+      if (amount > 0) staffPaid['${p['payment_method']}'] = (staffPaid['${p['payment_method']}'] ?? 0) + amount;
+    }
+
     return CashSummary(
       openingAmount: session.openingAmount,
       cashSales: cashSales,
@@ -455,6 +501,7 @@ class CashRegisterRepository {
       byMethod: byMethod,
       byBank: byBank,
       deliveryFees: deliveryFees,
+      staffPaid: staffPaid,
     );
   }
 
@@ -536,7 +583,6 @@ class CashRegisterRepository {
   /// Nombre de cada forma de pago en el resumen
   static String methodLabel(String code) => switch (code) {
         'ABONO_EFECTIVO' => 'Abonos en efectivo',
-        'ABONO_TRANSFERENCIA' => 'Abonos por transferencia',
         _ when code.startsWith('ABONO_') => 'Abonos (${PaymentMethod.label(code.substring(6))})',
         _ => PaymentMethod.label(code),
       };
@@ -546,6 +592,9 @@ class CashRegisterRepository {
 
   /// «Domicilios cobrados (Nequi)»: plata del domiciliario que entró al negocio
   static String deliveryFeesLabel(String code) => 'Domicilios cobrados (${PaymentMethod.label(code)})';
+
+  /// «Pagado a empleados (Nequi)»: plata que salió por ese medio (0.18.35)
+  static String staffPaidLabel(String code) => 'Pagado a empleados (${PaymentMethod.label(code)})';
 
   /// Comprobante del cierre para enviar por WhatsApp
   static String receipt({
@@ -575,6 +624,7 @@ class CashRegisterRepository {
       for (final e in summary.tipsByMethod.entries) '${tipsLabel(e.key)}: ${CurrencyFormatter.format(e.value)}',
       for (final e in summary.deliveryFees.entries)
         '${deliveryFeesLabel(e.key)}, son del domiciliario: ${CurrencyFormatter.format(e.value)}',
+      for (final e in summary.staffPaid.entries) '${staffPaidLabel(e.key)}: -${CurrencyFormatter.format(e.value)}',
       if (summary.tipsOut > 0) 'Propinas entregadas: ${CurrencyFormatter.format(summary.tipsOut)}',
       if (summary.entries > 0) 'Entradas: ${CurrencyFormatter.format(summary.entries)}',
       if (summary.exits > 0) 'Salidas: ${CurrencyFormatter.format(summary.exits)}',

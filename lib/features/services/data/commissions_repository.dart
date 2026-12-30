@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../../core/services/data_events.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/countries.dart';
 import '../../../core/utils/currency_formatter.dart';
@@ -14,6 +15,7 @@ import '../../business/models/business.dart';
 import '../../cash/data/cash_register_repository.dart';
 import '../../cash/models/cash_session.dart';
 import '../../customers/data/debt_reminder.dart';
+import '../../sales/models/payment_method.dart';
 import '../../team/data/activity_repository.dart';
 import '../models/commission_models.dart';
 import '../models/service_models.dart';
@@ -22,6 +24,13 @@ import '../../../core/utils/business_clock.dart';
 
 /// Un servicio cobrado: su venta, lo cobrado después del descuento y la línea del trabajo
 typedef ChargedLine = ({String saleId, double total, WorkOrderLine line});
+
+/// Lo de una persona al pagarle: lo pendiente, y lo que de verdad sale ([amount]; null =
+/// todo) si la propina ya se le había dado
+typedef StaffPayment = ({StaffEarnings earnings, String? staffName, double? amount, String? authRequestId});
+
+/// Cómo va una persona en un periodo: ganó, ya se le pagó y falta (negativo: te debe)
+typedef StaffDay = ({int services, double earned, double paid, double missing});
 
 /// Comisiones y liquidaciones (0.12.0):
 ///   • Cada servicio cobrado deja una comisión por persona: % del servicio sobre lo
@@ -209,7 +218,63 @@ class CommissionsRepository {
     for (final c in rows.map(Commission.fromMap)) {
       byStaff.putIfAbsent(c.staffId, () => []).add(c);
     }
-    return [for (final e in byStaff.entries) StaffEarnings(e.key, e.value)];
+    final charged = byStaff.isEmpty ? const <String, List<DateTime>>{} : await _rentCharged(businessId);
+    return [
+      for (final e in byStaff.entries) StaffEarnings(e.key, e.value, rentCharged: charged[e.key] ?? const []),
+    ];
+  }
+
+  /// Los servicios que ya se pagaron con el alquiler de la silla descontado, por persona.
+  /// De todas las sedes: el alquiler es uno solo (0.18.35)
+  Future<Map<String, List<DateTime>>> _rentCharged(String businessId) async {
+    final db = await _dbProvider.database;
+    final rows = await db.rawQuery('''
+      SELECT staff_id, date FROM commissions
+      WHERE business_id = ? AND kind = ? AND payout_id IN (
+        SELECT payout_id FROM commissions
+        WHERE business_id = ? AND kind = ? AND label LIKE ? AND payout_id IS NOT NULL)
+    ''', [businessId, Commission.kindService, businessId, Commission.kindAdjustment, '${Commission.rentLabel}%']);
+    final out = <String, List<DateTime>>{};
+    for (final r in rows) {
+      final date = BusinessClock.parseWall(r['date']);
+      if (date != null) out.putIfAbsent('${r['staff_id']}', () => []).add(date);
+    }
+    return out;
+  }
+
+  /// Cómo va cada persona en un periodo (0.18.35): lo que ganó, lo que ya se le pagó de eso
+  /// y lo que falta, con el alquiler de la silla descontado. Es de la sede a la vista.
+  /// [pending]: lo que devuelve [pending], para no pedirlo dos veces.
+  Future<Map<String, StaffDay>> summaryBetween(String businessId, DateTime from, DateTime to,
+      {required Map<String, StaffMember> staff, required List<StaffEarnings> pending}) async {
+    final db = await _dbProvider.database;
+    final rows = await db.query('commissions',
+        where: 'business_id = ? AND date >= ? AND date < ?${BranchRepository.scope()}',
+        whereArgs: [businessId, from.toIso8601String(), to.toIso8601String(), ...BranchRepository.scopeArgs()]);
+    bool inside(DateTime d) => !d.isBefore(from) && d.isBefore(to);
+    final byStaff = <String, List<Commission>>{};
+    for (final c in rows.map(Commission.fromMap)) {
+      byStaff.putIfAbsent(c.staffId, () => []).add(c);
+    }
+    final due = {for (final e in pending) e.staffId: e.only((c) => inside(c.date))};
+    return {
+      for (final e in byStaff.entries)
+        e.key: () {
+          final paidItems = e.value.where((c) => c.isPaid);
+          // El alquiler lleva la hora del pago: cuenta aquí solo si pagó algo de estos días
+          final payouts = {for (final c in paidItems) if (!c.isChairRent) c.payoutId};
+          final paid = _round(paidItems
+              .where((c) => !c.isChairRent || payouts.contains(c.payoutId))
+              .fold(0.0, (s, c) => s + c.amount));
+          final missing = balanceFor(staff[e.key], due[e.key] ?? StaffEarnings(e.key, const [])).balance;
+          return (
+            services: e.value.where((c) => c.kind == Commission.kindService).length,
+            earned: _round(paid + missing),
+            paid: paid,
+            missing: missing,
+          );
+        }(),
+    };
   }
 
   /// Lo que hizo cada persona en un periodo (pagado o no), para el cierre del día.
@@ -230,7 +295,8 @@ class CommissionsRepository {
   }
 
   /// Alquiler de silla: cuántos periodos (días, semanas o meses) trabajó en lo que se
-  /// le va a pagar, y el valor a descontar
+  /// le va a pagar, y el valor a descontar. Un periodo se descuenta una sola vez, aunque
+  /// se le pague todos los días (0.18.35)
   static ({int periods, double amount}) chairRentFor(StaffMember staff, StaffEarnings earnings) {
     if (!staff.rentsChair) return (periods: 0, amount: 0);
     String keyOf(DateTime d) => switch (staff.rentPeriod) {
@@ -242,7 +308,9 @@ class CommissionsRepository {
               return '${monday.year}-${monday.month}-${monday.day}';
             }(),
         };
-    final periods = {for (final c in earnings.items.where((c) => c.kind == Commission.kindService)) keyOf(c.date)}.length;
+    final periods = {for (final c in earnings.items.where((c) => c.kind == Commission.kindService)) keyOf(c.date)}
+        .difference({for (final d in earnings.rentCharged) keyOf(d)})
+        .length;
     return (periods: periods, amount: _round(periods * staff.chairRent!));
   }
 
@@ -280,47 +348,71 @@ class CommissionsRepository {
       businessId: businessId,
       staffId: staff.id,
       kind: Commission.kindAdjustment,
-      label: 'Alquiler de silla · ${rent.periods} ${staff.rentPeriodLabel}${rent.periods == 1 ? '' : (staff.rentPeriod == 'MES' ? 'es' : 's')}',
+      label: '${Commission.rentLabel} · ${rent.periods} ${staff.rentPeriodLabel}${rent.periods == 1 ? '' : (staff.rentPeriod == 'MES' ? 'es' : 's')}',
       amount: -rent.amount,
       date: at,
       branchId: BranchRepository.active,
       updatedAt: at,
     );
-    return StaffEarnings(earnings.staffId, [...earnings.items, adj]);
+    return StaffEarnings(earnings.staffId, [...earnings.items, adj], rentCharged: earnings.rentCharged);
   }
 
   /// Paga lo pendiente. Con [fromCash] (0.18.32) la plata salió de esa caja: queda UNA
   /// salida «Pago a empleado» para que el cuadre dé. [cashAmount]: lo que de verdad salió,
   /// si la propina ya se la habían entregado antes. Si no alcanza, no se paga nada.
   Future<StaffPayout> pay(String businessId, StaffEarnings earnings,
-      {String? staffName, CashSession? fromCash, double? cashAmount, String? authRequestId, DateTime? now}) async {
-    if (earnings.items.isEmpty) throw StateError('No hay nada pendiente por pagar.');
+          {String? staffName, CashSession? fromCash, String? method, double? cashAmount, String? authRequestId, DateTime? now}) async =>
+      (await payAll(
+        businessId,
+        [(earnings: earnings, staffName: staffName, amount: cashAmount, authRequestId: authRequestId)],
+        fromCash: fromCash,
+        method: method,
+        now: now,
+      ))
+          .single;
+
+  /// Paga a varias personas de una vez (0.18.35): cada una con su pago y, si salió del
+  /// efectivo, su propia salida de caja. O quedan todos pagados, o no queda ninguno.
+  /// [method]: con qué se pagó cuando no fue de la caja (Nequi, otro banco…).
+  Future<List<StaffPayout>> payAll(String businessId, List<StaffPayment> people,
+      {CashSession? fromCash, String? method, DateTime? now}) async {
+    if (people.isEmpty || people.any((p) => p.earnings.items.isEmpty)) throw StateError('No hay nada pendiente por pagar.');
     // Cada sede paga lo que se ganó allá (0.18.13)
     final branch = BranchRepository.active;
-    if (BranchRepository.instance.viewAll.value || earnings.items.any((c) => c.branchId != branch)) {
+    if (BranchRepository.instance.viewAll.value || people.any((p) => p.earnings.items.any((c) => c.branchId != branch))) {
       throw StateError('Se paga dentro de cada sede: elige la sede donde se ganó.');
     }
-    final out = fromCash == null ? 0.0 : _round(cashAmount ?? earnings.total);
     final at = now ?? appNow();
-    final dates = earnings.items.map((c) => c.date).toList()..sort();
-    final payout = StaffPayout(
-      id: const Uuid().v4(),
-      businessId: businessId,
-      staffId: earnings.staffId,
-      fromDate: dates.first,
-      toDate: dates.last,
-      commissions: _round(earnings.commissions),
-      tips: _round(earnings.tips),
-      paidAt: at,
-      paidBy: AuthRepository.instance.currentUser?.email,
-      branchId: branch,
-    );
-    final db = await _dbProvider.database;
-    final row = payout.toMap();
-    final paid = [for (final c in earnings.items) c.copyWith(payoutId: payout.id, updatedAt: at).toMap()];
+    final paidWith = fromCash != null ? PaymentMethod.cash : method;
+    final done = <StaffPayout>[];
+    final paid = <Map<String, dynamic>>[];
+    final exits = <CashMoveItem>[];
+    for (final p in people) {
+      final dates = p.earnings.items.map((c) => c.date).toList()..sort();
+      final out = _round(p.amount ?? p.earnings.total);
+      final payout = StaffPayout(
+        id: const Uuid().v4(),
+        businessId: businessId,
+        staffId: p.earnings.staffId,
+        fromDate: dates.first,
+        toDate: dates.last,
+        commissions: _round(p.earnings.commissions),
+        tips: _round(p.earnings.tips),
+        paidAt: at,
+        paidBy: AuthRepository.instance.currentUser?.email,
+        branchId: branch,
+        paymentMethod: paidWith,
+        paidAmount: paidWith == null ? null : out,
+      );
+      done.add(payout);
+      paid.addAll([for (final c in p.earnings.items) c.copyWith(payoutId: payout.id, updatedAt: at).toMap()]);
+      if (fromCash != null && out > 0) exits.add((amount: out, note: p.staffName, authRequestId: p.authRequestId));
+    }
     // El pago, sus comisiones y la salida de la caja quedan juntos, o no queda nada
     Future<void> save(DatabaseExecutor txn) async {
-      await txn.insert('staff_payouts', row);
+      for (final p in done) {
+        await txn.insert('staff_payouts', p.toMap());
+      }
       for (final c in paid) {
         final n = await txn.update('commissions', c, where: 'id = ? AND payout_id IS NULL', whereArgs: [c['id']]);
         if (n > 0) continue;
@@ -333,30 +425,35 @@ class CommissionsRepository {
       }
     }
 
-    if (out > 0) {
-      await CashRegisterRepository.instance.addMovement(
+    if (exits.isNotEmpty) {
+      await CashRegisterRepository.instance.addMovements(
         session: fromCash!,
         kind: CashMovement.exit,
         reason: CashMovement.staffPayReason,
-        amount: out,
-        note: staffName,
-        authRequestId: authRequestId,
+        items: exits,
         together: save,
         now: now,
       );
     } else {
-      await db.transaction(save);
+      await (await _dbProvider.database).transaction(save);
     }
-    _cloud.upsertPayoutToCloud(row);
+    for (final p in done) {
+      _cloud.upsertPayoutToCloud(p.toMap());
+    }
     paid.forEach(_cloud.upsertCommissionToCloud);
-    ActivityRepository.instance.log(
-      businessId: businessId,
-      action: 'staff_payout',
-      summary: 'Pagó ${CurrencyFormatter.format(payout.total)} a ${staffName ?? 'un empleado'} '
-          '(${earnings.services} ${earnings.services == 1 ? 'servicio' : 'servicios'})',
-      data: {'payout_id': payout.id, 'staff_id': payout.staffId, 'total': payout.total},
-    );
-    return payout;
+    for (final (i, p) in done.indexed) {
+      final services = people[i].earnings.services;
+      ActivityRepository.instance.log(
+        businessId: businessId,
+        action: 'staff_payout',
+        summary: 'Pagó ${CurrencyFormatter.format(p.total)} a ${people[i].staffName ?? 'un empleado'} '
+            '($services ${services == 1 ? 'servicio' : 'servicios'})',
+        data: {'payout_id': p.id, 'staff_id': p.staffId, 'total': p.total},
+      );
+    }
+    // Lo pagado por Nequi u otro banco también se ve en Caja
+    if (exits.isEmpty && paidWith != null) DataEvents.instance.cashChanged();
+    return done;
   }
 
   Future<List<StaffPayout>> payouts(String businessId, {String? staffId, int limit = 50}) async {

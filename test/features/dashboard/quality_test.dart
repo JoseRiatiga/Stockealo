@@ -15,6 +15,9 @@ import 'package:stockealo/core/theme/app_theme.dart';
 import 'package:stockealo/core/widgets/sync_pill.dart';
 import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/dashboard/presentation/widgets/first_steps_card.dart';
+import 'package:stockealo/features/services/presentation/widgets/catalog_view.dart';
+import 'package:stockealo/features/services/models/service_models.dart';
+import 'package:stockealo/core/services/data_events.dart';
 import 'package:stockealo/features/products/presentation/widgets/idle_products_alert.dart';
 
 /// 0.16.0, fase 5: calidad y confianza
@@ -195,19 +198,44 @@ void main() {
     expect(await tester.runAsync(() => appDb.getSetting(FirstStepsCard.hiddenKey(businessId))), '1');
   });
 
-  // 0.18.21 (50): una barbería no vende productos; el primer paso son sus servicios
-  testWidgets('primeros pasos en una barbería pide agregar los servicios', (tester) async {
-    final barber = business.copyWith(servicesEnabled: true);
-    await tester.runAsync(() async {
-      await (await appDb.database).insert('services', {
-        'id': 's1', 'business_id': businessId, 'name': 'Corte', 'price': 22000, 'is_active': 1,
-        'created_at': now.toIso8601String(), 'updated_at': now.toIso8601String(),
-      });
-    });
+  // 0.18.35: un negocio de servicios tiene su propia guía. Los servicios de ejemplo ya
+  // vienen puestos: tenerlos no marca «Revisa tus precios»
+  testWidgets('primeros pasos en una barbería: precios, empleados, caja y primer trabajo', (tester) async {
+    final barber = Business(
+        id: businessId, userId: 'u1', name: 'Barbería', icon: 'barberia', createdAt: now, servicesEnabled: true, serviceType: 'BARBERIA', cashRegisterEnabled: true);
+    Future<void> insert(String table, Map<String, Object?> row) async => (await appDb.database).insert(table, row);
+    final at = now.toIso8601String();
+    await tester.runAsync(() => insert('services', {
+          'id': 's1', 'business_id': businessId, 'name': 'Corte', 'price': 22000, 'is_active': 1, 'created_at': at, 'updated_at': at,
+        }));
     await pump(tester, FirstStepsCard(business: barber, storePublished: false, now: now), until: find.textContaining('Primeros pasos'));
-    expect(find.text('Agrega tus servicios'), findsOneWidget);
+    expect(find.text('Primeros pasos · 0 de 4'), findsOneWidget);
+    for (final step in ['Revisa tus precios', 'Agrega tus empleados', 'Abre la caja', 'Registra tu primer trabajo']) {
+      expect(find.text(step), findsOneWidget);
+    }
     expect(find.text('Crea tu primer producto'), findsNothing);
-    expect(find.text('Primeros pasos · 1 de 5'), findsOneWidget, reason: 'ya trae servicios de ejemplo');
+    // Cada paso se marca solo
+    await tester.runAsync(() async {
+      await appDb.setSetting(CatalogView.seenKey(businessId), '1');
+      await insert('staff', {'id': 'e1', 'business_id': businessId, 'name': 'Luis', 'is_active': 1, 'created_at': at, 'updated_at': at});
+      await insert('work_orders', {'id': 'o1', 'number': 'o1', 'lines': '[]', 'business_id': businessId, 'status': WorkOrder.cancelled, 'created_at': at, 'updated_at': at});
+    });
+    DataEvents.instance.servicesChanged();
+    await waitFor(tester, () => find.text('Primeros pasos · 2 de 4').evaluate().isNotEmpty);
+    expect(find.text('Primeros pasos · 2 de 4'), findsOneWidget, reason: 'un trabajo cancelado no cuenta');
+    await tester.runAsync(() async {
+      await insert('cash_sessions', {'id': 'c1', 'business_id': businessId, 'opened_at': at, 'opening_amount': 0, 'opened_by': 'u1'});
+      await insert('work_orders', {'id': 'o2', 'number': 'o2', 'lines': '[]', 'business_id': businessId, 'status': WorkOrder.waiting, 'created_at': at, 'updated_at': at});
+    });
+    DataEvents.instance.servicesChanged();
+    await waitFor(tester, () => find.textContaining('Primeros pasos').evaluate().isEmpty);
+    expect(find.textContaining('Primeros pasos'), findsNothing);
+  });
+
+  testWidgets('una tienda de celulares empieza por sus productos', (tester) async {
+    final phones = Business(id: businessId, userId: 'u1', name: 'Celulares', icon: 'celulares', createdAt: now);
+    await pump(tester, FirstStepsCard(business: phones, storePublished: false, now: now), until: find.textContaining('Primeros pasos'));
+    expect(find.text('Crea tu primer producto'), findsOneWidget);
   });
 
   testWidgets('primeros pasos con la caja encendida pide abrirla', (tester) async {

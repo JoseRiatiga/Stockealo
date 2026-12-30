@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_tokens.dart';
+import '../../../../core/utils/money_input.dart';
+import '../../models/payment_method.dart';
 import '../../models/transfer_info.dart';
 
 /// Lo que se va llenando en «¿Desde dónde?» y «Referencia» (0.18.12)
@@ -14,6 +16,21 @@ class TransferController extends ChangeNotifier {
   final TextEditingController ref = TextEditingController();
 
   TransferInfo? get info => TransferInfo.of(other ? otherBank.text : bank, ref.text);
+
+  /// Escribieron «Nequi» como otro banco: Nequi es su propio medio (0.18.35). Al guardar, si
+  /// esto dice que sí, el cobro pasa a Nequi y aquí no queda nada.
+  bool takeNequi() {
+    if (!other || otherBank.text.trim().toLowerCase() != 'nequi') return false;
+    reset();
+    return true;
+  }
+
+  /// Lo mismo en un pago mixto: esa parte se suma a la de Nequi
+  static void moveToNequi(Map<String, TextEditingController> split) {
+    final from = split[PaymentMethod.transfer]!, to = split[PaymentMethod.nequi]!;
+    to.text = MoneyInput.text(MoneyInput.parse(to.text) + MoneyInput.parse(from.text));
+    from.clear();
+  }
 
   void pick(String? value) {
     // Tocar otra vez el elegido lo quita

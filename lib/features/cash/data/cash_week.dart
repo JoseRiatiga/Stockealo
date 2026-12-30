@@ -38,6 +38,9 @@ class CashWeek {
   double get exits => _sum((s) => s.exits);
   double get purchases => _sum((s) => s.cashPurchases);
 
+  /// Lo pagado a empleados por Nequi, otro banco… (0.18.35): lo de efectivo va en [exits]
+  double get staffPaid => _sum((s) => s.staffPaid.values.fold(0.0, (t, v) => t + v));
+
   /// Lo que faltó y lo que sobró al contar, cada uno aparte: que un día sobre no tapa
   /// lo que faltó otro día
   double get missing => closings.fold(0.0, (s, x) => (x.difference ?? 0) <= -1 ? s - x.difference! : s);
@@ -93,6 +96,7 @@ class CashWeek {
       '',
       if (entries >= 0.5) 'Entradas: ${money(entries)}',
       if (exits >= 0.5) 'Salidas y gastos: ${money(exits)}',
+      if (staffPaid >= 0.5) 'Pagado a empleados sin efectivo: ${money(staffPaid)}',
       if (purchases >= 0.5) 'Mercancía de contado: ${money(purchases)}',
       if (missing >= 1) 'Faltó al contar: ${money(missing)}',
       if (extra >= 1) 'Sobró al contar: ${money(extra)}',

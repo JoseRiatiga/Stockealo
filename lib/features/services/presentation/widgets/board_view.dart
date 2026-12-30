@@ -9,6 +9,7 @@ import '../../../../core/design/choice_box.dart';
 import '../../../../core/design/content_width.dart';
 import '../../../../core/design/primary_action_button.dart';
 import '../../../../core/permissions/permissions.dart';
+import '../../../../core/permissions/permission_guard.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
@@ -246,6 +247,7 @@ actions: [
   }
 
   Future<void> _receive() async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     if (_wide) return _setForm(receiving: true);
     await _received(await ReceiveForm.open(context, business: widget.business, template: _t));
   }
@@ -302,6 +304,7 @@ actions: [
 
   /// Empezar: con [who] (el botón «Empezar con ANDRÉS», 0.18.15) o eligiendo quién
   Future<void> _start(WorkOrder order, int index, {String? who}) async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     final board = _board;
     if (board == null) return;
     final chosen = who != null ? [who] : await _pickStaff(order, index, board);
@@ -314,6 +317,7 @@ actions: [
   }
 
   Future<void> _finish(WorkOrder order, int index, {bool late = false}) async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     final freed = order.lines[index].staffIds;
     final updated = await _run(() => _repo.finishLine(order, index, late: late));
     if (updated == null || !mounted) return;
@@ -349,6 +353,7 @@ actions: [
   }
 
   Future<void> _revert(WorkOrder order) async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     final board = _board;
     if (board == null) return;
     final candidates = [
@@ -426,6 +431,7 @@ actions: [
   /// Agregar, quitar o cambiar servicios de un trabajo que ya llegó (0.18.15). Lo que ya
   /// empezó no se quita; precio y estado se recalculan. En el salón aquí se elige el largo.
   Future<void> _changeServices(WorkOrder order) async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     final pick = await ServicePickerSheet.show(
       context,
       businessId: widget.business.id,
@@ -443,6 +449,7 @@ actions: [
 
   /// Placa, tipo, nombre o WhatsApp mal escritos al recibir (0.18.32)
   Future<void> _correct(WorkOrder order) async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     final saved = await CorrectDataSheet.show(context, order: order, template: _t, others: _board?.orders ?? const []);
     if (saved == null) return;
     await _load();
@@ -450,6 +457,7 @@ actions: [
   }
 
   Future<void> _cancel(WorkOrder order) async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     if (order.lines.any((l) => l.isInProgress)) {
       AppToast.showWarning(context, 'Hay un servicio en proceso: termínalo o retrocédelo primero.');
       return;
@@ -1156,6 +1164,7 @@ actions: [
       ];
 
   Future<void> _onExtra(WorkOrder o, String v) async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     final now = appNow();
     final when = '${now.day}/${now.month} ${now.hour}:${now.minute.toString().padLeft(2, '0')}';
     if (v == 'quote_send') {

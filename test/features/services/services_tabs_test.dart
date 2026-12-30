@@ -22,15 +22,19 @@ import 'package:stockealo/features/business/data/branch_repository.dart';
 import 'package:stockealo/features/business/data/business_repository.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/cash/models/cash_session.dart';
+import 'package:stockealo/features/cash/presentation/widgets/close_cash.dart';
 import 'package:stockealo/features/pro/data/pro_service.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
+import 'package:stockealo/features/sales/models/payment_method.dart';
 import 'package:stockealo/features/services/data/appointments_repository.dart';
 import 'package:stockealo/features/services/data/commissions_repository.dart';
 import 'package:stockealo/features/services/data/service_board.dart';
 import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/appointment.dart';
+import 'package:stockealo/features/services/models/commission_models.dart';
 import 'package:stockealo/features/services/models/phase_messages.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
+import 'package:stockealo/features/services/presentation/widgets/catalog_view.dart';
 import 'package:stockealo/features/services/presentation/widgets/services_actions.dart';
 import 'package:stockealo/features/services/presentation/screens/services_tab.dart';
 
@@ -50,6 +54,10 @@ void main() {
   late Directory dbDir;
   late StaffMember carlos, luis;
   late Map<String, ShopService> services;
+
+  // Otra base, vacía, en la misma fila de trabajo: cuando responde, la de la app ya terminó
+  // lo que tenía pedido. No se pregunta a la de la app: en plena transacción se trabaría.
+  Database? turn;
 
   Future<void> close() async {
     await SupabaseService.instance.waitForPendingWrites();
@@ -121,16 +129,26 @@ void main() {
     Permissions.current = Permissions.owner;
   });
   tearDownAll(() async {
+    await turn?.close();
     await close();
     if (await dbDir.exists()) await dbDir.delete(recursive: true);
   });
 
   final shot = GlobalKey();
 
+  /// Avanza paso a paso lo que se está guardando o leyendo. Espera a que cada paso termine de
+  /// verdad, no solo un tiempo fijo: en un equipo lento (GitHub) no alcanzaba (0.18.35)
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 12; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-      await tester.pump(const Duration(milliseconds: 100));
+      for (var step = 0; step < 4; step++) {
+        await tester.runAsync(() async {
+          await Future<void>.delayed(Duration(milliseconds: step == 0 ? 6 : 0));
+          turn ??= await databaseFactory.openDatabase(inMemoryDatabasePath);
+          await turn!.rawQuery('SELECT 1');
+        });
+        // El último paso mueve el reloj; los demás no, para que los avisos no se cierren
+        await tester.pump(step == 3 ? const Duration(milliseconds: 100) : null);
+      }
     }
   }
 
@@ -331,7 +349,7 @@ void main() {
       await tester.tap(find.textContaining('Pagar \$'));
       await settle(tester);
       expect(find.textContaining('¿Pagar'), findsOneWidget);
-      await tester.tap(find.text('Marcar como pagado'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Pagar'));
       await settle(tester);
       expect(await tester.runAsync(() => CommissionsRepository.instance.pending(biz)), isEmpty);
       final payouts = (await tester.runAsync(() => CommissionsRepository.instance.payouts(biz)))!;
@@ -372,9 +390,16 @@ void main() {
       await tester.tap(find.byType(Switch).at(0));
       // El segundo es el del enlace (0.18.34)
       await tester.tap(find.byType(Switch).at(2));
-      await settle(tester);
-      final saved = (await tester.runAsync(() => BusinessRepository.instance.getActiveBusiness('u1')))!;
-      final messages = PhaseMessages.of(saved.serviceMessages, ServiceTemplate.lavadero);
+      // Los dos guardados van en fila: en un equipo lento el segundo tarda más (0.18.35)
+      late PhaseMessages messages;
+      for (var i = 0; i < 20; i++) {
+        await settle(tester);
+        final saved = (await tester.runAsync(() => BusinessRepository.instance.getActiveBusiness('u1')))!;
+        messages = PhaseMessages.of(saved.serviceMessages, ServiceTemplate.lavadero);
+        // Antes de tocar también había 2 apagados: el primero dice que ya se guardó
+        if (!messages.phases.values.first.enabled && messages.phases.values.where((m) => !m.enabled).length == 2) break;
+      }
+      expect(messages.phases.values.first.enabled, isFalse);
       expect(messages.phases.values.where((m) => !m.enabled), hasLength(2));
       expect(messages.phases.values.first.text, 'Hola {cliente}, ya lo tenemos');
       await done(tester);
@@ -472,7 +497,7 @@ void main() {
   });
 
   for (final width in [390.0, 1240.0]) {
-    testWidgets('pagar con la plata de la caja: hay que decir de dónde salió (${width.toInt()})', (tester) async {
+    testWidgets('pagar con la plata de la caja: viene marcado el efectivo y se descuenta (${width.toInt()})', (tester) async {
       await tester.runAsync(() async {
         await (await AppDatabase.instance.database).update('businesses', {'cash_register_enabled': 1});
         await CashRegisterRepository.instance.openSession(businessId: biz, openingAmount: 200000, openedBy: 'Ana');
@@ -485,12 +510,10 @@ void main() {
       await settle(tester);
       await tester.tap(find.textContaining('Pagar \$'));
       await settle(tester);
-      FilledButton pay() => tester.widget(find.widgetWithText(FilledButton, 'Marcar como pagado'));
-      expect(pay().onPressed, isNull, reason: 'nada viene marcado');
-      await tester.tap(find.text('De la caja'));
-      await tester.pump();
+      expect(find.textContaining('Hay \$'), findsOneWidget);
+      expect(find.textContaining(PaymentMethod.banksHint), findsOneWidget, reason: 'Otro banco dice cuáles');
       await preview(tester, 'pagar_caja_${width.toInt()}');
-      await tester.tap(find.text('Marcar como pagado'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Pagar'));
       await settle(tester);
       expect(find.text('Pago registrado'), findsOneWidget);
       final moves = (await tester.runAsync(() async => (await AppDatabase.instance.database).query('cash_movements')))!;
@@ -498,6 +521,110 @@ void main() {
       await done(tester);
     });
   }
+
+  for (final width in [390.0, 1240.0]) {
+    testWidgets('pagar a todos de una vez, y lo de ayer aparte (0.18.35) (${width.toInt()})', (tester) async {
+      final now = appNow();
+      await tester.runAsync(() async {
+        await (await AppDatabase.instance.database).update('businesses', {'cash_register_enabled': 1});
+        await CashRegisterRepository.instance.openSession(businessId: biz, openingAmount: 200000, openedBy: 'Ana');
+        final db = await AppDatabase.instance.database;
+        final staff = await ServicesRepository.instance.getStaff(biz);
+        for (final (i, s) in staff.take(2).indexed) {
+          await db.insert('commissions', Commission(
+            id: 'hoy$i', businessId: biz, staffId: s.id, label: 'Lavado', base: 20000, pct: 50, amount: 10000.0 + i * 1000, date: now, updatedAt: now,
+          ).toMap());
+        }
+        final before = DateTime(now.year, now.month, now.day - 40);
+        await db.insert('commissions', Commission(
+          id: 'antes', businessId: biz, staffId: staff.first.id, label: 'Lavado', amount: 5000, date: before, updatedAt: before,
+        ).toMap());
+      });
+      await open(tester, width, cash: true);
+      await go(tester, 'Comisiones');
+      expect(find.textContaining('Aparte hay \$5.000 de días anteriores'), findsOneWidget);
+      await preview(tester, 'comisiones_hoy_${width.toInt()}');
+      await tester.tap(find.text('Pagar a todos \$21.000'));
+      await settle(tester);
+      expect(find.text('¿Pagar \$21.000 a 2 empleados?'), findsOneWidget);
+      await preview(tester, 'pagar_todos_${width.toInt()}');
+      await tester.tap(find.widgetWithText(FilledButton, 'Pagar'));
+      await settle(tester);
+      expect(find.textContaining('Pagaste \$21.000 a 2 empleados en efectivo'), findsOneWidget);
+      final moves = (await tester.runAsync(() async => (await AppDatabase.instance.database).query('cash_movements')))!;
+      expect([for (final m in moves) m['amount']]..sort((a, b) => (a! as num).compareTo(b! as num)), [10000, 11000]);
+      final left = (await tester.runAsync(() => CommissionsRepository.instance.pending(biz)))!;
+      expect(left.single.total, 5000, reason: 'lo de antes no se pagó sin decirlo');
+      await done(tester);
+    });
+  }
+
+  // 0.18.35: estos interruptores de los roles existían, pero ninguna pantalla los miraba
+  testWidgets('sin «Recibir y mover trabajos» mira el trabajo pero no lo mueve; sin «Ver lo ganado hoy» no ve la plata', (tester) async {
+    await tester.runAsync(() => receive('JKL23H', ['Lavado completo'], ago: 5));
+    Permissions.current = Permissions.cashier;
+    Permissions.applyBusiness(builtins: {
+      Permissions.cashier: Permissions.defaultsFor(Permissions.cashier)
+          .difference({Perm.servicesWork, Perm.servicesCharge, Perm.appointments, Perm.myCommissions}),
+    });
+    addTearDown(Permissions.applyBusiness);
+    await open(tester, 1240, role: 'CASHIER');
+    expect(find.textContaining('+ Recibir'), findsNothing);
+    expect(find.text('JKL23H'), findsWidgets);
+    await tester.tap(find.textContaining('Empezar con').first);
+    await settle(tester);
+    expect(find.textContaining('Tu rol no permite «Recibir y mover trabajos»'), findsOneWidget);
+    final order = (await tester.runAsync(() => repo.loadBoard(biz)))!.orders.single;
+    expect(order.status, WorkOrder.waiting, reason: 'no se empezó');
+    await go(tester, 'Agenda');
+    expect(find.textContaining('+ Agendar cita'), findsNothing);
+    await tester.runAsync(() async => deliver(order));
+    await go(tester, 'Empleados');
+    await tester.tap(find.text('Carlos Pérez').first);
+    await settle(tester);
+    expect(find.textContaining('comisión'), findsNothing);
+    await done(tester);
+  });
+
+  testWidgets('desde Primeros pasos se abre la sección pedida (0.18.35)', (tester) async {
+    await open(tester, 390);
+    ServicesTab.openRequest.value = ServicesSection.catalog;
+    await settle(tester);
+    expect(ServicesTab.openRequest.value, isNull);
+    expect(find.textContaining('Lavado completo'), findsWidgets);
+    expect(await tester.runAsync(() => AppDatabase.instance.getSetting(CatalogView.seenKey(biz))), '1');
+    await done(tester);
+  });
+
+  testWidgets('al cerrar la caja avisa a quién falta pagarle de este turno (0.18.35)', (tester) async {
+    late CashSession session;
+    late CashSummary summary;
+    await tester.runAsync(() async {
+      await (await AppDatabase.instance.database).update('businesses', {'cash_register_enabled': 1});
+      session = await CashRegisterRepository.instance.openSession(businessId: biz, openingAmount: 0, openedBy: 'Ana');
+      await deliver(await receive('JKL23H', ['Lavado completo'], ago: 90));
+      summary = await CashRegisterRepository.instance.summarize(session);
+    });
+    Future<void> form() async {
+      await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CloseCashForm(
+                key: UniqueKey(), session: session, summary: summary, servicesLines: const ['Servicios: 1'], servicesExtra: const {}, onClosed: (_) {}),
+          ),
+        ),
+      ));
+      await settle(tester);
+    }
+
+    await form();
+    expect(find.textContaining('Te falta pagarle \$'), findsOneWidget);
+    Permissions.current = Permissions.cashier;
+    await form();
+    expect(find.textContaining('Te falta pagarle'), findsNothing, reason: 'no ve las comisiones de todos');
+    await done(tester);
+  });
 
   testWidgets('si en la caja no alcanza avisa y no paga; con otro medio sí se puede', (tester) async {
     await tester.runAsync(() async {
@@ -507,24 +634,19 @@ void main() {
       await CashRegisterRepository.instance.addMovement(session: session, kind: CashMovement.exit, reason: 'RETIRO', amount: 14000);
     });
     Future<int> payouts() async => (await tester.runAsync(() => CommissionsRepository.instance.payouts(biz)))!.length;
-    Future<void> pay(String source) async {
-      await tester.tap(find.textContaining('Pagar \$').first);
-      await settle(tester);
-      await tester.tap(find.text(source));
-      await tester.pump();
-      await tester.tap(find.text('Marcar como pagado'));
-      await settle(tester);
-    }
-
+    FilledButton pay() => tester.widget(find.widgetWithText(FilledButton, 'Pagar'));
     await open(tester, 1240, cash: true);
     await go(tester, 'Comisiones');
-    await tester.tap(find.text('Carlos Pérez').first);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Pagar'));
     await settle(tester);
-    await pay('De la caja');
+    expect(find.textContaining('en efectivo.'), findsOneWidget, reason: 'dice cuánto falta');
+    expect(pay().onPressed, isNull);
     expect(await payouts(), 0);
-    await tester.pump(const Duration(seconds: 10)); // se va el aviso
+    await tester.tap(find.text('Nequi'));
+    await tester.pump();
+    expect(find.textContaining('saldo de antes'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Pagar'));
     await settle(tester);
-    await pay('Otro medio (Nequi, banco…)');
     expect(await payouts(), 1);
     await done(tester);
   });

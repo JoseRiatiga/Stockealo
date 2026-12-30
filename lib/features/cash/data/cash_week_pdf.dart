@@ -50,6 +50,7 @@ Future<({Uint8List bytes, String fileName})> cashWeekPdf({required Business busi
       title('Movimientos y cierre'),
       row('Entradas', money(week.entries)),
       row('Salidas y gastos', money(week.exits)),
+      if (week.staffPaid >= 0.5) row('Pagado a empleados sin efectivo', money(week.staffPaid)),
       row('Mercancía de contado', money(week.purchases)),
       if (week.missing >= 1) row('Faltó al contar', money(week.missing), bold: true),
       if (week.extra >= 1) row('Sobró al contar', money(week.extra), bold: true),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/services/data_events.dart';
 
 import '../../../../core/design/app_card.dart';
+import '../../../../core/permissions/permissions.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/business_clock.dart';
 import '../../../../core/utils/clock_text.dart';
@@ -385,9 +386,10 @@ class _EmployeesViewState extends State<EmployeesView> {
               label: 'Hoy',
               value: earned == null
                   ? 'Sin servicios cobrados todavía'
-                  : '${earned.services} ${earned.services == 1 ? 'servicio' : 'servicios'} · '
-                      '${s.rentsChair ? 'le toca' : 'comisión'} ${CurrencyFormatter.format(earned.commissions)}'
-                      '${earned.tips > 0 ? ' · propinas ${CurrencyFormatter.format(earned.tips)}' : ''}',
+                  : '${earned.services} ${earned.services == 1 ? 'servicio' : 'servicios'}'
+                      // «Ver lo ganado hoy» (0.18.35): apagado, solo cuántos hizo
+                      '${!Permissions.mine(Perm.myCommissions) ? '' : ' · ${s.rentsChair ? 'le toca' : 'comisión'} ${CurrencyFormatter.format(earned.commissions)}'
+                          '${earned.tips > 0 ? ' · propinas ${CurrencyFormatter.format(earned.tips)}' : ''}'}',
             ),
             if (widget.onOpenCommissions != null) ...[
               Divider(height: 1, color: c.line),

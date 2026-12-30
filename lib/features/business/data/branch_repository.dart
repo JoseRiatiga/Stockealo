@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../../core/services/data_events.dart';
+import '../../../core/services/cloud_pages.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/services/sync_queue.dart';
 import '../../../core/utils/business_clock.dart';
@@ -222,12 +223,12 @@ class BranchRepository extends ChangeNotifier {
         for (final b in (data['branches'] as List? ?? const []))
           Branch.fromMap({...Map<String, dynamic>.from(b as Map), 'business_id': businessId}),
       ];
-      final stock = list.isEmpty ? const <dynamic>[] : await client.from('branch_stock').select().eq('business_id', businessId);
+      final stock = list.isEmpty ? const <dynamic>[] : await CloudPages.all(client, 'branch_stock', eq: {'business_id': businessId}, key: ['branch_id', 'product_id', 'variant_key']);
       // Precios por sede (0.18.12); si la nube todavía no tiene la tabla, se quedan los del celular
       List<dynamic>? prices;
       if (list.isNotEmpty) {
         try {
-          prices = await client.from('branch_prices').select().eq('business_id', businessId);
+          prices = await CloudPages.all(client, 'branch_prices', eq: {'business_id': businessId}, key: ['branch_id', 'item_id']);
         } catch (e) {
           debugPrint('Precios por sede sin bajar: $e');
         }

@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/services/data_events.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/services/cloud_pages.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/business_clock.dart';
 import '../../products/models/product.dart';
@@ -365,11 +366,10 @@ class TransferRepository {
   ];
 
   Future<void> _refreshLots(String businessId) async {
-    final rows = await SupabaseService.instance.client!.from('product_lots').select().eq('business_id', businessId);
+    final rows = await CloudPages.all(SupabaseService.instance.client!, 'product_lots', eq: {'business_id': businessId});
     final db = await AppDatabase.instance.database;
     await db.transaction((txn) async {
-      for (final r in rows as List) {
-        final row = Map<String, dynamic>.from(r as Map);
+      for (final row in rows) {
         await txn.insert('product_lots', {for (final k in _lotColumns) k: row[k]}, conflictAlgorithm: ConflictAlgorithm.replace);
       }
     });

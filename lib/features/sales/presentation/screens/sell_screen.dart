@@ -102,6 +102,17 @@ class _Payment extends ChangeNotifier {
   /// Lo que se guarda con la venta
   TransferInfo? get transferInfo => asksTransfer ? transfer.info : null;
 
+  /// «Nequi» escrito como otro banco pasa a Nequi (0.18.35)
+  void settle() {
+    if (!asksTransfer || !transfer.takeNequi()) return;
+    if (method == PaymentMethod.mixed) {
+      TransferController.moveToNequi(mixed);
+    } else {
+      method = PaymentMethod.nequi;
+    }
+    notifyListeners();
+  }
+
   void set(String m) {
     method = m;
     received = null;
@@ -389,6 +400,7 @@ class _SellScreenState extends State<SellScreen> {
       return;
     }
     final total = _cart.total;
+    _pay.settle();
     final method = _pay.method;
     final customer = _customer.text.trim();
 
@@ -1474,7 +1486,7 @@ class _SellScreenState extends State<SellScreen> {
   Widget _methods() {
     return LayoutBuilder(builder: (context, box) {
       const gap = AppSpace.sm - 2;
-      // Tres columnas solo si cabe «Transferencia» con su ícono (0.16.6, hallazgo 14)
+      // Tres columnas solo si cabe «Otro banco» con su ícono (0.16.6, hallazgo 14)
       final cols = (box.maxWidth - gap * 2) / 3 >= 124 ? 3 : 2;
       final w = (box.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(

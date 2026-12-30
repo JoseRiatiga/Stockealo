@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/design/app_card.dart';
 import '../../../../core/design/qty_stepper.dart';
+import '../../../../core/permissions/permissions.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/business_clock.dart';
@@ -108,6 +110,32 @@ abstract final class ShiftServices {
     return (lines(extra, staff), extra);
   }
 
+  /// «Te falta pagarle $43.000 de este turno a Mateo y Luis» (0.18.35): solo avisa antes
+  /// de cerrar, no se guarda. Null si no falta nada o si no ve las comisiones de todos
+  static Future<String?> unpaid(CashSession session) async {
+    if (!Permissions.mine(Perm.allCommissions)) return null;
+    final repo = CommissionsRepository.instance;
+    final staff = {
+      for (final s in await ServicesRepository.instance.getStaff(session.businessId, includeInactive: true, where: StaffWhere.all)) s.id: s
+    };
+    var total = 0.0;
+    final names = <String>[];
+    for (final e in await repo.pending(session.businessId, from: session.openedAt)) {
+      final due = CommissionsRepository.balanceFor(staff[e.staffId], e.only((c) => c.branchId == session.branchId)).balance;
+      if (due < 0.5) continue;
+      total += due;
+      names.add(staff[e.staffId]?.name ?? 'un empleado');
+    }
+    if (names.isEmpty) return null;
+    final who = switch (names.length) {
+      1 => names.first,
+      2 || 3 => '${names.sublist(0, names.length - 1).join(', ')} y ${names.last}',
+      final n => '$n empleados',
+    };
+    return 'Te falta ${names.length == 1 ? 'pagarle' : 'pagarles'} ${CurrencyFormatter.format(total)} de este turno a $who. '
+        'Si lo pagas de esta caja, hazlo antes de cerrar, en Servicios › Comisiones.';
+  }
+
   /// Las líneas de servicios del tiquete, con lo que se guarda en el resumen del cierre
   static List<String> lines(Map<String, dynamic> extra, Map<String, String> staff) {
     final delivered = (extra['services_delivered'] as num?)?.toInt();
@@ -172,6 +200,18 @@ class _CloseCashFormState extends State<CloseCashForm> {
   bool _byDenomination = false;
   bool _saving = false;
 
+  /// Lo que falta pagarles a los empleados, si el negocio usa Servicios
+  String? _unpaid;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.servicesLines.isEmpty) return;
+    ShiftServices.unpaid(widget.session).then((v) {
+      if (mounted && v != null) setState(() => _unpaid = v);
+    }, onError: (Object e) => debugPrint('Pago a empleados al cerrar: $e'));
+  }
+
   @override
   void dispose() {
     _counted.dispose();
@@ -225,6 +265,11 @@ class _CloseCashFormState extends State<CloseCashForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_unpaid case final text?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpace.md),
+            child: AppCard(child: Text(text, style: AppText.body(context, color: ToneColors.of(context, AppTone.warning).text))),
+          ),
         for (final h in widget.header) ...[h, const SizedBox(height: AppSpace.md)],
         if (widget.header.isNotEmpty)
           const SectionLabel('CUENTA EL EFECTIVO', padding: EdgeInsets.fromLTRB(0, AppSpace.sm, 0, AppSpace.xs)),

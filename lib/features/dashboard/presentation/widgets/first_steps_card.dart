@@ -6,6 +6,9 @@ import '../../../../core/services/data_events.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../business/models/business.dart';
 import '../../../home/navigation/app_places.dart';
+import '../../../services/models/service_models.dart';
+import '../../../services/presentation/screens/services_tab.dart';
+import '../../../services/presentation/widgets/catalog_view.dart';
 import '../../../store/data/online_store_service.dart';
 import '../../../team/presentation/screens/employees_screen.dart';
 import '../../../home/navigation/app_pane.dart';
@@ -24,7 +27,8 @@ class FirstStep {
 }
 
 /// Primeros pasos para un negocio nuevo (0.16.0, fase 5): crear el primer producto,
-/// abrir la caja, la primera venta, invitar al equipo y publicar la tienda. Lo ve el
+/// abrir la caja, la primera venta, invitar al equipo y publicar la tienda. En un negocio
+/// de servicios (0.18.35): sus precios, sus empleados, la caja y el primer trabajo. Lo ve el
 /// dueño; desaparece con lo básico hecho, si ya vendió otro día o con «Ya sé usarla».
 class FirstStepsCard extends StatefulWidget {
   final Business business;
@@ -59,6 +63,7 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
     DataEvents.instance.salesVersion.addListener(_load);
     DataEvents.instance.productsVersion.addListener(_load);
     DataEvents.instance.cashVersion.addListener(_load);
+    DataEvents.instance.servicesVersion.addListener(_load);
     _load();
   }
 
@@ -67,6 +72,7 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
     DataEvents.instance.salesVersion.removeListener(_load);
     DataEvents.instance.productsVersion.removeListener(_load);
     DataEvents.instance.cashVersion.removeListener(_load);
+    DataEvents.instance.servicesVersion.removeListener(_load);
     super.dispose();
   }
 
@@ -101,6 +107,14 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
     }
     final products = await FirstSale.products(b.id);
     final cash = await _count('SELECT COUNT(*) FROM cash_sessions WHERE business_id = ?', [b.id]);
+    // Un negocio nuevo trae la caja apagada: primero hay que activarla (0.16.3)
+    final cashStep = b.cashRegisterEnabled
+        ? FirstStep('Abre la caja', done: cash > 0, go: () => AppPlace.go(AppPlace.caja))
+        : FirstStep('Activa la caja', done: false, go: () => AppPlace.go(AppPlace.caja));
+    // Un negocio de servicios sin productos (barbería, lavadero) tiene su propia guía
+    if (products == 0 && (b.servicesEnabled || ServiceTemplate.isServiceBusiness(b.icon))) {
+      return _showSteps(await _serviceSteps(b, cashStep), basics: 4);
+    }
     // Una venta de verdad: sin anular y no una devolución (0.17.0)
     final sales = await FirstSale.count(b.id);
     final team = await _count('SELECT COUNT(*) FROM business_members WHERE business_id = ?', [b.id]);
@@ -112,19 +126,9 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
         published = false;
       }
     }
-    // Un negocio de servicios sin productos (barbería, lavadero) empieza por sus
-    // servicios, no por un producto (0.18.21)
-    final services = b.servicesEnabled && products == 0
-        ? await _count('SELECT COUNT(*) FROM services WHERE business_id = ? AND is_active = 1', [b.id])
-        : null;
     final steps = [
-      services != null
-          ? FirstStep('Agrega tus servicios', done: services > 0, go: () => AppPlace.go(AppPlace.servicios))
-          : FirstStep('Crea tu primer producto', done: products > 0, go: () => AppPlace.go(AppPlace.productos)),
-      // Un negocio nuevo trae la caja apagada: primero hay que activarla (0.16.3)
-      b.cashRegisterEnabled
-          ? FirstStep('Abre la caja', done: cash > 0, go: () => AppPlace.go(AppPlace.caja))
-          : FirstStep('Activa la caja', done: false, go: () => AppPlace.go(AppPlace.caja)),
+      FirstStep('Crea tu primer producto', done: products > 0, go: () => AppPlace.go(AppPlace.productos)),
+      cashStep,
       FirstStep('Haz tu primera venta', done: sales > 0, go: () => AppPlace.go(AppPlace.vender)),
       FirstStep(
         'Invita a alguien de tu equipo',
@@ -135,16 +139,38 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
     ];
     final needs = products > 0 && sales == 0;
     final pick = needs ? await FirstSale.pickProduct(b.id) : null;
-    if (mounted) {
-      setState(() {
-        // Lo básico (producto, caja y venta) basta (0.18.20): invitar al equipo y la
-        // tienda son sugerencias, y una tienda sin empleados quedaba en «4 de 5» para siempre
-        _steps = steps.take(3).every((s) => s.done) ? const [] : steps;
-        _needsFirstSale = needs;
-        _firstProduct = pick?.$1;
-        _firstVariant = pick?.$2;
-      });
+    // Lo básico (producto, caja y venta) basta (0.18.20): invitar al equipo y la
+    // tienda son sugerencias, y una tienda sin empleados quedaba en «4 de 5» para siempre
+    _showSteps(steps, basics: 3, needsFirstSale: needs, pick: pick);
+  }
+
+  void _showSteps(List<FirstStep> steps, {required int basics, bool needsFirstSale = false, (Product, ProductVariant?)? pick}) {
+    if (!mounted) return;
+    setState(() {
+      _steps = steps.take(basics).every((s) => s.done) ? const [] : steps;
+      _needsFirstSale = needsFirstSale;
+      _firstProduct = pick?.$1;
+      _firstVariant = pick?.$2;
+    });
+  }
+
+  Future<List<FirstStep>> _serviceSteps(Business b, FirstStep cashStep) async {
+    final ready = b.servicesEnabled && b.serviceType != null;
+    // Los servicios de ejemplo ya vienen puestos: tenerlos no quiere decir que los revisó
+    final seen = ready && await AppDatabase.instance.getSetting(CatalogView.seenKey(b.id)) == '1';
+    final staff = await _count('SELECT COUNT(*) FROM staff WHERE business_id = ? AND is_active = 1', [b.id]);
+    final works = await _count('SELECT COUNT(*) FROM work_orders WHERE business_id = ? AND status <> ?', [b.id, WorkOrder.cancelled]);
+    void open(ServicesSection s) {
+      ServicesTab.openRequest.value = s;
+      AppPlace.go(AppPlace.servicios);
     }
+
+    return [
+      FirstStep('Revisa tus precios', done: seen, go: () => open(ServicesSection.catalog)),
+      FirstStep('Agrega tus empleados', done: staff > 0, go: () => open(ServicesSection.employees)),
+      cashStep,
+      FirstStep('Registra tu primer trabajo', done: works > 0, go: () => open(ServicesSection.board)),
+    ];
   }
 
   Future<void> _hide() async {

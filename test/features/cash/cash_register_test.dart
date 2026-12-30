@@ -341,7 +341,7 @@ void main() {
     final mixed = list.last;
     expect(mixed.total, 9000);
     expect(mixed.byMethod, {'EFECTIVO': 6000, 'TRANSFERENCIA': 3000});
-    expect(mixed.methodLabel, 'Efectivo + Transferencia');
+    expect(mixed.methodLabel, 'Efectivo + Otro banco');
     expect(mixed.seller, 'ana@x.com');
     expect(list[1].isReturn, isTrue);
     expect(list[1].total, -3000);

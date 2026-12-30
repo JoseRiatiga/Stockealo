@@ -128,7 +128,7 @@ class ServiceReceipt {
       total: total,
       paymentMethod: methods.length > 1
           ? PaymentMethod.label(PaymentMethod.mixed)
-          : TransferInfo.paymentLabel(methods.keys.single, _first.transferBank, _first.transferRef),
+          : TransferInfo.paymentLabel(methods.keys.single, _first.transferBank, _first.transferRef, receipt: true),
       customerName: _first.customerName ?? order.customerName,
       header: [if ((order.plate ?? '').isNotEmpty) TicketRow('Placa', order.plate!)],
       sellerName: _staff.isEmpty ? _first.sellerName : _staff,
@@ -142,7 +142,7 @@ class ServiceReceipt {
       branch: BranchRepository.instance.ticketBranch(order.branchId),
       after: [
         if (methods.length > 1)
-          for (final e in methods.entries) TicketRow('  ${PaymentMethod.label(e.key)}', money(e.value)),
+          for (final e in methods.entries) TicketRow('  ${PaymentMethod.receiptLabel(e.key)}', money(e.value)),
         // La propina es del empleado: va aparte y no suma en la venta
         if (tip > 0) TicketRow(_staff.isEmpty ? 'Propina' : 'Propina para $_staff', money(tip)),
         if (tip > 0 && !isCredit) TicketRow('Pagó en total', money(total + tip), bold: true),

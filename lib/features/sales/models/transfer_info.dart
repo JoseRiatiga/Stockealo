@@ -66,8 +66,10 @@ class TransferInfo {
   }
 
   /// La forma de pago con su banco: «Transferencia · Bancolombia · Ref. 4821»
-  static String paymentLabel(String? method, String? bank, String? ref) {
+  /// Con [receipt], sin banco dice «Transferencia» (lo lee el cliente); en la app, «Otro banco»
+  static String paymentLabel(String? method, String? bank, String? ref, {bool receipt = false}) {
     final extra = describe(bank, ref);
-    return extra == null ? PaymentMethod.label(method) : '${PaymentMethod.label(method)} · $extra';
+    if (extra != null) return '${PaymentMethod.receiptLabel(method)} · $extra';
+    return receipt ? PaymentMethod.receiptLabel(method) : PaymentMethod.label(method);
   }
 }

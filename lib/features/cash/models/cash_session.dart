@@ -300,6 +300,19 @@ class CashSummary {
   /// domiciliario: se muestran para que el medio cuadre, no suman a nada
   final Map<String, double> deliveryFees;
 
+  /// Lo pagado a empleados por un medio que no es efectivo (0.18.35): se resta de lo que
+  /// entró por ese medio, no de lo vendido ni del efectivo esperado
+  final Map<String, double> staffPaid;
+
+  /// Lo que queda de lo que entró en el turno por un medio que no es efectivo: ventas,
+  /// abonos, propinas y domicilios, menos lo pagado a empleados
+  double inMethod(String code) =>
+      (byMethod[code] ?? 0) +
+      (byMethod['ABONO_$code'] ?? 0) +
+      (tipsByMethod[code] ?? 0) +
+      (deliveryFees[code] ?? 0) -
+      (staffPaid[code] ?? 0);
+
   /// El desglose para mostrar: solo si al menos una transferencia dijo su banco.
   /// Del banco con más plata al de menos; «Sin banco» al final
   List<MapEntry<String, double>> get bankBreakdown {
@@ -326,6 +339,7 @@ class CashSummary {
     this.byMethod = const {},
     this.byBank = const {},
     this.deliveryFees = const {},
+    this.staffPaid = const {},
   });
 
   double get tipsToDeliver => tipsIn - tipsOut;
@@ -364,6 +378,7 @@ class CashSummary {
       byMethod: map('by_method'),
       byBank: map('by_bank'),
       deliveryFees: map('delivery_fees'),
+      staffPaid: map('staff_paid'),
     );
   }
 
@@ -384,6 +399,7 @@ class CashSummary {
         // Por banco (0.18.28), para el resumen de la semana
         if (byBank.isNotEmpty) 'by_bank': byBank,
         if (deliveryFees.isNotEmpty) 'delivery_fees': deliveryFees,
+        if (staffPaid.isNotEmpty) 'staff_paid': staffPaid,
         'expected': expected,
       };
 }

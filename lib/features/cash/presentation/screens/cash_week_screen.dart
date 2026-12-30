@@ -216,6 +216,7 @@ class _CashWeekScreenState extends State<CashWeekScreen> {
       const SizedBox(height: AppSpace.sm),
       CashRow('Entradas', week.entries),
       CashRow('Salidas y gastos', week.exits == 0 ? 0 : -week.exits),
+      if (week.staffPaid >= 0.5) CashRow('Pagado a empleados sin efectivo', -week.staffPaid),
       CashRow('Mercancía de contado', week.purchases == 0 ? 0 : -week.purchases),
       Divider(height: AppSpace.lg, color: c.line),
       if (week.missing >= 1) CashRow('Faltó al contar', -week.missing, bold: true),

@@ -319,7 +319,7 @@ class SaleCard extends StatelessWidget {
           row('Forma de pago', PaymentMethod.label(sale.paymentMethod)),
           // Banco y referencia de la transferencia (0.18.12)
           if (TransferInfo.describe(sale.transferBank, sale.transferRef) != null)
-            row('Transferencia', TransferInfo.describe(sale.transferBank, sale.transferRef)!),
+            row('Banco', TransferInfo.describe(sale.transferBank, sale.transferRef)!),
           for (final e in split.entries) row('   ${PaymentMethod.label(e.key)}', CurrencyFormatter.format(e.value)),
           if (sale.customerName != null && sale.customerName!.trim().isNotEmpty) row('Cliente', sale.customerName!),
           if (sale.sellerName != null && sale.sellerName!.trim().isNotEmpty) row('Vendió', sale.sellerName!),

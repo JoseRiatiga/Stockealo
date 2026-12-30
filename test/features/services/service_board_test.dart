@@ -494,6 +494,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await tester.pumpWidget(MaterialApp(theme: AppTheme.lightTheme, home: Scaffold(body: CommissionsView(business: business))));
+    for (var i = 0; i < 40 && find.text('Todo lo pendiente').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump();
+    }
+    await tester.tap(find.text('Todo lo pendiente'));
     for (var i = 0; i < 40 && find.textContaining('Te debe').evaluate().isEmpty; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
       await tester.pump();
@@ -505,7 +510,7 @@ void main() {
     expect(find.textContaining('Alquiler de la semana −'), findsOneWidget);
     expect(find.text('Juan te debe'), findsOneWidget);
     expect(find.text('\$90.000'), findsWidgets);
-    expect(find.textContaining('Pagar'), findsNothing);
+    expect(find.textContaining('Pagar'), findsNothing, reason: 'ni «Pagar a todos»');
   });
 
   test('historial en vivo por placa, nombre o teléfono', () async {

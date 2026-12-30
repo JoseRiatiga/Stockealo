@@ -318,6 +318,7 @@ class ServicesRepository {
     final updated = await db.update('staff', row, where: 'id = ?', whereArgs: [staff.id]);
     if (updated == 0) await db.insert('staff', row);
     _cloud.upsertStaffToCloud(row);
+    DataEvents.instance.servicesChanged();
     ActivityRepository.instance.log(
       businessId: staff.businessId,
       action: ActivityAction.staffChange,

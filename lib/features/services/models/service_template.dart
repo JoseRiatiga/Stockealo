@@ -273,6 +273,12 @@ class ServiceTemplate {
         _ => null,
       };
 
+  /// Vive de sus servicios. Una tienda de celulares o de motos también puede tener taller,
+  /// pero empieza por sus productos.
+  static bool isServiceBusiness(String? businessKind) =>
+      suggestedFor(businessKind) != null &&
+      !const {'llantas', 'motos', 'bicicletas', 'celulares', 'computadores', 'electronica'}.contains(businessKind);
+
   /// Plantilla del negocio. Los códigos de la 0.11.0 siguen funcionando:
   /// "Lavadero de motos" pasó a "Lavadero de motos y carros".
   static ServiceTemplate of(String? code) {

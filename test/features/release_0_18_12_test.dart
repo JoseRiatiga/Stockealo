@@ -1,5 +1,8 @@
 import 'dart:io';
 
+import 'package:stockealo/features/sales/presentation/widgets/transfer_fields.dart';
+import 'package:stockealo/core/utils/money_input.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -88,6 +91,24 @@ void main() {
 
   // ---------------------------------------------------------------------------
   group('Parte 1: Transferencia con banco y referencia', () {
+    test('«Nequi» escrito como otro banco pasa a Nequi (0.18.35)', () {
+      final t = TransferController()
+        ..pickOther()
+        ..otherBank.text = ' nequi ';
+      expect(t.takeNequi(), isTrue);
+      expect(t.info, isNull, reason: 'no queda como banco');
+      t
+        ..pickOther()
+        ..otherBank.text = 'Bancoomeva';
+      expect(t.takeNequi(), isFalse);
+      expect(t.info?.bank, 'Bancoomeva');
+      final split = {for (final m in PaymentMethod.forMixed) m: TextEditingController()};
+      split[PaymentMethod.nequi]!.text = '5000';
+      split[PaymentMethod.transfer]!.text = '7000';
+      TransferController.moveToNequi(split);
+      expect((MoneyInput.parse(split[PaymentMethod.nequi]!.text), split[PaymentMethod.transfer]!.text), (12000, ''));
+    });
+
     test('los datos se limpian y solo aplican si entró algo por transferencia', () {
       expect(TransferInfo.of('  ', ''), isNull);
       expect(TransferInfo.of(' Nu ', ' 4821 ')!.bank, 'Nu');
@@ -96,7 +117,8 @@ void main() {
       expect(TransferInfo.appliesTo(PaymentMethod.mixed, {PaymentMethod.cash: 10}), isFalse);
       expect(TransferInfo.appliesTo(PaymentMethod.mixed, {PaymentMethod.transfer: 10}), isTrue);
       expect(TransferInfo.paymentLabel(PaymentMethod.transfer, 'Bancolombia', '4821'), 'Transferencia · Bancolombia · Ref. 4821');
-      expect(TransferInfo.paymentLabel(PaymentMethod.transfer, null, null), 'Transferencia');
+      expect(TransferInfo.paymentLabel(PaymentMethod.transfer, null, null), 'Otro banco');
+      expect(TransferInfo.paymentLabel(PaymentMethod.transfer, null, null, receipt: true), 'Transferencia', reason: 'en el recibo');
       expect(TransferInfo.mainBanks, isNot(contains('Nequi')), reason: 'Nequi es su propia forma de pago');
     });
 

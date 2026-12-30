@@ -269,6 +269,7 @@ class _AgendaViewState extends State<AgendaView> {
 
   /// Nueva cita: a la hora que se tocó o la que se propone
   Future<void> _new({DateTime? at, String? staffId}) async {
+    if (!PermissionGuard.check(context, Perm.appointments)) return;
     final start = at ?? await _proposed();
     if (!mounted) return;
     final saved = await AppointmentEditor.show(context, business: widget.business, startsAt: start, staffId: staffId ?? _only);
@@ -356,6 +357,7 @@ class _AgendaViewState extends State<AgendaView> {
   /// eligen aquí antes de pasarla al tablero. Con vehículos o equipos se piden siempre la
   /// placa y el tipo (0.18.32): sin el tipo se cobraba un precio que no era
   Future<void> _arrive(Appointment a) async {
+    if (!PermissionGuard.check(context, Perm.servicesWork)) return;
     final known = await _repo.servicesOf(a);
     if (!mounted) return;
     ServicePick? pick;
@@ -857,7 +859,10 @@ class _AgendaViewState extends State<AgendaView> {
         builder: (panel) => _panel(panel, a),
       ).then((_) => _load());
 
-  Future<void> _confirm(Appointment a) => _run(() => _repo.setStatus(a, Appointment.confirmed), done: 'Cita confirmada.');
+  Future<void> _confirm(Appointment a) async {
+    if (!PermissionGuard.check(context, Perm.appointments)) return;
+    await _run(() => _repo.setStatus(a, Appointment.confirmed), done: 'Cita confirmada.');
+  }
 
   static AppTone _tone(Appointment a) => switch (a.status) {
         Appointment.pending => AppTone.warning,
@@ -938,6 +943,7 @@ class _AgendaViewState extends State<AgendaView> {
           };
 
     Future<void> ask(String status) async {
+      if (!PermissionGuard.check(context, Perm.appointments)) return;
       final noShow = status == Appointment.noShow;
       final ok = await AppDialog.confirm(
         context: panel,

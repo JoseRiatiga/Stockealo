@@ -24,6 +24,9 @@ Future<void> _download(String path) async {
   } catch (_) {}
 }
 
+/// Cambia la dirección de la barra sin recargar (0.18.35)
+void replaceAddress(String url) => web.window.history.replaceState(null, '', url);
+
 /// Quita el service worker y lo guardado en caché, baja de nuevo la app y recarga la
 /// página para que quede la versión publicada
 Future<void> clearCacheAndReload() async {

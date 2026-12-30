@@ -51,6 +51,9 @@ class ServicesTab extends StatefulWidget {
 
   const ServicesTab({super.key, required this.business, required this.userRole, this.onOpenTeam});
 
+  /// Abrir una sección desde otro lugar (Primeros pasos, 0.18.35); la pestaña lo atiende
+  static final openRequest = ValueNotifier<ServicesSection?>(null);
+
   @override
   State<ServicesTab> createState() => _ServicesTabState();
 }
@@ -84,7 +87,11 @@ class _ServicesTabState extends State<ServicesTab> {
     // The tab lives in an IndexedStack: opening or closing the cash elsewhere must refresh the line
     DataEvents.instance.cashVersion.addListener(_loadCash);
     ServicesActions.receiveRequest.addListener(_onReceiveRequest);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _onReceiveRequest());
+    ServicesTab.openRequest.addListener(_onOpenRequest);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _onReceiveRequest();
+      _onOpenRequest();
+    });
   }
 
   /// «Recibir» desde Inicio: abre Hoy con el formulario. Si ya hay uno abierto, se queda
@@ -100,11 +107,22 @@ class _ServicesTabState extends State<ServicesTab> {
     _actions.send(ServicesAction.receive);
   }
 
+  void _onOpenRequest() {
+    final section = ServicesTab.openRequest.value;
+    if (!mounted || section == null) return;
+    ServicesTab.openRequest.value = null;
+    // Sin el tipo de negocio todavía no hay secciones: se queda en escogerlo
+    if (widget.business?.serviceType == null) return;
+    if (section == ServicesSection.catalog && !_canConfigure) return;
+    _open(section);
+  }
+
   @override
   void dispose() {
     BranchRepository.instance.removeListener(_loadCash);
     DataEvents.instance.cashVersion.removeListener(_loadCash);
     ServicesActions.receiveRequest.removeListener(_onReceiveRequest);
+    ServicesTab.openRequest.removeListener(_onOpenRequest);
     _actions.dispose();
     super.dispose();
   }
@@ -237,10 +255,10 @@ class _ServicesTabState extends State<ServicesTab> {
   /// El botón principal de la sección: uno solo, siempre en el mismo sitio (0.18.31). Quien
   /// llega sin cita se recibe en Hoy.
   List<ModuleAction> _primary(ServiceTemplate t) => switch (_section) {
-        ServicesSection.board => [
+        ServicesSection.board when Permissions.can(widget.userRole, Perm.servicesWork) => [
             ModuleAction('+ Recibir ${t.unit.toLowerCase()}', () => _actions.send(ServicesAction.receive), primary: true),
           ],
-        ServicesSection.agenda => [
+        ServicesSection.agenda when Permissions.can(widget.userRole, Perm.appointments) => [
             ModuleAction('+ Agendar cita', () => _actions.send(ServicesAction.newAppointment), primary: true),
           ],
         ServicesSection.employees when _canConfigure => [
@@ -302,6 +320,9 @@ class TemplatePicker extends StatefulWidget {
 class _TemplatePickerState extends State<TemplatePicker> {
   bool _saving = false;
 
+  /// «Es otro tipo de negocio»: se muestran todos
+  bool _all = false;
+
   Future<void> _choose(ServiceTemplate t) async {
     setState(() => _saving = true);
     try {
@@ -321,10 +342,48 @@ class _TemplatePickerState extends State<TemplatePicker> {
     }
   }
 
+  Widget _ready(ServiceTemplate t) {
+    final examples = t.examples.length;
+    return Scaffold(
+      backgroundColor: context.colors.paper,
+      body: ContentListView(
+        padding: const EdgeInsets.all(AppSpace.lg),
+        children: [
+          AppCard(
+            padding: const EdgeInsets.all(AppSpace.xl),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Vamos a preparar tu ${t.label.toLowerCase()}', style: AppText.heading(context)),
+                const SizedBox(height: AppSpace.xs),
+                Text(
+                  '${examples == 0 ? 'Agregas tus servicios y sus precios' : 'Te ponemos $examples servicios de ejemplo con precios. Los cambias cuando quieras'} en Precios.',
+                  style: AppText.body(context, color: context.colors.inkMuted),
+                ),
+                const SizedBox(height: AppSpace.lg),
+                Wrap(
+                  spacing: AppSpace.sm,
+                  runSpacing: AppSpace.sm,
+                  children: [
+                    FilledButton(onPressed: _saving ? null : () => _choose(t), child: Text(_saving ? 'Preparando…' : 'Empezar')),
+                    TextButton(onPressed: _saving ? null : () => setState(() => _all = true), child: const Text('Es otro tipo de negocio')),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final suggested = ServiceTemplate.suggestedFor(widget.business.icon);
+    // Ya lo dijo al crear el negocio: no se vuelve a preguntar (0.18.35). No se hace solo,
+    // porque después no hay dónde cambiar el tipo
+    if (suggested != null && widget.canConfigure && !_all) return _ready(suggested);
     return Scaffold(
       backgroundColor: c.paper,
       body: ContentListView(

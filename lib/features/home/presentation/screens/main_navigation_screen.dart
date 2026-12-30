@@ -4,6 +4,8 @@ import '../../../../core/widgets/tooltip_cleaner.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../core/services/web_update_service.dart';
 import '../../../pro/data/pro_service.dart';
+import '../../../pro/data/plan_choice.dart';
+import '../../../pro/presentation/screens/pro_screen.dart';
 import '../../../services/presentation/screens/services_tab.dart';
 import '../../../team/presentation/screens/employees_screen.dart';
 import '../../../../core/services/phone_alerts_service.dart';
@@ -471,8 +473,20 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
           // Al cambiar de negocio se sale de «Ver como»
           Permissions.viewAs.value = null;
         });
+        if (biz != null) unawaited(_openChosenPlan(biz, role));
       }
     }
+  }
+
+  /// Escogió un plan en la página principal (0.18.35): con el negocio listo se abre Pro con
+  /// ese plan marcado, una sola vez. Solo al dueño: a quien entra al equipo no le toca pagar.
+  Future<void> _openChosenPlan(Business biz, String role) async {
+    final choice = await PlanChoice.take();
+    if (choice == null || role != Permissions.owner || !mounted) return;
+    // El menú y el panel ya tienen que estar dibujados para abrir adentro
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    await ProScreen.open(context, biz, choice: choice);
   }
 
   /// Sedes del negocio: el cajero queda en la suya; el dueño y los administradores

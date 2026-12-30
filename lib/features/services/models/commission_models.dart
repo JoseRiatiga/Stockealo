@@ -9,6 +9,9 @@ class Commission {
   static const kindTip = 'PROPINA';
   static const kindAdjustment = 'AJUSTE';
 
+  /// Así empieza el ajuste que descuenta el alquiler de la silla
+  static const rentLabel = 'Alquiler de silla';
+
   final String id;
   final String businessId;
   final String staffId;
@@ -53,6 +56,7 @@ class Commission {
 
   bool get isPaid => payoutId != null;
   bool get isTip => kind == kindTip;
+  bool get isChairRent => kind == kindAdjustment && label.startsWith(rentLabel);
 
   Commission copyWith({String? payoutId, DateTime? updatedAt}) => Commission(
         id: id,
@@ -121,6 +125,12 @@ class StaffPayout {
   /// Sede donde se pagó (0.18.13); null = Principal
   final String? branchId;
 
+  /// Con qué se le pagó (0.18.35), un código de PaymentMethod; null = no se dijo
+  final String? paymentMethod;
+
+  /// Lo que salió por ese medio: sin la propina que ya se le había dado
+  final double? paidAmount;
+
   const StaffPayout({
     required this.id,
     required this.businessId,
@@ -132,6 +142,8 @@ class StaffPayout {
     required this.paidAt,
     this.paidBy,
     this.branchId,
+    this.paymentMethod,
+    this.paidAmount,
   });
 
   double get total => commissions + tips;
@@ -148,6 +160,8 @@ class StaffPayout {
         'paid_at': paidAt.toIso8601String(),
         'paid_by': paidBy,
         'branch_id': branchId,
+        'payment_method': paymentMethod,
+        'paid_amount': paidAmount,
       };
 
   factory StaffPayout.fromMap(Map<String, dynamic> m) => StaffPayout(
@@ -161,6 +175,8 @@ class StaffPayout {
         paidAt: BusinessClock.parseWall(m['paid_at']) ?? DateTime.now(),
         paidBy: m['paid_by'] as String?,
         branchId: m['branch_id'] as String?,
+        paymentMethod: m['payment_method'] as String?,
+        paidAmount: (m['paid_amount'] as num?)?.toDouble(),
       );
 }
 
@@ -169,7 +185,15 @@ class StaffEarnings {
   final String staffId;
   final List<Commission> items;
 
-  const StaffEarnings(this.staffId, this.items);
+  /// Días de servicios ya pagados con el alquiler de la silla descontado (0.18.35): ese
+  /// día, esa semana o ese mes no se vuelve a descontar
+  final List<DateTime> rentCharged;
+
+  const StaffEarnings(this.staffId, this.items, {this.rentCharged = const []});
+
+  /// Solo una parte de lo suyo (lo de hoy, lo de la semana…)
+  StaffEarnings only(bool Function(Commission) test) =>
+      StaffEarnings(staffId, items.where(test).toList(), rentCharged: rentCharged);
 
   double get commissions => items.where((c) => !c.isTip).fold(0.0, (s, c) => s + c.amount);
   double get tips => items.where((c) => c.isTip).fold(0.0, (s, c) => s + c.amount);

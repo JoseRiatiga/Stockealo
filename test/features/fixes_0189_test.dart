@@ -65,7 +65,7 @@ void main() {
 
     test('baja los borrados de los últimos 7 días y solo el dueño los ve en su papelera', () {
       expect(source, contains('await _downloadTrashedBusinesses(db, userId, userEmail);'));
-      expect(trash, contains(".eq('is_deleted', 1).gte('deleted_at', since)"));
+      expect(trash, contains("CloudPages.all(client!, 'businesses', eq: {'is_deleted': 1}, since: since)"));
       expect(trash, contains(".eq('role', 'OWNER')"));
       // Un miembro que no es dueño: se le oculta, pero no le sale en su papelera
       expect(trash, contains("'user_id': mine ? userId.trim() : 'remote_owner'"));

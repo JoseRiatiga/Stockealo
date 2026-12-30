@@ -412,10 +412,10 @@ void main() {
       expect((await cashWeekPdf(business: business, week: week)).bytes, isNotEmpty);
     });
 
-    test('un cierre viejo sin bancos guardados dice «Transferencia» y suma igual', () {
+    test('un cierre viejo sin bancos guardados dice «Otro banco» y suma igual', () {
       final s = CashSummary.fromJson({'by_method': {'TRANSFERENCIA': 30000, 'ABONO_EFECTIVO': 5000, 'FIADO': 9000}});
       final week = CashWeek(monday: DateTime(2026, 12, 14), closings: [at(DateTime(2026, 12, 14, 8))], summaries: [s]);
-      expect({for (final e in week.byMethod) e.key: e.value}, {'Transferencia': 30000, 'Efectivo': 5000});
+      expect({for (final e in week.byMethod) e.key: e.value}, {'Otro banco': 30000, 'Efectivo': 5000});
       expect(week.sold, 30000);
       expect(week.debtPayments, 5000);
     });

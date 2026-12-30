@@ -718,7 +718,7 @@ class StockyAssistantService {
             '2. Selecciona los productos de la lista o escanea su código de barras con la cámara.\n'
             '3. Elige el medio de pago:\n'
             '   • **Efectivo** (calcula cambio automático)\n'
-            '   • **Transferencia** ($_localPaymentApps, etc.)\n'
+            '   • **Nequi** u **Otro banco** (con la referencia, si quieres)\n'
             '   • **Fiado** (asócialo a un cliente para cobrar luego)\n'
             '4. Toca **Confirmar Venta**. El stock se descontará al instante y podrás compartir el ticket digital.',
         timestamp: appNow(),

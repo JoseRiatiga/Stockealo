@@ -127,6 +127,7 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
     }
 
     setState(() {
+      if (_paymentMethod == PaymentMethod.transfer && _transfer.takeNequi()) _paymentMethod = PaymentMethod.nequi;
       _isLoading = true;
       _errorMessage = null;
     });
@@ -171,7 +172,7 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
     buffer.writeln('--------------------------------');
     buffer.writeln('💰 Saldo anterior: ${CurrencyFormatter.formatCOP(result.previousDebt)}');
     buffer.writeln('✅ *MONTO ABONADO:* ${CurrencyFormatter.formatCOP(result.payment.amount)}');
-    buffer.writeln('💳 Medio de pago: ${TransferInfo.paymentLabel(result.payment.paymentMethod, result.payment.transferBank, result.payment.transferRef)}');
+    buffer.writeln('💳 Medio de pago: ${TransferInfo.paymentLabel(result.payment.paymentMethod, result.payment.transferBank, result.payment.transferRef, receipt: true)}');
     buffer.writeln('--------------------------------');
     buffer.writeln('📝 *SALDO RESTANTE:* ${CurrencyFormatter.formatCOP(result.remainingDebt)}');
     if (result.remainingDebt <= 0.01) {
@@ -201,7 +202,7 @@ class _RecordPaymentModalState extends State<RecordPaymentModal> {
         lines: const [],
         total: result.payment.amount,
         totalLabel: 'Abonado',
-        paymentMethod: TransferInfo.paymentLabel(result.payment.paymentMethod, result.payment.transferBank, result.payment.transferRef),
+        paymentMethod: TransferInfo.paymentLabel(result.payment.paymentMethod, result.payment.transferBank, result.payment.transferRef, receipt: true),
         customerName: result.customer.name,
         before: [TicketRow('Saldo anterior', CurrencyFormatter.format(result.previousDebt))],
         after: [TicketRow('Saldo pendiente', CurrencyFormatter.format(result.remainingDebt), bold: true)],

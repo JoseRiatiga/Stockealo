@@ -354,7 +354,7 @@ class SalesRepository {
       final split = paymentSplit ?? const {};
       final paid = split.values.fold<double>(0, (a, b) => a + b);
       if (split.keys.any((k) => !PaymentMethod.forMixedSale.contains(k))) {
-        throw Exception('El pago mixto solo combina efectivo, Nequi, transferencia, tarjeta y fiado.');
+        throw Exception('El pago mixto solo combina efectivo, Nequi, otro banco, tarjeta y fiado.');
       }
       if ((paid - finalTotal).abs() > 0.5) {
         throw Exception('Las partes del pago mixto suman ${CurrencyFormatter.format(paid)} y el total es ${CurrencyFormatter.format(finalTotal)}.');

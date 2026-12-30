@@ -289,6 +289,10 @@ class _CheckoutFormState extends State<CheckoutForm> {
     final user = AuthRepository.instance.currentUser;
     if (!await CashGate.ensureOpen(context, business: widget.business, userName: user?.displayName ?? '')) return;
     if (!mounted) return;
+    // «Nequi» escrito como otro banco pasa a Nequi (0.18.35)
+    if (_asksTransfer && _transfer.takeNequi()) {
+      _method == PaymentMethod.mixed ? TransferController.moveToNequi(_split) : _method = PaymentMethod.nequi;
+    }
     _busy(true);
     try {
       // Guarda la venta, las comisiones y el trabajo pagado en la misma operación
@@ -451,12 +455,15 @@ class _CheckoutFormState extends State<CheckoutForm> {
             builder: (context, box) => ChoiceBoxes<String>(
               neutral: true,
               columns: box.maxWidth >= 620 ? 5 : 2,
-              options: const [
-                (value: 'EFECTIVO', label: 'Efectivo', detail: null),
-                (value: 'NEQUI', label: 'Nequi', detail: null),
-                (value: 'TRANSFERENCIA', label: 'Transferencia', detail: null),
-                (value: 'MIXTO', label: 'Mixto', detail: null),
-                (value: 'FIADO', label: 'Fiado', detail: null),
+              options: [
+                for (final m in const [
+                  PaymentMethod.cash,
+                  PaymentMethod.nequi,
+                  PaymentMethod.transfer,
+                  PaymentMethod.mixed,
+                  PaymentMethod.credit,
+                ])
+                  (value: m, label: PaymentMethod.label(m), detail: null),
               ],
               value: _method,
               onChanged: (code) => setState(() {

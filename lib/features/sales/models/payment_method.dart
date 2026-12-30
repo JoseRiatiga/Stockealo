@@ -39,10 +39,18 @@ abstract final class PaymentMethod {
         _ => 0,
       };
 
+  /// Cuáles son los otros bancos, debajo de «Otro banco»
+  static const banksHint = 'Bancolombia, Davivienda, Daviplata…';
+
+  /// En lo que recibe el cliente: ahí «Transferencia» se entiende mejor
+  static String receiptLabel(String? code) => (code ?? '').toUpperCase() == transfer ? 'Transferencia' : label(code);
+
   static String label(String? code) => switch ((code ?? '').toUpperCase()) {
         cash || '' => 'Efectivo',
         nequi => 'Nequi',
-        transfer => 'Transferencia',
+        // Nequi también es una transferencia: para no confundirlos, las demás van como
+        // «Otro banco» (0.18.35). En el recibo del cliente, [receiptLabel]
+        transfer => 'Otro banco',
         card => 'Tarjeta',
         credit => 'Fiado',
         onDelivery => 'Paga al recibir',

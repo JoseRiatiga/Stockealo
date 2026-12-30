@@ -9,6 +9,7 @@ import '../database/app_database.dart';
 import '../../features/products/models/product_variant.dart';
 import '../../features/store/data/store_order_claims.dart';
 import 'error_reporter.dart';
+import 'cloud_pages.dart';
 import 'maintenance_service.dart';
 import 'sync_queue.dart';
 import 'package:sqflite/sqflite.dart';
@@ -48,7 +49,12 @@ class SupabaseService {
   bool _isInitialized = false;
   bool get isInitialized => _isInitialized;
 
+  /// Las pruebas ponen aquí su nube
+  @visibleForTesting
+  static SupabaseClient? debugClient;
+
   SupabaseClient? get client {
+    if (debugClient != null) return debugClient;
     if (!_isInitialized) return null;
     return Supabase.instance.client;
   }
@@ -584,7 +590,7 @@ class SupabaseService {
       return const SyncResult(success: false, errorMessage: 'La nube está en mantenimiento. Tus datos se guardan en este equipo.');
     }
     try {
-      if (!_isInitialized) {
+      if (!_isInitialized && debugClient == null) {
         final ok = await initialize();
         if (!ok) {
           return const SyncResult(
@@ -614,6 +620,8 @@ class SupabaseService {
         await db.execute('PRAGMA foreign_keys = OFF');
       } catch (_) {}
 
+      // Las tablas grandes se guardan de una (0.18.35): fila por fila, un negocio con miles
+      // de ventas demoraba minutos en un equipo nuevo
       int businessesCount = 0;
       int productsCount = 0;
       int customersCount = 0;
@@ -621,10 +629,7 @@ class SupabaseService {
 
       // 1. Descargar Empresas
       try {
-        final List<dynamic> cloudBusinesses = await client!
-            .from('businesses')
-            .select()
-            .eq('is_deleted', 0);
+        final List<dynamic> cloudBusinesses = await CloudPages.all(client!, 'businesses', eq: {'is_deleted': 0});
 
         for (final b in cloudBusinesses) {
           final existing = await db.query('businesses', where: 'id = ?', whereArgs: [b['id']], limit: 1);
@@ -701,7 +706,7 @@ class SupabaseService {
 
       // 1.1 Descargar Categorías
       try {
-        final List<dynamic> cloudCategories = await client!.from('categories').select();
+        final List<dynamic> cloudCategories = await CloudPages.all(client!, 'categories');
         // «Avisar cuando quede poco» (0.18.12): si la nube no tiene la columna, lo del celular
         final localAlerts = {
           for (final r in await db.query('categories', columns: ['id', 'stock_alert'])) r['id'] as String: r['stock_alert'],
@@ -731,7 +736,7 @@ class SupabaseService {
         // Roles del negocio (0.15.0): antes que los miembros, que pueden tener uno propio
         try {
           // Solo se agregan o actualizan: un rol creado sin conexión que aún no sube no se pierde
-          final List<dynamic> cloudRoles = await client!.from('business_roles').select();
+          final List<dynamic> cloudRoles = await CloudPages.all(client!, 'business_roles');
           for (final r in cloudRoles) {
             final row = Map<String, dynamic>.from(r as Map);
             if (held.contains('business_roles:${row['id']}')) continue;
@@ -761,7 +766,7 @@ class SupabaseService {
           ('lot_exchanges', ['id', 'business_id', 'product_id', 'product_name', 'lot_id', 'supplier_id', 'supplier_name', 'quantity', 'status', 'new_lot_id', 'created_at', 'closed_at']),
         ]) {
           try {
-            final List<dynamic> rows = await client!.from(table).select();
+            final List<dynamic> rows = await CloudPages.all(client!, table);
             for (final r in rows) {
               final row = Map<String, dynamic>.from(r as Map);
               if (held.contains('$table:${row['id']}')) continue;
@@ -774,7 +779,7 @@ class SupabaseService {
         }
         // Metas de ventas (0.16.0): cada persona baja las del negocio y las suyas
         try {
-          final List<dynamic> cloudGoals = await client!.from('sales_goals').select();
+          final List<dynamic> cloudGoals = await CloudPages.all(client!, 'sales_goals');
           for (final g in cloudGoals) {
             final row = Map<String, dynamic>.from(g as Map);
             if (held.contains('sales_goals:${row['id']}')) continue;
@@ -791,7 +796,7 @@ class SupabaseService {
         } catch (e) {
           debugPrint('No se pudieron bajar las metas de ventas: $e');
         }
-        final List<dynamic> cloudMembers = await client!.from('business_members').select();
+        final List<dynamic> cloudMembers = await CloudPages.all(client!, 'business_members');
         for (final m in cloudMembers) {
           if (held.contains('business_members:${m['id']}')) continue;
           final rawUserId = m['user_id'] as String?;
@@ -875,97 +880,101 @@ class SupabaseService {
 
       // 2. Descargar Productos
       try {
-        final List<dynamic> cloudProducts = await client!.from('products').select();
+        final List<dynamic> cloudProducts = await CloudPages.all(client!, 'products');
         // Lo que la nube no guardaba antes (variantes, descripción) no se pierde al reescribir
         final localExtras = <String, Map<String, Object?>>{
           for (final r in await db.query('products', columns: ['id', 'stock', 'has_variants', 'description', 'supplier_id', 'compare_price', 'brand', 'tracks_expiry', 'price_tiers', 'stock_alert']))
             r['id'] as String: r,
         };
-        for (final p in cloudProducts) {
-          if (held.contains('products:${p['id']}')) continue;
-          final local = localExtras[p['id']];
-          final localHasVariants = (local?['has_variants'] as int? ?? 0) == 1;
-          await db.insert(
-            'products',
-            {
-              'id': p['id'],
-              'business_id': p['business_id'],
-              'code': p['sku'] ?? '',
-              'name': p['name'],
-              'description': p['description'] ?? local?['description'],
-              'has_variants': (p['has_variants'] == true || localHasVariants) ? 1 : 0,
-              'supplier_id': p.containsKey('supplier_id') ? p['supplier_id'] : local?['supplier_id'],
-              'compare_price': p.containsKey('compare_price') ? p['compare_price'] : local?['compare_price'],
-              'brand': p.containsKey('brand') ? p['brand'] : local?['brand'],
-              'tracks_expiry': p.containsKey('tracks_expiry') ? (p['tracks_expiry'] == true ? 1 : 0) : (local?['tracks_expiry'] ?? 0),
-              // Precio por cantidad (0.17.0): la nube guarda la lista; sin la columna, se queda lo del celular
-              'price_tiers': p.containsKey('price_tiers') ? PriceTier.encode(PriceTier.parse(p['price_tiers'])) : local?['price_tiers'],
-              'category': p['category'] ?? 'General',
-              'purchase_price': (p['cost_price'] as num?)?.toDouble() ?? 0.0,
-              'sale_price': (p['sale_price'] as num?)?.toDouble() ?? 0.0,
-              'stock': held.contains('stock:${p['id']}') && local != null
-                  ? local['stock']
-                  : (p['current_stock'] as num?)?.toInt() ?? 0,
-              'min_stock': (p['min_stock_alert'] as num?)?.toInt() ?? 0,
-              // «Avisar cuando quede poco» (0.18.12); sin la columna, lo del celular
-              'stock_alert': p.containsKey('stock_alert') ? (p['stock_alert'] == false ? 0 : 1) : (local?['stock_alert'] ?? 1),
-              'photo_path': p['image_url'],
-              'is_active': 1,
-              'created_at': p['created_at'] ?? DateTime.now().toIso8601String(),
-              'updated_at': p['created_at'] ?? DateTime.now().toIso8601String(),
-              'is_synced': 1,
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-          productsCount++;
-        }
+        await db.transaction((txn) async {
+          for (final p in cloudProducts) {
+            if (held.contains('products:${p['id']}')) continue;
+            final local = localExtras[p['id']];
+            final localHasVariants = (local?['has_variants'] as int? ?? 0) == 1;
+            await txn.insert(
+              'products',
+              {
+                'id': p['id'],
+                'business_id': p['business_id'],
+                'code': p['sku'] ?? '',
+                'name': p['name'],
+                'description': p['description'] ?? local?['description'],
+                'has_variants': (p['has_variants'] == true || localHasVariants) ? 1 : 0,
+                'supplier_id': p.containsKey('supplier_id') ? p['supplier_id'] : local?['supplier_id'],
+                'compare_price': p.containsKey('compare_price') ? p['compare_price'] : local?['compare_price'],
+                'brand': p.containsKey('brand') ? p['brand'] : local?['brand'],
+                'tracks_expiry': p.containsKey('tracks_expiry') ? (p['tracks_expiry'] == true ? 1 : 0) : (local?['tracks_expiry'] ?? 0),
+                // Precio por cantidad (0.17.0): la nube guarda la lista; sin la columna, se queda lo del celular
+                'price_tiers': p.containsKey('price_tiers') ? PriceTier.encode(PriceTier.parse(p['price_tiers'])) : local?['price_tiers'],
+                'category': p['category'] ?? 'General',
+                'purchase_price': (p['cost_price'] as num?)?.toDouble() ?? 0.0,
+                'sale_price': (p['sale_price'] as num?)?.toDouble() ?? 0.0,
+                'stock': held.contains('stock:${p['id']}') && local != null
+                    ? local['stock']
+                    : (p['current_stock'] as num?)?.toInt() ?? 0,
+                'min_stock': (p['min_stock_alert'] as num?)?.toInt() ?? 0,
+                // «Avisar cuando quede poco» (0.18.12); sin la columna, lo del celular
+                'stock_alert': p.containsKey('stock_alert') ? (p['stock_alert'] == false ? 0 : 1) : (local?['stock_alert'] ?? 1),
+                'photo_path': p['image_url'],
+                'is_active': 1,
+                'created_at': p['created_at'] ?? DateTime.now().toIso8601String(),
+                'updated_at': p['created_at'] ?? DateTime.now().toIso8601String(),
+                'is_synced': 1,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            productsCount++;
+          }
+        });
       } catch (e) {
         debugPrint('Error descargando productos de Supabase: $e');
       }
 
       // 2.1 Descargar variantes (tallas, colores…)
       try {
-        final List<dynamic> cloudVariants = await client!.from('product_variants').select();
+        final List<dynamic> cloudVariants = await CloudPages.all(client!, 'product_variants');
         final idsByProduct = <String, Set<String>>{};
-        for (final v in cloudVariants) {
-          final row = Map<String, dynamic>.from(v as Map);
-          if (held.contains('products:${row['product_id']}')) continue;
-          idsByProduct.putIfAbsent(row['product_id'] as String, () => {}).add(row['id'] as String);
-          if (held.contains('product_variants:${row['id']}')) continue;
-          await db.insert(
-            'product_variants',
-            {
-              'id': row['id'],
-              'business_id': row['business_id'],
-              'product_id': row['product_id'],
-              'attribute_name': row['attribute_name'] ?? 'Talla',
-              'attribute_value': row['attribute_value'] ?? '',
-              'attribute2_name': row['attribute2_name'],
-              'attribute2_value': row['attribute2_value'],
-              'color_hex': row['color_hex'],
-              'color_hex2': row['color_hex2'],
-              'image_url': row['image_url'],
-              'sku_or_barcode': row['sku_or_barcode'],
-              'stock': (row['stock'] as num?)?.toInt() ?? 0,
-              'additional_price': (row['additional_price'] as num?)?.toDouble() ?? 0.0,
-              'sort_order': (row['sort_order'] as num?)?.toInt(),
-              'created_at': row['created_at'] ?? DateTime.now().toIso8601String(),
-              'updated_at': row['updated_at'] ?? DateTime.now().toIso8601String(),
-              'is_synced': 1,
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-        }
-        // Se sube antes de bajar, así que lo que falta en la nube se borró en otro equipo
-        for (final entry in idsByProduct.entries) {
-          final keep = entry.value.toList();
-          final marks = List.filled(keep.length, '?').join(', ');
-          await db.delete(
-            'product_variants',
-            where: 'product_id = ? AND id NOT IN ($marks)',
-            whereArgs: [entry.key, ...keep],
-          );
-        }
+        await db.transaction((txn) async {
+          for (final v in cloudVariants) {
+            final row = Map<String, dynamic>.from(v as Map);
+            if (held.contains('products:${row['product_id']}')) continue;
+            idsByProduct.putIfAbsent(row['product_id'] as String, () => {}).add(row['id'] as String);
+            if (held.contains('product_variants:${row['id']}')) continue;
+            await txn.insert(
+              'product_variants',
+              {
+                'id': row['id'],
+                'business_id': row['business_id'],
+                'product_id': row['product_id'],
+                'attribute_name': row['attribute_name'] ?? 'Talla',
+                'attribute_value': row['attribute_value'] ?? '',
+                'attribute2_name': row['attribute2_name'],
+                'attribute2_value': row['attribute2_value'],
+                'color_hex': row['color_hex'],
+                'color_hex2': row['color_hex2'],
+                'image_url': row['image_url'],
+                'sku_or_barcode': row['sku_or_barcode'],
+                'stock': (row['stock'] as num?)?.toInt() ?? 0,
+                'additional_price': (row['additional_price'] as num?)?.toDouble() ?? 0.0,
+                'sort_order': (row['sort_order'] as num?)?.toInt(),
+                'created_at': row['created_at'] ?? DateTime.now().toIso8601String(),
+                'updated_at': row['updated_at'] ?? DateTime.now().toIso8601String(),
+                'is_synced': 1,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          // Se sube antes de bajar, así que lo que falta en la nube se borró en otro equipo
+          for (final entry in idsByProduct.entries) {
+            final keep = entry.value.toList();
+            final marks = List.filled(keep.length, '?').join(', ');
+            await txn.delete(
+              'product_variants',
+              where: 'product_id = ? AND id NOT IN ($marks)',
+              whereArgs: [entry.key, ...keep],
+            );
+          }
+        });
         await AppDatabase.repairVariantFlags(db);
       } catch (e) {
         debugPrint('Error descargando variantes de Supabase: $e');
@@ -973,30 +982,32 @@ class SupabaseService {
 
       // 3. Descargar Clientes
       try {
-        final List<dynamic> cloudCustomers = await client!.from('customers').select();
+        final List<dynamic> cloudCustomers = await CloudPages.all(client!, 'customers');
         final localDebts = {
           for (final r in await db.query('customers', columns: ['id', 'debt_balance'])) r['id'] as String: r['debt_balance'],
         };
-        for (final c in cloudCustomers) {
-          if (held.contains('customers:${c['id']}')) continue;
-          await db.insert(
-            'customers',
-            {
-              'id': c['id'],
-              'business_id': c['business_id'],
-              'name': c['name'],
-              'phone': c['phone'],
-              'address': c['address'],
-              'debt_balance': (held.contains('debts:${c['id']}') ? localDebts[c['id']] : null) ??
-                  (c['debt_balance'] as num?)?.toDouble() ??
-                  0.0,
-              'created_at': c['created_at'] ?? DateTime.now().toIso8601String(),
-              'is_synced': 1,
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-          customersCount++;
-        }
+        await db.transaction((txn) async {
+          for (final c in cloudCustomers) {
+            if (held.contains('customers:${c['id']}')) continue;
+            await txn.insert(
+              'customers',
+              {
+                'id': c['id'],
+                'business_id': c['business_id'],
+                'name': c['name'],
+                'phone': c['phone'],
+                'address': c['address'],
+                'debt_balance': (held.contains('debts:${c['id']}') ? localDebts[c['id']] : null) ??
+                    (c['debt_balance'] as num?)?.toDouble() ??
+                    0.0,
+                'created_at': c['created_at'] ?? DateTime.now().toIso8601String(),
+                'is_synced': 1,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            customersCount++;
+          }
+        });
       } catch (e) {
         debugPrint('Error descargando clientes de Supabase: $e');
       }
@@ -1004,7 +1015,7 @@ class SupabaseService {
       // 3.1 Fiados por sede (0.18.12): lo que se debe en cada sede extra. Si la nube
       // todavía no tiene la tabla, se queda lo del celular
       try {
-        final List<dynamic> cloudDebts = await client!.from('customer_branch_debts').select();
+        final List<dynamic> cloudDebts = await CloudPages.all(client!, 'customer_branch_debts', key: ['customer_id', 'branch_id']);
         await db.transaction((txn) async {
           bool keep(Object? customerId) => held.contains('debts:$customerId') || held.contains('customers:$customerId');
           for (final r in await txn.query('customer_branch_debts', distinct: true, columns: ['customer_id'])) {
@@ -1028,7 +1039,7 @@ class SupabaseService {
 
       // 4. Descargar Ventas
       try {
-        final List<dynamic> cloudSales = await client!.from('sales').select();
+        final List<dynamic> cloudSales = await CloudPages.all(client!, 'sales');
         // La foto vive solo en el equipo; comprobante, vendedor y descuento llegan de la
         // nube desde la 0.16.6 y, si la nube no los tiene, se conservan los del equipo
         final localSales = <String, Map<String, Object?>>{
@@ -1040,158 +1051,162 @@ class SupabaseService {
           ]))
             r['id'] as String: r,
         };
-        for (final s in cloudSales) {
-          if (held.contains('sales:${s['id']}')) continue;
-          final local = localSales[s['id']];
-          final qty = (s['quantity'] as num?)?.toInt() ?? 1;
-          final unitCost = (s['unit_cost'] as num?)?.toDouble() ?? 0.0;
-          final unitPrice = (s['unit_price'] as num?)?.toDouble() ?? 0.0;
-          var totalAmount = (s['total_amount'] as num?)?.toDouble() ?? (s['total'] as num?)?.toDouble() ?? 0.0;
-          if (totalAmount <= 0.0 && unitPrice > 0.0) {
-            totalAmount = unitPrice * qty;
-          }
+        await db.transaction((txn) async {
+          for (final s in cloudSales) {
+            if (held.contains('sales:${s['id']}')) continue;
+            final local = localSales[s['id']];
+            final qty = (s['quantity'] as num?)?.toInt() ?? 1;
+            final unitCost = (s['unit_cost'] as num?)?.toDouble() ?? 0.0;
+            final unitPrice = (s['unit_price'] as num?)?.toDouble() ?? 0.0;
+            var totalAmount = (s['total_amount'] as num?)?.toDouble() ?? (s['total'] as num?)?.toDouble() ?? 0.0;
+            if (totalAmount <= 0.0 && unitPrice > 0.0) {
+              totalAmount = unitPrice * qty;
+            }
 
-          // Resolver nombre del producto y precios de respaldo desde SQLite si faltan
-          String prodName = (s['product_name'] as String?)?.trim() ?? '';
-          final prodId = s['product_id'] as String?;
-          var calcTotalCost = unitCost * qty;
+            // Resolver nombre del producto y precios de respaldo desde SQLite si faltan
+            String prodName = (s['product_name'] as String?)?.trim() ?? '';
+            final prodId = s['product_id'] as String?;
+            var calcTotalCost = unitCost * qty;
 
-          if (prodId != null) {
-            final prodRows = await db.query(
-              'products',
-              columns: ['name', 'sale_price', 'purchase_price'],
-              where: 'id = ?',
-              whereArgs: [prodId],
-              limit: 1,
-            );
-            if (prodRows.isNotEmpty) {
-              if (prodName.isEmpty || prodName.toLowerCase() == 'producto') {
-                final foundName = prodRows.first['name'] as String?;
-                if (foundName != null && foundName.trim().isNotEmpty) {
-                  prodName = foundName.trim();
+            if (prodId != null) {
+              final prodRows = await txn.query(
+                'products',
+                columns: ['name', 'sale_price', 'purchase_price'],
+                where: 'id = ?',
+                whereArgs: [prodId],
+                limit: 1,
+              );
+              if (prodRows.isNotEmpty) {
+                if (prodName.isEmpty || prodName.toLowerCase() == 'producto') {
+                  final foundName = prodRows.first['name'] as String?;
+                  if (foundName != null && foundName.trim().isNotEmpty) {
+                    prodName = foundName.trim();
+                  }
+                }
+                if (totalAmount <= 0.0) {
+                  final fallbackSalePrice = (prodRows.first['sale_price'] as num?)?.toDouble() ?? 0.0;
+                  totalAmount = fallbackSalePrice * qty;
+                }
+                if (calcTotalCost <= 0.0) {
+                  final fallbackCostPrice = (prodRows.first['purchase_price'] as num?)?.toDouble() ?? 0.0;
+                  calcTotalCost = fallbackCostPrice * qty;
                 }
               }
-              if (totalAmount <= 0.0) {
-                final fallbackSalePrice = (prodRows.first['sale_price'] as num?)?.toDouble() ?? 0.0;
-                totalAmount = fallbackSalePrice * qty;
-              }
-              if (calcTotalCost <= 0.0) {
-                final fallbackCostPrice = (prodRows.first['purchase_price'] as num?)?.toDouble() ?? 0.0;
-                calcTotalCost = fallbackCostPrice * qty;
+            }
+            if (prodName.isEmpty) prodName = 'Producto';
+
+            // Resolver nombre del cliente si está referenciado
+            String? custName = (s['customer_name'] as String?)?.trim();
+            final custId = s['customer_id'] as String?;
+            if ((custName == null || custName.isEmpty) && custId != null) {
+              final custRows = await txn.query('customers', columns: ['name'], where: 'id = ?', whereArgs: [custId], limit: 1);
+              if (custRows.isNotEmpty) {
+                custName = custRows.first['name'] as String?;
               }
             }
-          }
-          if (prodName.isEmpty) prodName = 'Producto';
 
-          // Resolver nombre del cliente si está referenciado
-          String? custName = (s['customer_name'] as String?)?.trim();
-          final custId = s['customer_id'] as String?;
-          if ((custName == null || custName.isEmpty) && custId != null) {
-            final custRows = await db.query('customers', columns: ['name'], where: 'id = ?', whereArgs: [custId], limit: 1);
-            if (custRows.isNotEmpty) {
-              custName = custRows.first['name'] as String?;
+            // Comprobar existencia de claves foráneas antes de insertar venta
+            String? validProdId = prodId;
+            if (validProdId != null) {
+              final pExists = await txn.query('products', columns: ['id'], where: 'id = ?', whereArgs: [validProdId], limit: 1);
+              if (pExists.isEmpty) validProdId = null;
             }
-          }
+            String? validCustId = custId;
+            if (validCustId != null) {
+              final cExists = await txn.query('customers', columns: ['id'], where: 'id = ?', whereArgs: [validCustId], limit: 1);
+              if (cExists.isEmpty) validCustId = null;
+            }
 
-          // Comprobar existencia de claves foráneas antes de insertar venta
-          String? validProdId = prodId;
-          if (validProdId != null) {
-            final pExists = await db.query('products', columns: ['id'], where: 'id = ?', whereArgs: [validProdId], limit: 1);
-            if (pExists.isEmpty) validProdId = null;
+            await txn.insert(
+              'sales',
+              {
+                'id': s['id'],
+                'business_id': s['business_id'],
+                'product_id': validProdId,
+                'product_name': prodName,
+                'quantity': qty,
+                'customer_id': validCustId,
+                'customer_name': custName,
+                'date': s['sale_date'] ?? DateTime.now().toIso8601String(),
+                'total': totalAmount,
+                'total_cost': calcTotalCost,
+                'net_profit': totalAmount - calcTotalCost,
+                // Cobrado al entregar en este equipo y todavía sin subir (0.18.22): no vuelve atrás
+                'payment_method':
+                    (s['paid_at'] == null && local?['paid_at'] != null ? local!['payment_method'] : s['payment_method']) ?? 'Efectivo',
+                'paid_at': s['paid_at'] ?? local?['paid_at'],
+                'delivery_fee': s['delivery_fee'] ?? local?['delivery_fee'] ?? 0.0,
+                'payment_status': 'PAGADO',
+                // De qué pedido de la tienda salió (0.18.27); las demás notas viven solo en el equipo
+                'notes': s['notes'] ?? local?['notes'],
+                'created_at': s['sale_date'] ?? DateTime.now().toIso8601String(),
+                'variant_id': s['variant_id'] ?? local?['variant_id'],
+                'variant_name': s['variant_name'] ?? local?['variant_name'],
+                'service_id': s['service_id'] ?? local?['service_id'],
+                'work_order_id': s['work_order_id'] ?? local?['work_order_id'],
+                'staff_ids': s['staff_ids'] ?? local?['staff_ids'],
+                // Anulada en este equipo o en otro: no se pierde al descargar
+                'voided_at': s['voided_at'] ?? local?['voided_at'],
+                'void_reason': s['void_reason'] ?? local?['void_reason'],
+                'voided_by': s['voided_by'] ?? local?['voided_by'],
+                'payment_split': s['payment_split'] ?? local?['payment_split'],
+                'promotion_id': s['promotion_id'] ?? local?['promotion_id'],
+                'promotion_name': s['promotion_name'] ?? local?['promotion_name'],
+                'promotion_discount': s['promotion_discount'] ?? local?['promotion_discount'] ?? 0.0,
+                'delivery_status': s['delivery_status'] ?? local?['delivery_status'],
+                'delivery_note': s['delivery_note'] ?? local?['delivery_note'],
+                'delivered_at': s['delivered_at'] ?? local?['delivered_at'],
+                // De qué venta es una devolución (0.16.5): sin esto, al recargar la
+                // devolución se mezclaba con su venta y se podía devolver de más
+                'return_of': s['return_of'] ?? local?['return_of'],
+                // Desde la 0.16.6 la nube también los guarda: llegan a los otros equipos
+                'seller_name': s['seller_name'] ?? local?['seller_name'],
+                'invoice_number': s['invoice_number'] ?? local?['invoice_number'],
+                'product_photo_path': local?['product_photo_path'],
+                // Sede (0.18.0); vacía = Principal
+                'branch_id': s['branch_id'] ?? local?['branch_id'],
+                'discount_amount': (((s['discount_amount'] as num?) ?? 0) > 0 ? s['discount_amount'] : null) ??
+                    local?['discount_amount'] ??
+                    0.0,
+                // 0.18.11: lo bajado a mano en la línea; si la nube no lo tiene, el del equipo
+                'line_discount': (((s['line_discount'] as num?) ?? 0) > 0 ? s['line_discount'] : null) ??
+                    local?['line_discount'] ??
+                    0.0,
+                // 0.18.12: banco y referencia de la transferencia
+                'transfer_bank': s['transfer_bank'] ?? local?['transfer_bank'],
+                'transfer_ref': s['transfer_ref'] ?? local?['transfer_ref'],
+                'is_synced': 1,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            salesCount++;
           }
-          String? validCustId = custId;
-          if (validCustId != null) {
-            final cExists = await db.query('customers', columns: ['id'], where: 'id = ?', whereArgs: [validCustId], limit: 1);
-            if (cExists.isEmpty) validCustId = null;
-          }
-
-          await db.insert(
-            'sales',
-            {
-              'id': s['id'],
-              'business_id': s['business_id'],
-              'product_id': validProdId,
-              'product_name': prodName,
-              'quantity': qty,
-              'customer_id': validCustId,
-              'customer_name': custName,
-              'date': s['sale_date'] ?? DateTime.now().toIso8601String(),
-              'total': totalAmount,
-              'total_cost': calcTotalCost,
-              'net_profit': totalAmount - calcTotalCost,
-              // Cobrado al entregar en este equipo y todavía sin subir (0.18.22): no vuelve atrás
-              'payment_method':
-                  (s['paid_at'] == null && local?['paid_at'] != null ? local!['payment_method'] : s['payment_method']) ?? 'Efectivo',
-              'paid_at': s['paid_at'] ?? local?['paid_at'],
-              'delivery_fee': s['delivery_fee'] ?? local?['delivery_fee'] ?? 0.0,
-              'payment_status': 'PAGADO',
-              // De qué pedido de la tienda salió (0.18.27); las demás notas viven solo en el equipo
-              'notes': s['notes'] ?? local?['notes'],
-              'created_at': s['sale_date'] ?? DateTime.now().toIso8601String(),
-              'variant_id': s['variant_id'] ?? local?['variant_id'],
-              'variant_name': s['variant_name'] ?? local?['variant_name'],
-              'service_id': s['service_id'] ?? local?['service_id'],
-              'work_order_id': s['work_order_id'] ?? local?['work_order_id'],
-              'staff_ids': s['staff_ids'] ?? local?['staff_ids'],
-              // Anulada en este equipo o en otro: no se pierde al descargar
-              'voided_at': s['voided_at'] ?? local?['voided_at'],
-              'void_reason': s['void_reason'] ?? local?['void_reason'],
-              'voided_by': s['voided_by'] ?? local?['voided_by'],
-              'payment_split': s['payment_split'] ?? local?['payment_split'],
-              'promotion_id': s['promotion_id'] ?? local?['promotion_id'],
-              'promotion_name': s['promotion_name'] ?? local?['promotion_name'],
-              'promotion_discount': s['promotion_discount'] ?? local?['promotion_discount'] ?? 0.0,
-              'delivery_status': s['delivery_status'] ?? local?['delivery_status'],
-              'delivery_note': s['delivery_note'] ?? local?['delivery_note'],
-              'delivered_at': s['delivered_at'] ?? local?['delivered_at'],
-              // De qué venta es una devolución (0.16.5): sin esto, al recargar la
-              // devolución se mezclaba con su venta y se podía devolver de más
-              'return_of': s['return_of'] ?? local?['return_of'],
-              // Desde la 0.16.6 la nube también los guarda: llegan a los otros equipos
-              'seller_name': s['seller_name'] ?? local?['seller_name'],
-              'invoice_number': s['invoice_number'] ?? local?['invoice_number'],
-              'product_photo_path': local?['product_photo_path'],
-              // Sede (0.18.0); vacía = Principal
-              'branch_id': s['branch_id'] ?? local?['branch_id'],
-              'discount_amount': (((s['discount_amount'] as num?) ?? 0) > 0 ? s['discount_amount'] : null) ??
-                  local?['discount_amount'] ??
-                  0.0,
-              // 0.18.11: lo bajado a mano en la línea; si la nube no lo tiene, el del equipo
-              'line_discount': (((s['line_discount'] as num?) ?? 0) > 0 ? s['line_discount'] : null) ??
-                  local?['line_discount'] ??
-                  0.0,
-              // 0.18.12: banco y referencia de la transferencia
-              'transfer_bank': s['transfer_bank'] ?? local?['transfer_bank'],
-              'transfer_ref': s['transfer_ref'] ?? local?['transfer_ref'],
-              'is_synced': 1,
-            },
-            conflictAlgorithm: ConflictAlgorithm.replace,
-          );
-          salesCount++;
-        }
+        });
       } catch (e) {
         debugPrint('Error descargando ventas de Supabase: $e');
       }
 
       // 5. Descargar proveedores y entradas de mercancía
       try {
-        final List<dynamic> cloudSuppliers = await client!.from('suppliers').select();
+        final List<dynamic> cloudSuppliers = await CloudPages.all(client!, 'suppliers');
         for (final row in cloudSuppliers) {
           if (held.contains('suppliers:${(row as Map)['id']}')) continue;
           await db.insert('suppliers', supplierLocalRow(Map<String, dynamic>.from(row)),
               conflictAlgorithm: ConflictAlgorithm.replace);
         }
-        final List<dynamic> cloudPurchases = await client!.from('purchases').select();
-        for (final row in cloudPurchases) {
-          if (held.contains('purchases:${(row as Map)['id']}')) continue;
-          await db.insert('purchases', purchaseLocalRow(Map<String, dynamic>.from(row)),
-              conflictAlgorithm: ConflictAlgorithm.replace);
-        }
+        final List<dynamic> cloudPurchases = await CloudPages.all(client!, 'purchases');
+        await db.transaction((txn) async {
+          for (final row in cloudPurchases) {
+            if (held.contains('purchases:${(row as Map)['id']}')) continue;
+            await txn.insert('purchases', purchaseLocalRow(Map<String, dynamic>.from(row)),
+                conflictAlgorithm: ConflictAlgorithm.replace);
+          }
+        });
       } catch (e) {
         debugPrint('Error descargando proveedores de Supabase: $e');
       }
       try {
-        final List<dynamic> cloudOrders = await client!.from('supplier_orders').select();
+        final List<dynamic> cloudOrders = await CloudPages.all(client!, 'supplier_orders');
         for (final row in cloudOrders) {
           if (held.contains('supplier_orders:${(row as Map)['id']}')) continue;
           await db.insert('supplier_orders', orderLocalRow(Map<String, dynamic>.from(row)),
@@ -1215,23 +1230,25 @@ class SupabaseService {
         ('appointments', <String>[]),
       ]) {
         try {
-          final List<dynamic> rows = await client!.from(table).select();
-          for (final row in rows) {
-            final map = Map<String, dynamic>.from(row as Map);
-            if (held.contains('$table:${map['id']}')) continue;
-            await insertKnownColumns(
-              db,
-              table,
-              switch (table) {
-                'work_orders' => workOrderLocalRow(map),
-                'services' => serviceLocalRow(map),
-                'staff_attendance' => attendanceLocalRow(map),
-                'cash_sessions' => cashSessionLocalRow(map),
-                'cash_movements' => cashMovementLocalRow(map),
-                _ => intRow(map, bools),
-              },
-            );
-          }
+          final List<dynamic> rows = await CloudPages.all(client!, table);
+          await db.transaction((txn) async {
+            for (final row in rows) {
+              final map = Map<String, dynamic>.from(row as Map);
+              if (held.contains('$table:${map['id']}')) continue;
+              await insertKnownColumns(
+                txn,
+                table,
+                switch (table) {
+                  'work_orders' => workOrderLocalRow(map),
+                  'services' => serviceLocalRow(map),
+                  'staff_attendance' => attendanceLocalRow(map),
+                  'cash_sessions' => cashSessionLocalRow(map),
+                  'cash_movements' => cashMovementLocalRow(map),
+                  _ => intRow(map, bools),
+                },
+              );
+            }
+          });
         } catch (e) {
           debugPrint('Error descargando $table: $e');
         }
@@ -1518,7 +1535,10 @@ class SupabaseService {
       case 'delete_commission':
         await db.from('commissions').delete().eq('id', p['id'] as String);
       case 'upsert_payout':
-        await db.from('staff_payouts').upsert(mainBranchless(boolRow(p, const [])), onConflict: 'id');
+        await db.from('staff_payouts').upsert(
+            // Con qué se pagó (0.18.35) viaja solo si se dijo
+            mainBranchless(boolRow(p, const []))..removeWhere((k, v) => v == null && (k == 'payment_method' || k == 'paid_amount')),
+            onConflict: 'id');
       case 'upsert_cash_session':
         await db.from('cash_sessions').upsert(cashSessionCloudRow(p), onConflict: 'id');
       case 'upsert_cash_movement':
@@ -1777,7 +1797,7 @@ class SupabaseService {
   Future<void> _downloadTrashedBusinesses(Database db, String userId, String? userEmail) async {
     final since = DateTime.now().toUtc().subtract(const Duration(days: trashDays)).toIso8601String();
     final List<dynamic> trashed =
-        await client!.from('businesses').select().eq('is_deleted', 1).gte('deleted_at', since);
+        await CloudPages.all(client!, 'businesses', eq: {'is_deleted': 1}, since: since);
     if (trashed.isEmpty) return;
     final email = (userEmail ?? '').trim().toLowerCase();
     final ids = [for (final b in trashed) b['id'] as String];

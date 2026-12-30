@@ -106,11 +106,11 @@ const kAppFunctions = <AppFunction>[
   AppFunction(id: 'services', title: 'Servicios', where: 'Servicios', tab: 5, icon: Icons.view_kanban_outlined,
       keywords: ['servicio', 'tablero', 'hoy', 'lavado', 'turno', 'cola', 'asistencia', 'comision', 'placa'], needsServices: true),
   AppFunction(id: 'receive_service', title: 'Recibir', where: 'Servicios › Hoy › Recibir', tab: 5, icon: Icons.add_task_outlined,
-      keywords: ['recibir', 'vehiculo', 'moto', 'carro', 'placa', 'cliente', 'llego'], needsServices: true),
+      keywords: ['recibir', 'vehiculo', 'moto', 'carro', 'placa', 'cliente', 'llego'], perm: Perm.servicesWork, needsServices: true),
   // 0.18.32: arreglar o cancelar un trabajo que ya se recibió
   AppFunction(id: 'correct_service', title: 'Corregir datos', where: 'Servicios › Hoy › abre el trabajo › ⋮ › Corregir datos',
       tab: 5, icon: Icons.edit_outlined,
-      keywords: ['corregir', 'placa', 'equivocada', 'tipo de vehiculo', 'whatsapp', 'nombre', 'cancelar trabajo'], needsServices: true),
+      keywords: ['corregir', 'placa', 'equivocada', 'tipo de vehiculo', 'whatsapp', 'nombre', 'cancelar trabajo'], perm: Perm.servicesWork, needsServices: true),
   AppFunction(id: 'agenda', title: 'Agenda de citas', where: 'Servicios › Agenda', tab: 5, icon: Icons.event_outlined,
       keywords: ['agenda', 'cita', 'citas', 'reserva', 'turno', 'calendario', 'agendar', 'mover cita', 'cambiar hora'], needsServices: true),
   // 0.18.15: ajustes de las reservas de la tienda y cambiar servicios en el local
@@ -121,6 +121,10 @@ const kAppFunctions = <AppFunction>[
   AppFunction(id: 'change_services', title: 'Cambiar servicios', where: 'Servicios › Hoy o Agenda › Cambiar servicios',
       tab: 5, icon: Icons.edit_note_outlined,
       keywords: ['cambiar servicio', 'agregar servicio', 'quitar servicio', 'largo', 'sin definir'], needsServices: true),
+  // 0.18.35: pagarle a uno o a todos
+  AppFunction(id: 'pay_staff', title: 'Pagar a empleados', where: 'Servicios › Comisiones', tab: 5, icon: Icons.payments_outlined,
+      keywords: ['comisiones', 'pagar a todos', 'empleados', 'liquidar', 'cuanto le debo', 'alquiler de silla'],
+      perm: Perm.allCommissions, needsServices: true),
   // 0.18.34: lo que ve el cliente del lavadero
   AppFunction(id: 'service_link', title: 'Enlace para el cliente', where: 'Servicios › Mensajes › Recibido', tab: 5, icon: Icons.link_outlined,
       keywords: ['enlace', 'link', 'cliente', 'como va', 'seguimiento', 'mensaje'], perm: Perm.servicesSetup, needsServices: true),

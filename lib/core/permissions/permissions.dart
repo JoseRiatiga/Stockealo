@@ -59,10 +59,10 @@ enum Perm {
   exportExcel(PermGroup.reports, 'Descargar Excel', 'Bajar los reportes con costos y márgenes'),
 
   // Servicios
-  servicesWork(PermGroup.services, 'Recibir y mover trabajos', 'Usar Hoy: recibir, empezar y terminar'),
+  servicesWork(PermGroup.services, 'Recibir y mover trabajos', 'En Hoy: recibir, empezar, terminar y corregir'),
   servicesCharge(PermGroup.services, 'Cobrar trabajos', 'Cobrar las órdenes listas'),
   appointments(PermGroup.services, 'Agendar citas', 'Crear y mover citas de la agenda'),
-  myCommissions(PermGroup.services, 'Ver mis comisiones', 'Lo que lleva ganado'),
+  myCommissions(PermGroup.services, 'Ver lo ganado hoy', 'En Empleados: cuánto lleva ganado cada uno hoy'),
   allCommissions(PermGroup.services, 'Comisiones de todos', 'Ver y liquidar lo de cada empleado'),
   servicesSetup(PermGroup.services, 'Catálogo de servicios', 'Servicios, precios y mensajes de WhatsApp'),
 

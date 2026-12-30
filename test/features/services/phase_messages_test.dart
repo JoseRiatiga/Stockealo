@@ -84,7 +84,7 @@ void main() {
     StaffAttendance came(String id) =>
         StaffAttendance(id: 'a-$id', businessId: 'b1', staffId: id, day: '2026-11-10', status: StaffAttendance.arrived, updatedAt: now);
 
-    test('suma lo que falta y lo que hay antes en la cola, repartido entre quienes trabajan', () {
+    test('reparte lo que hay antes en la cola entre quienes trabajan (0.18.33)', () {
       // Juan lleva 10 min en un lavado de 30; esperan dos lavados más
       final working = order(lines: [
         WorkOrderLine(serviceId: 's1', name: 'Lavado', price: 10000, staffIds: const ['juan'],
@@ -96,7 +96,9 @@ void main() {
       expect(oneWorker.estimatedWait(first, now: now), 20);
       expect(oneWorker.estimatedWait(second, now: now), 50);
       final twoWorkers = ServiceBoard(orders: [working, first, second], staff: [juan, pedro], services: [lavado], attendance: [came('juan'), came('pedro')]);
-      expect(twoWorkers.estimatedWait(second, now: now), 25);
+      // Pedro está libre y toma el primero; el segundo lo toma Juan cuando termine
+      expect(twoWorkers.estimatedWait(first, now: now), 0);
+      expect(twoWorkers.estimatedWait(second, now: now), 20);
       // Nadie vino: no se puede estimar
       expect(ServiceBoard(orders: [first], staff: [juan], services: [lavado], attendance: const []).estimatedWait(first), isNull);
     });

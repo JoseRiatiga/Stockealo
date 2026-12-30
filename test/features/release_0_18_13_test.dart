@@ -373,6 +373,8 @@ void main() {
         'lib/features/services/data/appointments_repository.dart',
         'lib/features/services/data/commissions_repository.dart',
         'lib/features/services/data/services_repository.dart',
+        // Baja lo de las sedes que esa cuenta puede ver, cada fila con su sede (0.18.33)
+        'lib/features/services/data/services_sync.dart',
         'lib/features/services/models/commission_models.dart',
         'lib/features/services/presentation/screens/services_tab.dart',
         'lib/features/services/presentation/widgets/agenda_view.dart',

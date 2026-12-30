@@ -312,7 +312,7 @@ class ReceiveFormState extends State<ReceiveForm> {
   String? get _turnText {
     final board = _board;
     if (board == null) return null;
-    final wait = board.waitForNext();
+    final wait = board.waitForNext(serviceIds: _selected);
     final turn = 'Turno ${board.nextTurn}';
     final free = board.staff.any((s) => s.isActive && board.isFree(s.id) && board.activeLineOf(s.id) == null);
     if (board.nextTurn == 1 && free) return '$turn, puede empezar ya';

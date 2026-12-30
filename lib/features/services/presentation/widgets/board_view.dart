@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import '../../../../core/services/data_events.dart';
 import '../../../../core/utils/business_clock.dart';
 import 'package:flutter/material.dart';
 
@@ -13,6 +16,7 @@ import '../../../business/models/business.dart';
 import '../../data/order_whatsapp.dart';
 import '../../data/service_board.dart';
 import '../../data/services_repository.dart';
+import '../../data/services_sync.dart';
 import '../../models/phase_messages.dart';
 import '../../models/service_models.dart';
 import '../../../sales/data/sales_repository.dart';
@@ -92,6 +96,14 @@ class _ServiceBoardViewState extends State<ServiceBoardView> {
     super.initState();
     widget.actions?.addListener(_onAction);
     _load();
+    // Al día entre equipos (0.18.33)
+    DataEvents.instance.servicesVersion.addListener(_onRemote);
+    ServicesSync.instance.listen(widget.business.id);
+    unawaited(ServicesSync.instance.pull(widget.business.id));
+    // «Lleva 12 min» y «¿Ya terminaste?» cambian con la hora, sin tocar nada
+    _clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
     // Una acción pedida justo antes de abrir Hoy no se pierde
     WidgetsBinding.instance.addPostFrameCallback((_) => _onAction());
   }
@@ -99,7 +111,23 @@ class _ServiceBoardViewState extends State<ServiceBoardView> {
   @override
   void dispose() {
     widget.actions?.removeListener(_onAction);
+    DataEvents.instance.servicesVersion.removeListener(_onRemote);
+    _clockTimer?.cancel();
     super.dispose();
+  }
+
+  Timer? _clockTimer;
+  int _loads = 0;
+
+  /// Mientras se guarda algo aquí no hace falta: al terminar se recarga
+  void _onRemote() {
+    if (mounted && !_busy) _load();
+  }
+
+  /// Deslizar para actualizar trae lo de los otros equipos
+  Future<void> _refresh() async {
+    await ServicesSync.instance.pull(widget.business.id);
+    await _load();
   }
 
   void _onAction() {
@@ -107,8 +135,17 @@ class _ServiceBoardViewState extends State<ServiceBoardView> {
   }
 
   Future<void> _load() async {
+    final load = ++_loads;
     final board = await _repo.loadBoard(widget.business.id);
-    if (mounted) setState(() => _board = board);
+    // Dos recargas seguidas: manda la última
+    if (!mounted || load != _loads) return;
+    setState(() => _board = board);
+    // Lo que se estaba cobrando aquí ya se cobró o se canceló en otro equipo
+    final charging = _charging;
+    if (charging != null && !_paid && !_formBusy && !board.orders.any((o) => o.id == charging.id && o.isOpen)) {
+      _setForm();
+      AppToast.showWarning(context, '${charging.title} ya se cerró en otro equipo.');
+    }
   }
 
   String _names(List<String> ids) =>
@@ -264,9 +301,9 @@ actions: [
     }
   }
 
-  Future<void> _finish(WorkOrder order, int index) async {
+  Future<void> _finish(WorkOrder order, int index, {bool late = false}) async {
     final freed = order.lines[index].staffIds;
-    final updated = await _run(() => _repo.finishLine(order, index));
+    final updated = await _run(() => _repo.finishLine(order, index, late: late));
     if (updated == null || !mounted) return;
     if (updated.status == WorkOrder.ready) await _offerReadyMessage(updated);
     // Quien terminó queda libre: se le sugiere lo siguiente de la cola
@@ -554,7 +591,7 @@ actions: [
         return Stack(
           children: [
             RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: _refresh,
               child: ContentListView(
                 maxWidth: SplitView.maxWidth,
                 padding: const EdgeInsets.fromLTRB(AppSpace.lg, AppSpace.lg, AppSpace.lg, 120),
@@ -628,6 +665,7 @@ actions: [
 
     return [
       ..._notices(board),
+      for (final ref in board.overdue(appNow()).take(3)) _askDone(board, ref),
       if (!_wide || (open.isEmpty && !_formOpen))
         _formOpen ? _form() : left
       else
@@ -686,6 +724,59 @@ actions: [
       ),
       const SizedBox(height: AppSpace.md),
     ];
+  }
+
+  /// «¿Ya terminaste MNB307?» (0.18.33): se pasó bastante de su tiempo. La app no lo marca sola
+  Widget _askDone(ServiceBoard board, LineRef ref) {
+    final c = context.colors;
+    final o = ref.order, l = o.lines[ref.index];
+    final minutes = appNow().difference(l.startedAt!).inMinutes;
+    final time = minutes < 60 ? '$minutes min' : '${minutes ~/ 60} h${minutes % 60 == 0 ? '' : ' ${minutes % 60} min'}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpace.md),
+      child: AppCard(
+        color: c.warningSoft,
+        child: Wrap(
+          spacing: AppSpace.lg,
+          runSpacing: AppSpace.md,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('¿Ya terminaste ${o.title}?', style: AppText.bodyLarge(context, weight: FontWeight.w600)),
+                Text([l.name, if (l.staffIds.isNotEmpty) _names(l.staffIds), 'lleva $time'].join(' · '),
+                    style: AppText.small(context, color: c.ink)),
+              ],
+            ),
+            Wrap(
+              spacing: AppSpace.sm,
+              children: [
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: c.ink, foregroundColor: c.surface),
+                  onPressed: _busy ? null : () => _finish(o, ref.index, late: true),
+                  child: const Text('Sí, terminé'),
+                ),
+                OutlinedButton(
+                  onPressed: _busy ? null : () => _run(() => _repo.askLater(o, ref.index)),
+                  child: const Text('Falta un poco'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// «Termina entre las 10:55 a. m. y las 11:10 a. m.»; null si no se puede decir
+  String? _finishText(ServiceBoard board, WorkOrder o) {
+    final range = board.finishRange(o);
+    if (range == null) return null;
+    String clock(DateTime d) => ShiftTime.clock(d.hour * 60 + d.minute);
+    return 'Termina entre las ${clock(range.from)} y las ${clock(range.to)}';
   }
 
   /// Un trabajo en la lista: cómo se reconoce, de quién es, qué se le hace y cuánto falta
@@ -764,14 +855,13 @@ actions: [
     if (_wide && o.status == WorkOrder.ready && Permissions.mine(Perm.servicesCharge)) _checkout(o);
   }
 
-  /// Lo de la derecha de la fila: lo que se cobra, cuánto lleva o cuándo empieza. La hora
-  /// de terminar no se promete: hoy la app no la sabe
+  /// Lo de la derecha de la fila: lo que se cobra, cuánto lleva o cuándo empieza
   (String, Color) _progress(ServiceBoard board, WorkOrder o, List<({StaffMember staff, LineRef ref})> starts) {
     final c = context.colors;
     final now = appNow();
     if (o.status == WorkOrder.ready) return (CurrencyFormatter.format(o.subtotal), c.success);
     if (o.status == WorkOrder.inProgress) {
-      final late = [for (final l in o.lines) board.delayOf(l, now) ?? 0].fold(0, (a, b) => a > b ? a : b);
+      final late = [for (final l in o.lines) board.delayOf(l, now, kind: o.vehicleKind) ?? 0].fold(0, (a, b) => a > b ? a : b);
       if (late > 0) return ('Demorado $late min', c.danger);
       final since = [for (final l in o.lines) if (l.isInProgress && l.startedAt != null) l.startedAt!]..sort();
       final minutes = since.isEmpty ? 0 : now.difference(since.first).inMinutes;
@@ -877,6 +967,11 @@ actions: [
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(status, style: AppText.body(context, weight: FontWeight.w700, color: tone)),
+              if (_finishText(board, o) case final text?)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpace.xs),
+                  child: Text(text, style: AppText.small(context, color: c.ink)),
+                ),
               if (o.status == WorkOrder.inProgress) ...[
                 const SizedBox(height: AppSpace.sm),
                 ClipRRect(
@@ -933,7 +1028,7 @@ actions: [
   Widget _line(ServiceBoard board, WorkOrder o, int i) {
     final c = context.colors;
     final l = o.lines[i];
-    final delay = board.delayOf(l, appNow());
+    final delay = board.delayOf(l, appNow(), kind: o.vehicleKind);
     final who = l.staffIds.isEmpty ? null : _names(l.staffIds);
     final status = switch (l.status) {
       WorkOrderLine.inProgress =>

@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../services/data/services_sync.dart';
 import '../../../../core/widgets/tooltip_cleaner.dart';
 import 'package:flutter/foundation.dart';
 import '../../../../core/services/web_update_service.dart';
@@ -412,6 +413,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     StoreInUse.value.removeListener(_onStoreInUseChanged);
     ProService.instance.status.removeListener(_onProChanged);
     NotificationService.instance.stopRealtimeSalesListening();
+    ServicesSync.instance.stop();
     super.dispose();
   }
 
@@ -440,6 +442,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
           businessId: biz.id,
           onRemoteSale: () => SupabaseService.instance.syncFromCloud(user.id, user.email),
         );
+        // Servicios al día entre equipos (0.18.33)
+        biz.serviceType == null ? ServicesSync.instance.stop() : ServicesSync.instance.listen(biz.id);
         // Estado Pro del negocio: decide si se ve el módulo Servicios (Pro Servicios)
         ProService.instance.refresh(biz.id).then((_) => PhoneAlertsService.instance.refreshDebtReminders());
         // Pedidos de la tienda: aviso al llegar y número en Ventas (0.13.5)

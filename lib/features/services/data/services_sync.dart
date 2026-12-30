@@ -29,7 +29,10 @@ class ServicesSync {
   String? _businessId;
   Timer? _timer;
 
-  SupabaseClient? get _client {
+  SupabaseClient? get _client => client;
+
+  /// La nube con la cuenta abierta; null si no hay
+  static SupabaseClient? get client {
     if (debugClient != null) return debugClient;
     final client = SupabaseService.instance.client;
     return client?.auth.currentSession == null ? null : client;

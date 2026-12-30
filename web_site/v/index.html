@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Mira cómo va tu vehículo</title>
+  <link rel="icon" href="/favicon.png">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { margin: 0; background: #ECEEF1; color: #14161A; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.4; }
+    main { max-width: 480px; min-height: 100vh; margin: 0 auto; background: #fff; display: flex; flex-direction: column; }
+    header { padding: 22px 20px 26px; background: #E6E8ED; transition: background-color .3s; }
+    header.on { background: #1D4ED8; color: #fff; }
+    header.ok { background: #17713A; color: #fff; }
+    .shop { font-size: 16px; font-weight: 600; margin-bottom: 20px; }
+    .plate { display: block; width: 180px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 36px; line-height: 1.08; letter-spacing: -.02em; }
+    header p { margin: 10px 0 0; font-size: 18px; }
+    ol, ul { list-style: none; margin: 0; padding: 0; }
+    ol { padding: 26px 20px 4px; }
+    ol li { position: relative; padding: 3px 0 24px 46px; min-height: 58px; }
+    ol li::before { content: ""; position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%; border: 2px solid #A9B0BD; background: #fff; }
+    ol li::after { content: ""; position: absolute; left: 15px; top: 32px; bottom: 0; width: 3px; background: #D5D9E0; }
+    ol li:last-child::after { display: none; }
+    ol li.now::before { border: 9px solid #1D4ED8; }
+    ol li.ok::before { background: #17713A; border-color: #17713A; }
+    ol li.ok::after { background: #17713A; }
+    ol li i { display: none; }
+    ol li.ok i { display: block; position: absolute; left: 12px; top: 7px; width: 8px; height: 14px; border: solid #fff; border-width: 0 3px 3px 0; transform: rotate(45deg); }
+    ol b { display: block; font-size: 18px; }
+    ol li.no b { color: #5B6170; }
+    ol span { display: block; font-size: 15px; color: #5B6170; margin-top: 2px; }
+    .services { padding: 0 20px 20px; }
+    .services h2 { margin: 0 0 6px; font-size: 16px; }
+    .services li { display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-top: 1px solid #E6E8EC; font-size: 16px; }
+    .tag { flex: none; margin-left: 12px; padding: 4px 10px; border-radius: 999px; font-size: 14px; font-weight: 600; background: #E9EBEF; color: #3C414C; }
+    .tag.on { background: #E6EDFD; color: #1D4ED8; }
+    .tag.ok { background: #E3F2E8; color: #17713A; }
+    footer { margin-top: auto; padding: 16px 20px 22px; border-top: 1px solid #E6E8EC; }
+    footer p { margin: 0 0 12px; font-size: 14px; color: #5B6170; }
+    footer p:empty { display: none; }
+    .btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; padding: 0 16px; margin-top: 10px; border-radius: 12px;
+           border: 1px solid #D5D9E0; background: #fff; color: #14161A; font-family: inherit; font-size: 16px; font-weight: 600; line-height: 1.2; text-decoration: none; cursor: pointer; }
+    .btn.main { background: #1E6B4E; border-color: #1E6B4E; color: #fff; }
+    .btn:focus-visible { outline: 3px solid #1D4ED8; outline-offset: 2px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header id="top" aria-live="polite">
+      <div class="shop" id="shop">Stockealo</div>
+      <div id="plate"></div>
+      <h1 id="title">Un momento…</h1>
+      <p id="sub">Estamos buscando tu vehículo.</p>
+    </header>
+    <div id="body" hidden>
+      <ol id="steps"></ol>
+      <section class="services"><h2>Tus servicios</h2><ul id="services"></ul></section>
+    </div>
+    <footer>
+      <p id="note" role="status"></p>
+      <button class="btn main" id="sound" type="button" hidden>Avísame con un sonido</button>
+      <a class="btn" id="chat" rel="noopener noreferrer" hidden>Escribir al lavadero</a>
+    </footer>
+  </main>
+  <script src="/turnos.js"></script>
+  <script>
+    (function () {
+      var T = window.Turnos, $ = function (id) { return document.getElementById(id); };
+      var id = location.hash.replace(/^#/, '').split(/[?&]/)[0];
+      var last = null, fails = 0, misses = 0, done = false, timer = null;
+      var DIAL = { CO: '57', MX: '52', PE: '51', AR: '54', CL: '56', EC: '593', US: '1', ES: '34' };
+
+      function head(cls, title, sub) {
+        $('top').className = cls;
+        if ($('title').textContent !== title) $('title').textContent = title;
+        if ($('sub').textContent !== sub) $('sub').textContent = sub;
+      }
+      function closed(title, sub) {
+        done = true;
+        clearTimeout(timer);
+        head('', title, sub);
+        $('plate').innerHTML = ''; $('body').hidden = true; $('sound').hidden = true; $('note').textContent = '';
+      }
+      function step(name, detail, state) {
+        var li = T.el('li', state);
+        li.appendChild(T.el('i')); li.appendChild(T.el('b', '', name));
+        if (detail) li.appendChild(T.el('span', '', detail));
+        return li;
+      }
+      function range(o) {
+        var a = T.time(o.from), b = T.time(o.to);
+        return a && b && !o.late ? 'entre las ' + T.hour(a) + ' y las ' + T.hourFull(b) : '';
+      }
+      function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+      function draw() {
+        var o = last, now = T.now(), when = range(o), start = T.time(o.start_at), ready = o.status === 'LISTA' || o.status === 'ENTREGADA';
+        var ahead = Math.max(0, (o.turn || 1) - 1), min = start ? Math.round((start - now) / 60000) : null;
+        var before = ahead === 0 ? 'No hay nadie antes que tú' : ahead === 1 ? '1 vehículo antes que tú' : ahead + ' vehículos antes que tú';
+        if (o.status === 'ESPERA') {
+          head('', ahead === 0 ? 'Eres el siguiente' : 'Eres el turno ' + o.turn,
+            min !== null && min > 1 ? 'Empezamos en unos ' + (min < 60 ? min + ' minutos.' : Math.round(min / 60 * 2) / 2 + ' horas.').replace('.5', ',5') : ahead ? before + '.' : 'Ya casi empezamos.');
+        } else if (o.status === 'PROCESO') {
+          head('on', 'Lo estamos lavando', o.late ? 'Está tardando un poco más.' : when ? 'Estará listo ' + when : 'Aquí te avisamos cuando esté listo.');
+        } else if (o.status === 'LISTA') head('ok', '¡Ya está listo!', 'Puedes pasar a recogerlo.');
+        else head('ok', 'Entregado', '¡Gracias por venir!');
+
+        $('shop').textContent = o.business;
+        document.title = $('title').textContent + ' · ' + o.business;
+        if ($('plate').getAttribute('data-p') !== (o.plate || o.number)) {
+          $('plate').innerHTML = ''; $('plate').appendChild(T.plate(o)); $('plate').setAttribute('data-p', o.plate || o.number);
+        }
+        var steps = $('steps'), rec = T.time(o.received), sta = T.time(o.started), rdy = T.time(o.ready);
+        steps.innerHTML = '';
+        steps.appendChild(step('Recibido', rec ? T.hourFull(rec) : '', 'ok'));
+        if (o.status === 'ESPERA') steps.appendChild(step('En espera', before, 'now'));
+        steps.appendChild(step('Lavando', o.status === 'ESPERA' ? (min !== null && min > 1 ? 'Cerca de las ' + T.hourFull(start) : '') : sta ? (ready ? T.hourFull(sta) : 'Desde las ' + T.hourFull(sta)) : '',
+          ready ? 'ok' : o.status === 'PROCESO' ? 'now' : 'no'));
+        steps.appendChild(step('Listo', ready ? (rdy ? T.hourFull(rdy) : '') : cap(when), ready ? 'ok' : 'no'));
+        var list = $('services');
+        list.innerHTML = '';
+        for (var i = 0; i < o.services.length; i++) {
+          var s = o.services[i], li = T.el('li'), st = ready ? 'TERMINADO' : s.status;
+          li.appendChild(T.el('span', '', s.name));
+          li.appendChild(T.el('span', 'tag' + (st === 'TERMINADO' ? ' ok' : st === 'PROCESO' ? ' on' : ''), st === 'TERMINADO' ? 'Listo' : st === 'PROCESO' ? 'Lavando' : 'En espera'));
+          list.appendChild(li);
+        }
+        $('body').hidden = false;
+        $('sound').hidden = ready || T.soundOn();
+        var phone = (o.whatsapp || '').replace(/\D/g, ''), dial = DIAL[o.country || 'CO'] || '';
+        if (phone.length > 6) {
+          if (phone.length <= 10 && dial && phone.indexOf(dial) !== 0 || phone.length === 10) phone = dial + phone;
+          $('chat').href = 'https://wa.me/' + phone + '?text=' + encodeURIComponent('Hola, pregunto por ' + (o.plate ? 'el vehículo ' + o.plate : 'el trabajo ' + o.number) + '.');
+          $('chat').hidden = false;
+        }
+      }
+
+      function load() {
+        clearTimeout(timer);
+        T.rpc('get_service_tracking', { p_order_id: id }, function (err, o) {
+          if (done) return;
+          if (err) {
+            if (++fails >= 2) $('note').textContent = 'Sin conexión. Seguimos intentando…';
+          } else if (!o.found) {
+            // Lo entregado o lo de otro día ya no se ve. Recién recibido puede tardar un momento en llegar
+            if (last) return closed('Este enlace ya se venció', '¡Gracias por venir!');
+            if (++misses >= 12) return closed('Este enlace ya no está disponible', 'Pídele uno nuevo al lavadero.');
+            head('', 'Un momento…', 'Tu vehículo todavía no aparece. Espera aquí.');
+          } else {
+            var was = last && last.status;
+            fails = 0; misses = 0; last = o;
+            $('note').textContent = o.status === 'ENTREGADA' || o.status === 'LISTA' ? '' : 'Deja esta página abierta: se actualiza sola.';
+            T.setNow(o.now);
+            draw();
+            if (o.status === 'LISTA' && was && was !== 'LISTA') {
+              T.chime();
+              if (navigator.vibrate) try { navigator.vibrate([300, 150, 300]); } catch (e) {}
+            }
+          }
+          timer = setTimeout(load, document.hidden ? 30000 : 10000);
+        });
+      }
+
+      $('sound').onclick = function () {
+        T.enableSound(function (ok) {
+          if (ok) { T.chime(); T.stayAwake(); $('sound').hidden = true; $('note').textContent = 'Listo: te avisamos con un sonido. Deja esta página abierta.'; }
+          else $('note').textContent = 'Este navegador no deja activar el sonido.';
+        });
+      };
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && !done && last) { load(); if (T.soundOn()) T.stayAwake(); }
+      });
+      window.addEventListener('hashchange', function () { location.reload(); });
+
+      if (!/^[A-Za-z0-9-]{20,64}$/.test(id)) closed('Este enlace no está completo', 'Ábrelo desde el mensaje de WhatsApp.');
+      else load();
+    })();
+  </script>
+</body>
+</html>

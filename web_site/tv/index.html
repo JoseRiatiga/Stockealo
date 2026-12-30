@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Televisor del local · Stockealo</title>
+  <link rel="icon" href="/favicon.png">
+  <style>
+    /* 1rem = 10 px en un televisor de 1920 × 1080: todo crece o se encoge parejo */
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; overflow: hidden; }
+    body { background: #fff; color: #14161A; font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 3rem; line-height: 1.2; }
+    ul { list-style: none; }
+    h2 { font-size: 4.6rem; line-height: 1.1; letter-spacing: -.02em; }
+    .plate { display: block; width: 100%; }
+    #board { display: flex; height: 100%; }
+    #ready { flex: none; width: 68rem; background: #17713A; color: #fff; padding: 6.4rem 8rem; }
+    #ready li { margin-top: 4.4rem; padding: 1.4rem; margin-left: -1.4rem; margin-right: -1.4rem; border-radius: 2.4rem; }
+    #ready li span { display: block; margin-top: 1.2rem; font-size: 3.2rem; font-weight: 500; }
+    #ready li.new { background: #fff; color: #17713A; animation: pulse 1s ease-in-out infinite alternate; }
+    #ready li.new span { font-weight: 700; }
+    @keyframes pulse { from { box-shadow: 0 0 0 0 rgba(255,255,255,.9); } to { box-shadow: 0 0 0 2rem rgba(255,255,255,.15); } }
+    .empty { margin-top: 4rem; font-size: 3.2rem; opacity: .85; }
+    #right { flex: 1; min-width: 0; padding: 6rem 8rem 6.4rem; display: flex; flex-direction: column; }
+    #bar { display: flex; justify-content: space-between; align-items: baseline; font-size: 3.4rem; font-weight: 600; color: #5B6170; }
+    #shop { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-right: 4rem; }
+    #clock { flex: none; }
+    #washing { margin-top: 5rem; }
+    #washing ul { margin-top: 2.6rem; }
+    #washing li { display: flex; align-items: center; padding: 2.2rem 0; border-top: .2rem solid #E6E8EC; }
+    #washing .p { flex: none; width: 31rem; }
+    #washing .track { flex: 1; height: 1.4rem; margin: 0 4rem; border-radius: 1.4rem; background: #E3E6EB; overflow: hidden; }
+    #washing .track div { height: 100%; border-radius: 1.4rem; background: #1D4ED8; }
+    #washing .when { flex: none; width: 33rem; text-align: right; font-size: 2.8rem; color: #5B6170; }
+    #washing .when b { display: block; font-size: 4.6rem; letter-spacing: -.02em; color: #14161A; }
+    #next { margin-top: auto; border-top: .2rem solid #E6E8EC; padding-top: 3.6rem; }
+    #next ul { display: flex; margin-top: 2.6rem; }
+    #next li { width: 33.33%; padding-right: 4rem; }
+    #next b { display: block; font-size: 3.2rem; }
+    #next .p { width: 26rem; margin: 1.4rem 0; }
+    #next span { font-size: 3rem; color: #5B6170; }
+    .muted { color: #5B6170; }
+    #setup { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 6rem; }
+    #setup img { width: 11rem; border-radius: 2rem; }
+    #setup h1 { font-size: 6rem; letter-spacing: -.02em; margin-top: 3rem; }
+    #setup p { font-size: 3.4rem; line-height: 1.4; margin-top: 2rem; max-width: 130rem; color: #3C414C; }
+    #code { font-size: 19rem; font-weight: 800; letter-spacing: .08em; line-height: 1.15; margin-top: 3rem; min-height: 22rem; }
+    #sound { position: fixed; left: 8rem; bottom: 6rem; border: 0; border-radius: 1.6rem; padding: 2.4rem 4rem; background: #14161A; color: #fff; font: inherit; font-weight: 700; font-size: 3.2rem; cursor: pointer; }
+    #sound:focus { outline: .8rem solid #F8D21C; }
+    #off { position: fixed; left: 0; right: 0; bottom: 0; padding: 1.4rem; text-align: center; background: #B42318; color: #fff; font-size: 2.8rem; font-weight: 600; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="setup">
+    <img src="/logo.png" alt="">
+    <h1 id="setupTitle">Conecta este televisor</h1>
+    <p id="setupText">En la app Stockealo abre Servicios › Mensajes › Conectar televisor y escribe este código:</p>
+    <div id="code" role="status"></div>
+  </div>
+  <div id="board" hidden>
+    <section id="ready"><h2>Listos para recoger</h2><ul id="readyList"></ul><p class="empty" id="readyEmpty">Aquí aparecen cuando estén listos.</p></section>
+    <div id="right">
+      <div id="bar"><span id="shop"></span><span id="clock"></span></div>
+      <section id="washing"><h2>Lavando ahora</h2><ul id="washingList"></ul><p class="empty muted" id="washingEmpty">Nadie por ahora.</p></section>
+      <section id="next"><h2>Siguen</h2><ul id="nextList"></ul><p class="empty muted" id="nextEmpty">No hay nadie esperando.</p></section>
+    </div>
+  </div>
+  <button id="sound" type="button" hidden>Activar sonido</button>
+  <div id="off" role="status" hidden>Sin conexión. Seguimos intentando…</div>
+  <script src="/turnos.js"></script>
+  <script>
+    (function () {
+      var T = window.Turnos, $ = function (id) { return document.getElementById(id); };
+      var FITS = { ready: 2, washing: 3, next: 3 }, TURN = 8000, SHINE = 12000;
+      var orders = [], page = { ready: 0, washing: 0, next: 0 }, seen = null, fresh = {}, fails = 0, soundTried = false;
+
+      function size() {
+        document.documentElement.style.fontSize = Math.min(window.innerWidth / 192, window.innerHeight / 108) + 'px';
+      }
+      window.addEventListener('resize', size);
+      size();
+
+      // La llave de este televisor: solo la sabe él, y con ella lo conecta el código de la pantalla
+      var key = null;
+      try { key = localStorage.getItem('stockealo-tv'); } catch (e) {}
+      if (!key || !/^[a-z0-9]{40}$/.test(key)) {
+        var raw = new Uint8Array(40), abc = 'abcdefghijklmnopqrstuvwxyz012345';
+        (window.crypto || window.msCrypto).getRandomValues(raw);
+        key = '';
+        for (var i = 0; i < 40; i++) key += abc.charAt(raw[i] & 31);
+        try { localStorage.setItem('stockealo-tv', key); } catch (e) {}
+      }
+
+      function by(status, field) {
+        var out = [];
+        for (var i = 0; i < orders.length; i++) if (orders[i].status === status) out.push(orders[i]);
+        return out.sort(function (a, b) { return (T.time(a[field]) || 0) - (T.time(b[field]) || 0); });
+      }
+      // Si no caben, van rotando
+      function fill(name, all, row) {
+        var n = FITS[name], pages = Math.max(1, Math.ceil(all.length / n)), ul = $(name + 'List');
+        if (page[name] >= pages) page[name] = 0;
+        ul.innerHTML = '';
+        all.slice(page[name] * n, page[name] * n + n).forEach(function (o) { ul.appendChild(row(o)); });
+        $(name + 'Empty').hidden = all.length > 0;
+        return pages;
+      }
+      function plateIn(o) { var d = T.el('div', 'p'); d.appendChild(T.plate(o)); return d; }
+
+      function draw() {
+        var now = T.now();
+        if (now === null) return;
+        $('clock').textContent = T.hourFull(now);
+        fill('ready', by('LISTA', 'ready'), function (o) {
+          var li = T.el('li', fresh[o.key] > Date.now() ? 'new' : ''), at = T.time(o.ready);
+          li.appendChild(plateIn(o));
+          li.appendChild(T.el('span', '', at ? 'Listo desde las ' + T.hour(at) : 'Listo'));
+          return li;
+        });
+        fill('washing', by('PROCESO', 'started'), function (o) {
+          var li = T.el('li'), track = T.el('div', 'track'), bar = T.el('div'), when = T.el('div', 'when');
+          var a = T.time(o.started), f = T.time(o.from), t = T.time(o.to), known = f && t && !o.late;
+          li.appendChild(plateIn(o));
+          bar.style.width = (o.late ? 95 : known && a && t > a ? Math.max(6, Math.min(95, (now - a) / (t - a) * 100)) : 40) + '%';
+          track.appendChild(bar); li.appendChild(track);
+          when.appendChild(document.createTextNode(known ? 'Listo entre' : o.late ? 'Está tardando' : ''));
+          when.appendChild(T.el('b', '', known ? T.hour(f) + ' y ' + T.hour(t) : o.late ? 'un poco más' : 'Lavando'));
+          li.appendChild(when);
+          return li;
+        });
+        fill('next', by('ESPERA', 'received'), function (o) {
+          var li = T.el('li'), s = T.time(o.start_at), min = s ? Math.round((s - now) / 60000) : null;
+          li.appendChild(T.el('b', '', 'Turno ' + o.turn));
+          li.appendChild(plateIn(o));
+          li.appendChild(T.el('span', '', min === null ? 'En espera' : min <= 1 ? 'Ya le toca' : min < 60 ? 'En unos ' + min + ' min' : 'Cerca de las ' + T.hour(s)));
+          return li;
+        });
+      }
+
+      function news() {
+        var ready = by('LISTA', 'ready'), now = {}, i;
+        for (i = 0; i < ready.length; i++) {
+          now[ready[i].key] = true;
+          if (seen && !seen[ready[i].key]) {
+            fresh[ready[i].key] = Date.now() + SHINE;
+            page.ready = Math.floor(i / FITS.ready);
+            T.chime();
+          }
+        }
+        seen = now;
+      }
+
+      function setup(title, text, code) {
+        $('board').hidden = true; $('sound').hidden = true; $('setup').hidden = false;
+        $('setupTitle').textContent = title; $('setupText').textContent = text; $('code').textContent = code;
+        seen = null;
+      }
+
+      function load() {
+        T.rpc('get_service_screen', { p_key: key }, function (err, d) {
+          var wait = 8000;
+          if (err) {
+            $('off').hidden = ++fails < 3;
+          } else {
+            fails = 0;
+            $('off').hidden = true;
+            if (!d.linked) {
+              setup('Conecta este televisor', 'En la app Stockealo abre Servicios › Mensajes › Conectar televisor y escribe este código:', d.code.slice(0, 3) + ' ' + d.code.slice(3));
+              wait = 5000;
+            } else if (!d.active) {
+              setup('Pantalla en pausa', 'El televisor del local viene con Pro Servicios.', '');
+              wait = 60000;
+            } else {
+              orders = d.orders;
+              T.setNow(d.now);
+              $('shop').textContent = d.business;
+              $('setup').hidden = true; $('board').hidden = false;
+              if (!T.soundOn() && !soundTried && $('sound').hidden) { $('sound').hidden = false; $('sound').focus(); }
+              news();
+              draw();
+            }
+          }
+          setTimeout(load, wait);
+        });
+      }
+
+      $('sound').onclick = function () {
+        soundTried = true;
+        $('sound').hidden = true;
+        T.enableSound(function (ok) { if (ok) T.chime(); });
+        T.stayAwake();
+      };
+      setInterval(function () {
+        var shining = false;
+        for (var k in fresh) { if (fresh[k] > Date.now()) shining = true; else delete fresh[k]; }
+        page.washing++; page.next++;
+        // Mientras una placa recién lista está resaltada, no se la lleva la rotación
+        if (!shining) page.ready++;
+        if (!$('board').hidden) draw();
+      }, TURN);
+      load();
+    })();
+  </script>
+</body>
+</html>

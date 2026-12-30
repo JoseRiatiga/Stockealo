@@ -11,6 +11,7 @@ import '../../../customers/data/debt_reminder.dart';
 import '../../../home/navigation/app_places.dart';
 import '../../../products/presentation/widgets/restock_order_modal.dart';
 import '../../../suppliers/data/supplier_repository.dart';
+import '../../../store/presentation/widgets/twice_sold.dart';
 import '../../../suppliers/models/supplier.dart';
 import '../../data/home_data.dart';
 import '../../../sales/presentation/widgets/deliveries.dart';
@@ -28,11 +29,11 @@ extension AttentionLook on AttentionItem {
         AttentionKind.storeOrders => Icons.storefront_outlined,
         AttentionKind.toDeliver => Icons.local_shipping_outlined,
         AttentionKind.bookings => Icons.event_available_outlined,
-        AttentionKind.unpaidServices => Icons.payments_outlined,
+        AttentionKind.unpaidServices || AttentionKind.chargedTwice => Icons.payments_outlined,
       };
 
   AppTone get tone => switch (kind) {
-        AttentionKind.outOfStock || AttentionKind.cashLeftOpen => AppTone.danger,
+        AttentionKind.outOfStock || AttentionKind.cashLeftOpen || AttentionKind.chargedTwice => AppTone.danger,
         AttentionKind.overdueDebt || AttentionKind.lowStock || AttentionKind.toDeliver || AttentionKind.unpaidServices => AppTone.warning,
         AttentionKind.storeOrders || AttentionKind.bookings => AppTone.info,
       };
@@ -48,6 +49,7 @@ extension AttentionLook on AttentionItem {
         AttentionKind.toDeliver => count == 1 ? '1 pedido por entregar' : '$count pedidos por entregar',
         AttentionKind.bookings => count == 1 ? '1 reserva por confirmar' : '$count reservas por confirmar',
         AttentionKind.unpaidServices => count == 1 ? '$name quedó sin cobrar' : '$count trabajos quedaron sin cobrar',
+        AttentionKind.chargedTwice => 'Se cobró dos veces $name',
       };
 
   String get detail => switch (kind) {
@@ -63,6 +65,7 @@ extension AttentionLook on AttentionItem {
         AttentionKind.bookings => 'Pedidas desde tu tienda en línea',
         AttentionKind.unpaidServices =>
           '${CurrencyFormatter.format(amount)} · ${count == 1 ? 'listo' : 'el más viejo, listo'} desde el ${DateFormat('d MMM', 'es_CO').format(since!)}',
+        AttentionKind.chargedTwice => '${CurrencyFormatter.format(amount)} de más · ${DateFormat('d MMM, h:mm a', 'es_CO').format(since!)}',
       };
 
   String get pill => switch (kind) {
@@ -74,6 +77,7 @@ extension AttentionLook on AttentionItem {
         AttentionKind.toDeliver => 'Por entregar',
         AttentionKind.bookings => 'Por confirmar',
         AttentionKind.unpaidServices => 'Por cobrar',
+        AttentionKind.chargedTwice => 'Dos cobros',
       };
 }
 
@@ -154,6 +158,23 @@ class _PanelBody extends StatelessWidget {
             detail: 'Están en Servicios › Hoy, en «Por cobrar». Si el cliente ya pagó, cóbralo ahí; si no se va a cobrar, cancélalo con el motivo.',
             primary: 'Ir a Servicios',
             onPrimary: () => _go(context, AppPlace.servicios),
+          ),
+        ],
+      AttentionKind.chargedTwice => [
+          const _Reason(
+            icon: '?',
+            tone: AppTone.info,
+            title: 'Qué pasó',
+            text: 'Dos equipos cobraron el mismo trabajo sin internet. Ventas, la caja y las comisiones lo están contando dos veces.',
+          ),
+          _Solution(
+            title: 'Anular el cobro que sobra',
+            detail: 'Mira los dos y anula uno. Si el cliente pagó dos veces, devuélvele esa plata.',
+            primary: 'Ver los dos cobros',
+            onPrimary: () {
+              Navigator.of(context).maybePop();
+              TwiceSoldSheet.showCharges(host, businessId: business.id, code: item.name, workOrderId: item.refId);
+            },
           ),
         ],
       AttentionKind.bookings => [

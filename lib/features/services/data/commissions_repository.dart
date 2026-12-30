@@ -162,12 +162,14 @@ class CommissionsRepository {
   }
 
   /// Se anuló el cobro de un trabajo: fuera sus propinas pendientes (las pagadas, ajuste)
-  Future<void> onOrderReopened(String workOrderId, {DateTime? now}) async {
+  /// Con [charge], solo las de ese cobro: el trabajo tenía dos (0.18.34)
+  Future<void> onOrderReopened(String workOrderId, {DateTime? now, DateTime? charge}) async {
     final db = await _dbProvider.database;
     final rows = await db.query('commissions',
         where: 'work_order_id = ? AND kind = ?', whereArgs: [workOrderId, Commission.kindTip]);
     final at = now ?? appNow();
     for (final c in rows.map(Commission.fromMap)) {
+      if (charge != null && c.date.difference(charge).abs() >= const Duration(seconds: 1)) continue;
       if (!c.isPaid) {
         await _delete(c.id);
       } else {

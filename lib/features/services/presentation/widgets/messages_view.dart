@@ -6,8 +6,10 @@ import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../business/data/business_repository.dart';
 import '../../../business/models/business.dart';
+import '../../data/service_cloud.dart';
 import '../../models/phase_messages.dart';
 import '../../models/service_models.dart';
+import 'screens_card.dart';
 import 'split_view.dart';
 
 /// Servicios › Mensajes por fase: el texto de WhatsApp de cada fase (Recibido, En
@@ -57,9 +59,17 @@ class _MessagesViewState extends State<MessagesView> {
         waitMinutes: 25,
       );
 
+  bool get _forCustomers => ServiceCloud.availableFor(widget.business);
+
   Future<void> _set(MessagePhase phase, PhaseMessage message, {String? done}) {
     final before = _messages.phases[phase]!;
-    setState(() => _messages = _messages.copyWith(phase, message));
+    return _save(_messages.copyWith(phase, message), () => _messages.copyWith(phase, before), done: done);
+  }
+
+  Future<void> _setLink(bool on) => _save(_messages.withLink(on), () => _messages.withLink(!on));
+
+  Future<void> _save(PhaseMessages next, PhaseMessages Function() undo, {String? done}) {
+    setState(() => _messages = next);
     return _queue = _queue.then((_) async {
       try {
         await BusinessRepository.instance.updateBusiness(id: widget.business.id, serviceMessages: _messages.encode());
@@ -67,7 +77,7 @@ class _MessagesViewState extends State<MessagesView> {
       } catch (e) {
         if (!mounted) return;
         // No quedó guardado: vuelve a como estaba
-        setState(() => _messages = _messages.copyWith(phase, before));
+        setState(() => _messages = undo());
         AppToast.showError(context, 'No se pudo guardar: $e');
       }
     });
@@ -94,7 +104,10 @@ class _MessagesViewState extends State<MessagesView> {
   Widget build(BuildContext context) => SplitView(
         onRefresh: () async {},
         builder: (context, wide) {
-          final cards = [for (final p in MessagePhase.values) _card(p)];
+          final cards = [
+            for (final p in MessagePhase.values) _card(p),
+            if (_forCustomers) ScreensCard(business: widget.business),
+          ];
           return [
             Text('La app los deja escritos y tú los envías por WhatsApp. Apaga los que no uses.',
                 style: AppText.body(context, color: context.colors.inkMuted)),
@@ -120,6 +133,7 @@ class _MessagesViewState extends State<MessagesView> {
 
   Widget _card(MessagePhase phase) {
     final m = _messages.phases[phase]!;
+    final withLink = phase == MessagePhase.received && _forCustomers;
     return AppCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -143,7 +157,17 @@ class _MessagesViewState extends State<MessagesView> {
           ),
           if (m.enabled) ...[
             const SizedBox(height: AppSpace.md),
-            _Bubble(_preview(m.text)),
+            _Bubble(withLink && _messages.link
+                ? PhaseMessages.addLink(_preview(m.text), 'stockealo.online/v/…')
+                : _preview(m.text)),
+            if (withLink)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Enlace para ver cómo va', style: AppText.body(context)),
+                subtitle: Text('Cada cliente ve solo su vehículo. Se vence al entregarlo.', style: AppText.small(context)),
+                value: _messages.link,
+                onChanged: _setLink,
+              ),
             const SizedBox(height: AppSpace.sm),
             Align(
               alignment: Alignment.centerLeft,

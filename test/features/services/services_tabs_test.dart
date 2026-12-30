@@ -370,7 +370,8 @@ void main() {
       expect(find.textContaining('ya lo tenemos'), findsOneWidget);
       // Dos toques seguidos no se pisan
       await tester.tap(find.byType(Switch).at(0));
-      await tester.tap(find.byType(Switch).at(1));
+      // El segundo es el del enlace (0.18.34)
+      await tester.tap(find.byType(Switch).at(2));
       await settle(tester);
       final saved = (await tester.runAsync(() => BusinessRepository.instance.getActiveBusiness('u1')))!;
       final messages = PhaseMessages.of(saved.serviceMessages, ServiceTemplate.lavadero);

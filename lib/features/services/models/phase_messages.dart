@@ -46,7 +46,10 @@ class PhaseMessages {
 
   final Map<MessagePhase, PhaseMessage> phases;
 
-  const PhaseMessages(this.phases);
+  /// «Recibido» lleva el enlace para ver cómo va el vehículo (0.18.34)
+  final bool link;
+
+  const PhaseMessages(this.phases, {this.link = true});
 
   /// Textos de Stockealo para cada tipo de negocio
   factory PhaseMessages.defaults(ServiceTemplate t) {
@@ -86,15 +89,22 @@ class PhaseMessages {
                   text: '${(map[p.code] as Map)['text'] ?? base.phases[p]!.text}',
                 )
               : base.phases[p]!,
-      });
+      }, link: map[_linkKey] != false);
     } catch (_) {
       return base;
     }
   }
 
-  PhaseMessages copyWith(MessagePhase phase, PhaseMessage message) => PhaseMessages({...phases, phase: message});
+  PhaseMessages copyWith(MessagePhase phase, PhaseMessage message) => PhaseMessages({...phases, phase: message}, link: link);
 
-  String encode() => jsonEncode({for (final e in phases.entries) e.key.code: e.value.toJson()});
+  PhaseMessages withLink(bool link) => PhaseMessages(phases, link: link);
+
+  static const _linkKey = 'ENLACE';
+
+  String encode() => jsonEncode({for (final e in phases.entries) e.key.code: e.value.toJson(), _linkKey: link});
+
+  /// El enlace va al final, también en los mensajes que el negocio ya había cambiado
+  static String addLink(String text, String url) => '$text\n\nMira cómo va aquí:\n$url';
 
   /// El mensaje listo para enviar, con las variables reemplazadas
   static String render(

@@ -11,6 +11,7 @@ import '../../../../core/utils/clock_text.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../sales/data/sales_repository.dart';
+import '../../../services/data/commissions_repository.dart';
 import '../../../sales/models/payment_method.dart';
 import '../../../sales/models/sale.dart';
 import '../../../sales/presentation/widgets/digital_ticket_modal.dart';
@@ -67,12 +68,23 @@ class TwiceSoldCard extends StatelessWidget {
   }
 }
 
-/// Las ventas de un mismo pedido, para anular la que sobra. La app no anula nada sola.
+/// Las ventas de un mismo pedido, o los cobros de un mismo trabajo (0.18.34), para anular la
+/// que sobra. La app no anula nada sola.
 class TwiceSoldSheet extends StatefulWidget {
   final String businessId;
   final String code;
 
-  const TwiceSoldSheet({super.key, required this.businessId, required this.code});
+  /// El trabajo de Servicios; null = un pedido de la tienda
+  final String? workOrderId;
+
+  const TwiceSoldSheet({super.key, required this.businessId, required this.code, this.workOrderId});
+
+  static Future<void> showCharges(BuildContext context, {required String businessId, required String code, required String workOrderId}) =>
+      AppSidePanel.show<void>(
+        context: context,
+        title: 'Dos cobros de $code',
+        builder: (_) => TwiceSoldSheet(businessId: businessId, code: code, workOrderId: workOrderId),
+      );
 
   static Future<void> show(BuildContext context, {required String businessId, required String code}) => AppSidePanel.show<void>(
         context: context,
@@ -97,8 +109,10 @@ class _TwiceSoldSheetState extends State<TwiceSoldSheet> {
     TwiceSoldOrder? mine;
     var failed = false;
     try {
-      final all = await SalesRepository.instance.ordersSoldTwice(widget.businessId);
-      mine = all.where((o) => o.code == widget.code).firstOrNull;
+      final repo = SalesRepository.instance, work = widget.workOrderId;
+      mine = work == null
+          ? (await repo.ordersSoldTwice(widget.businessId)).where((o) => o.code == widget.code).firstOrNull
+          : (await repo.servicesChargedTwice(widget.businessId)).where((o) => o.sales.first.first.workOrderId == work).firstOrNull;
     } catch (e) {
       debugPrint('Pedido vendido dos veces: $e');
       failed = true;
@@ -115,7 +129,13 @@ class _TwiceSoldSheetState extends State<TwiceSoldSheet> {
   }
 
   Future<void> _void(Sale sale) async {
-    if (await VoidSale.run(context, sale) && mounted) await _load();
+    if (!await VoidSale.run(context, sale)) return;
+    final work = widget.workOrderId;
+    // Ese cobro ya no existe: su propina tampoco
+    if (work != null && (await SalesRepository.instance.serviceSalesOf(work)).every((s) => s.date != sale.date)) {
+      await CommissionsRepository.instance.onOrderReopened(work, charge: sale.date);
+    }
+    if (mounted) await _load();
   }
 
   @override
@@ -128,7 +148,9 @@ class _TwiceSoldSheetState extends State<TwiceSoldSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final lines in sales) Padding(padding: const EdgeInsets.only(bottom: AppSpace.md), child: _sale(lines)),
-        Text('Al anular una, sus productos vuelven al stock. La app no anula nada sola.', style: AppText.small(context, color: c.inkMuted)),
+        Text(widget.workOrderId == null
+            ? 'Al anular una, sus productos vuelven al stock. La app no anula nada sola.'
+            : 'Mira con el cliente cuántas veces pagó. La app no anula nada sola.', style: AppText.small(context, color: c.inkMuted)),
       ],
     );
   }
@@ -144,7 +166,7 @@ class _TwiceSoldSheetState extends State<TwiceSoldSheet> {
         children: [
           Row(
             children: [
-              Expanded(child: Text(seller.isEmpty ? 'Venta' : 'Vendió $seller', style: AppText.body(context, weight: FontWeight.w700))),
+              Expanded(child: Text(seller.isEmpty ? 'Venta' : '${widget.workOrderId == null ? 'Vendió' : 'Cobró'} $seller', style: AppText.body(context, weight: FontWeight.w700))),
               const SizedBox(width: AppSpace.sm),
               Text(CurrencyFormatter.format(lines.fold<double>(0, (t, l) => t + l.totalAmount)), style: AppText.amount(context, size: AppText.sizeBodyLarge)),
             ],
@@ -164,7 +186,7 @@ class _TwiceSoldSheetState extends State<TwiceSoldSheet> {
             children: [
               TextButton(onPressed: () => DigitalTicketModal.show(context, salesList: lines), child: const Text('Ver recibo')),
               if (Permissions.mine(Perm.voidSale))
-                DangerButton(label: 'Anular esta venta', icon: Icons.block_outlined, onPressed: () => _void(first)),
+                DangerButton(label: widget.workOrderId == null ? 'Anular esta venta' : 'Anular este cobro', icon: Icons.block_outlined, onPressed: () => _void(first)),
             ],
           ),
         ],

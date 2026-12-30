@@ -121,6 +121,11 @@ const kAppFunctions = <AppFunction>[
   AppFunction(id: 'change_services', title: 'Cambiar servicios', where: 'Servicios › Hoy o Agenda › Cambiar servicios',
       tab: 5, icon: Icons.edit_note_outlined,
       keywords: ['cambiar servicio', 'agregar servicio', 'quitar servicio', 'largo', 'sin definir'], needsServices: true),
+  // 0.18.34: lo que ve el cliente del lavadero
+  AppFunction(id: 'service_link', title: 'Enlace para el cliente', where: 'Servicios › Mensajes › Recibido', tab: 5, icon: Icons.link_outlined,
+      keywords: ['enlace', 'link', 'cliente', 'como va', 'seguimiento', 'mensaje'], perm: Perm.servicesSetup, needsServices: true),
+  AppFunction(id: 'service_screen', title: 'Televisor del local', where: 'Servicios › Mensajes › Televisor del local', tab: 5,
+      icon: Icons.tv_outlined, keywords: ['televisor', 'tele', 'pantalla', 'tv', 'listos para recoger'], perm: Perm.servicesSetup, needsServices: true),
   AppFunction(id: 'team', title: 'Equipo', where: 'Ajustes › Equipo', tab: 3, icon: Icons.groups_2_outlined,
       keywords: ['equipo', 'empleado', 'cajero', 'invitar']),
   AppFunction(id: 'roles', title: 'Roles y permisos', where: 'Ajustes › Equipo › Roles', tab: 3, icon: Icons.tune_outlined,

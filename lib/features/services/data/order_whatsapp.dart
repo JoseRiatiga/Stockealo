@@ -8,6 +8,7 @@ import '../../business/models/business.dart';
 import '../../customers/data/debt_reminder.dart';
 import '../models/phase_messages.dart';
 import '../models/service_models.dart';
+import 'service_cloud.dart';
 
 /// "Tu moto está lista", "tu equipo está listo"…: abre WhatsApp con el mensaje escrito; la persona lo envía
 class OrderWhatsApp {
@@ -42,9 +43,10 @@ class OrderWhatsApp {
     int? waitMinutes,
   }) {
     final template = ServiceTemplate.of(business.serviceType);
-    final m = PhaseMessages.of(business.serviceMessages, template).phases[phase]!;
+    final messages = PhaseMessages.of(business.serviceMessages, template);
+    final m = messages.phases[phase]!;
     if (!m.enabled || m.text.trim().isEmpty) return null;
-    return PhaseMessages.render(
+    final text = PhaseMessages.render(
       m.text,
       order: order,
       template: template,
@@ -53,6 +55,8 @@ class OrderWhatsApp {
       turn: turn,
       waitMinutes: waitMinutes,
     );
+    final withLink = phase == MessagePhase.received && messages.link && ServiceCloud.availableFor(business);
+    return withLink ? PhaseMessages.addLink(text, ServiceCloud.linkOf(order)) : text;
   }
 
   /// Aviso de listo: el mensaje de la fase «Listo» del negocio (o el de siempre)

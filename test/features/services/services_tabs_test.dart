@@ -38,6 +38,8 @@ import 'package:stockealo/features/services/presentation/widgets/catalog_view.da
 import 'package:stockealo/features/services/presentation/widgets/services_actions.dart';
 import 'package:stockealo/features/services/presentation/screens/services_tab.dart';
 
+import '../../support/settle.dart';
+
 /// 0.18.31: Agenda, Historial, Empleados, Comisiones, Precios y Mensajes con lista y detalle
 void main() {
   sqfliteFfiInit();
@@ -57,7 +59,6 @@ void main() {
 
   // Otra base, vacía, en la misma fila de trabajo: cuando responde, la de la app ya terminó
   // lo que tenía pedido. No se pregunta a la de la app: en plena transacción se trabaría.
-  Database? turn;
 
   Future<void> close() async {
     await SupabaseService.instance.waitForPendingWrites();
@@ -129,28 +130,13 @@ void main() {
     Permissions.current = Permissions.owner;
   });
   tearDownAll(() async {
-    await turn?.close();
     await close();
     if (await dbDir.exists()) await dbDir.delete(recursive: true);
   });
 
   final shot = GlobalKey();
 
-  /// Avanza paso a paso lo que se está guardando o leyendo. Espera a que cada paso termine de
-  /// verdad, no solo un tiempo fijo: en un equipo lento (GitHub) no alcanzaba (0.18.35)
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 12; i++) {
-      for (var step = 0; step < 4; step++) {
-        await tester.runAsync(() async {
-          await Future<void>.delayed(Duration(milliseconds: step == 0 ? 6 : 0));
-          turn ??= await databaseFactory.openDatabase(inMemoryDatabasePath);
-          await turn!.rawQuery('SELECT 1');
-        });
-        // El último paso mueve el reloj; los demás no, para que los avisos no se cierren
-        await tester.pump(step == 3 ? const Duration(milliseconds: 100) : null);
-      }
-    }
-  }
+  Future<void> settle(WidgetTester tester) => settleWork(tester, wait: 6);
 
   Future<void> open(WidgetTester tester, double width, {Brightness brightness = Brightness.light, double height = 1100, bool barber = false, String? type, String role = 'OWNER', bool cash = false}) async {
     ProService.instance.status.value = const ProStatus(active: true, kind: 'services', services: true);

@@ -17,6 +17,7 @@ import '../../data/service_times.dart';
 import '../../data/services_repository.dart';
 import '../../data/services_sync.dart';
 import '../../models/service_models.dart';
+import 'services_plan.dart';
 import 'services_actions.dart';
 import 'split_view.dart';
 
@@ -117,6 +118,7 @@ class _CatalogViewState extends State<CatalogView> {
       AppToast.showWarning(context, 'Para cambiar servicios o precios, elige una sede. «Todas las sedes» es solo para mirar.');
       return;
     }
+    if (service == null && (!await ServicesPlan.ensure(context, widget.business) || !mounted)) return;
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,

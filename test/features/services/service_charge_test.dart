@@ -23,6 +23,8 @@ import 'package:stockealo/features/services/models/order_extra.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
 import 'package:stockealo/features/services/presentation/widgets/checkout_form.dart';
 
+import '../../support/settle.dart';
+
 /// Un trabajo se cobra una sola vez y «Anular cobro» lo deshace completo (0.18.30)
 void main() {
   sqfliteFfiInit();
@@ -174,12 +176,7 @@ void main() {
     tester.view.physicalSize = const Size(390, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    Future<void> settle() async {
-      for (var i = 0; i < 12; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-    }
+    Future<void> settle() => settleWork(tester);
 
     final order = (await tester.runAsync(job))!;
     await tester.pumpWidget(MaterialApp(
@@ -221,12 +218,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       // La base de datos corre fuera del reloj de la prueba
-      Future<void> settle() async {
-        for (var i = 0; i < 12; i++) {
-          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-          await tester.pump(const Duration(milliseconds: 100));
-        }
-      }
+      Future<void> settle() => settleWork(tester);
 
       late WorkOrder order;
       await tester.runAsync(() async {

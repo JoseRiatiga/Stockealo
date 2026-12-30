@@ -33,6 +33,8 @@ import 'package:stockealo/features/services/presentation/widgets/messages_view.d
 import 'package:stockealo/features/store/presentation/widgets/twice_sold.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient;
 
+import '../../support/settle.dart';
+
 /// 0.18.34: el enlace del cliente, el televisor y un solo cobro entre equipos
 void main() {
   sqfliteFfiInit();
@@ -361,12 +363,7 @@ void main() {
   });
 }
 
-Future<void> _settle(WidgetTester tester) async {
-  for (var i = 0; i < 12; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-    await tester.pump(const Duration(milliseconds: 80));
-  }
-}
+Future<void> _settle(WidgetTester tester) => settleWork(tester, pump: const Duration(milliseconds: 80));
 
 /// Con PREVIEW_OUT guarda una foto de la pantalla
 Future<void> _photo(WidgetTester tester, String name) async {

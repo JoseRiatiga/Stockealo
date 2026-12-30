@@ -12,6 +12,8 @@ import 'package:stockealo/features/home/presentation/widgets/where_things_moved_
 import 'package:stockealo/features/home/data/app_functions.dart';
 import 'package:stockealo/features/home/presentation/widgets/whats_new_sheet.dart';
 
+import '../../support/settle.dart';
+
 /// 0.16.0, fase 7: «Novedades» y «Lo nuevo»
 void main() {
   sqfliteFfiInit();
@@ -106,12 +108,11 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  /// Deja que la base responda. Con [until], espera hasta verlo (máximo ~4 s): en la
+  /// Deja que la base responda. Con [until], espera hasta verlo (máximo 80 vueltas): en la
   /// máquina de GitHub la base tarda más y 8 vueltas fijas a veces no alcanzaban
   Future<void> settle(WidgetTester tester, {Finder? until}) async {
     for (var i = 0; i < (until == null ? 8 : 80); i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
-      await tester.pump(const Duration(milliseconds: 100));
+      await settleWork(tester, wait: 30, rounds: 1);
       if (until != null && until.evaluate().isNotEmpty) break;
     }
   }

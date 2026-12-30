@@ -9,6 +9,8 @@ import '../../../home/navigation/app_places.dart';
 import '../../../services/models/service_models.dart';
 import '../../../services/presentation/screens/services_tab.dart';
 import '../../../services/presentation/widgets/catalog_view.dart';
+import '../../../services/presentation/widgets/services_plan.dart';
+import '../../../pro/data/pro_service.dart';
 import '../../../store/data/online_store_service.dart';
 import '../../../team/presentation/screens/employees_screen.dart';
 import '../../../home/navigation/app_pane.dart';
@@ -64,6 +66,7 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
     DataEvents.instance.productsVersion.addListener(_load);
     DataEvents.instance.cashVersion.addListener(_load);
     DataEvents.instance.servicesVersion.addListener(_load);
+    ProService.instance.status.addListener(_load);
     _load();
   }
 
@@ -73,6 +76,7 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
     DataEvents.instance.productsVersion.removeListener(_load);
     DataEvents.instance.cashVersion.removeListener(_load);
     DataEvents.instance.servicesVersion.removeListener(_load);
+    ProService.instance.status.removeListener(_load);
     super.dispose();
   }
 
@@ -111,8 +115,10 @@ class _FirstStepsCardState extends State<FirstStepsCard> {
     final cashStep = b.cashRegisterEnabled
         ? FirstStep('Abre la caja', done: cash > 0, go: () => AppPlace.go(AppPlace.caja))
         : FirstStep('Activa la caja', done: false, go: () => AppPlace.go(AppPlace.caja));
-    // Un negocio de servicios sin productos (barbería, lavadero) tiene su propia guía
-    if (products == 0 && (b.servicesEnabled || ServiceTemplate.isServiceBusiness(b.icon))) {
+    // Un negocio de servicios sin productos (barbería, lavadero) tiene su propia guía, si
+    // tiene Pro Servicios (0.18.36)
+    if (products == 0 && !ServicesPlan.locked &&
+        (b.servicesEnabled || (ProService.instance.status.value.services && ServiceTemplate.isServiceBusiness(b.icon)))) {
       return _showSteps(await _serviceSteps(b, cashStep), basics: 4);
     }
     // Una venta de verdad: sin anular y no una devolución (0.17.0)

@@ -9,7 +9,8 @@ void main() {
     expect(ProNeed.suggest({}), isNull);
     expect(ProNeed.suggest({ProNeed.store, ProNeed.debts}), 'business');
     expect(ProNeed.suggest({ProNeed.store, ProNeed.services}), 'services', reason: 'Pro Servicios trae todo lo de Pro');
-    expect(ProNeed.suggest({ProNeed.branches}), 'services');
+    expect(ProNeed.suggest({ProNeed.branches}), 'business', reason: 'Con Pro se agregan aparte (0.18.36)');
+    expect(ProNeed.suggest({ProNeed.branches, ProNeed.services}), 'services');
   });
 
   for (final width in [360.0, 1200.0]) {

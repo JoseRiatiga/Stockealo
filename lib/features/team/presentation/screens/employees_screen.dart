@@ -904,7 +904,11 @@ class _EmployeesScreenState extends State<EmployeesScreen> {
                       const SizedBox(width: AppSpace.sm),
                       Expanded(
                         child: Text(
-                          WorkSchedule.decode(member.accessSchedule)?.describe() ?? 'Sin horario de acceso: entra cuando quiera',
+                          switch (WorkSchedule.decode(member.accessSchedule)?.describe()) {
+                            null => 'Sin horario de acceso: entra cuando quiera',
+                            final text when ProService.instance.status.value.servicesLocked => 'En pausa, vuelve con Pro Servicios: $text',
+                            final text => text,
+                          },
                           style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkMuted),
                         ),
                       ),

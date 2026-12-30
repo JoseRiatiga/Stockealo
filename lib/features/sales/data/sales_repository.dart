@@ -381,6 +381,8 @@ class SalesRepository {
     final Map<String, int> variantDeltas = {};
     // Sede extra: «producto|variante» -> diferencia
     final Map<String, int> branchDeltas = {};
+    // Lo que lleva esta venta de cada producto: dos tallas del mismo son dos líneas (0.18.36)
+    final Map<String, int> soldOf = {};
     String? customerId;
     var customerIsNew = false;
 
@@ -429,7 +431,8 @@ class SalesRepository {
       for (var li = 0; li < items.length; li++) {
         final item = items[li];
         final product = item.product;
-        final newStock = product.stock - item.quantity;
+        final sold = soldOf[product.id] = (soldOf[product.id] ?? 0) + item.quantity;
+        final newStock = product.stock - sold;
         final saleId = const Uuid().v4();
 
         final double itemDiscount = amounts[li].discount;

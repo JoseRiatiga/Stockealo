@@ -29,6 +29,7 @@ import 'correct_data_sheet.dart';
 import 'order_tag.dart';
 import 'receive_form.dart';
 import 'service_picker_sheet.dart';
+import 'services_plan.dart';
 import 'services_actions.dart';
 import 'split_view.dart';
 import '../../../../core/design/app_dialog.dart';
@@ -248,6 +249,7 @@ actions: [
 
   Future<void> _receive() async {
     if (!PermissionGuard.check(context, Perm.servicesWork)) return;
+    if (!await ServicesPlan.ensure(context, widget.business) || !mounted) return;
     if (_wide) return _setForm(receiving: true);
     await _received(await ReceiveForm.open(context, business: widget.business, template: _t));
   }

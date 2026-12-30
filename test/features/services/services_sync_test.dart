@@ -168,6 +168,18 @@ void main() {
         throwsA(predicate((e) => '$e'.contains('ya se cobró en otro equipo'))));
   });
 
+  test('no se anula un cobro cuya venta todavía no llega a este equipo', () async {
+    final o = await receive('AAA11A');
+    await sent();
+    cloud['work_orders'] = [
+      cloudRow(o.copyWith(status: WorkOrder.delivered, saleIds: ['venta-de-alla'], updatedAt: now.add(const Duration(minutes: 1)))),
+    ];
+    await ServicesSync.instance.pull(biz);
+    await expectLater(repo.reopenPaid((await repo.getOrder(o.id))!), throwsA(predicate((e) => '$e'.contains('todavía no llega a este equipo'))));
+    final still = (await repo.getOrder(o.id))!;
+    expect((still.status, still.saleIds.join()), (WorkOrder.delivered, 'venta-de-alla'));
+  });
+
   test('a la nube sube el precio antes del descuento', () async {
     final o = await receive('AAA11A');
     await sent();

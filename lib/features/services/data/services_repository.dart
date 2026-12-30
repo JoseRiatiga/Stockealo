@@ -848,9 +848,11 @@ class ServicesRepository {
         throw StateError('A ${p.listName} le hicieron un cambio de talla. Devuélvelo primero en Ventas y después anula el cobro.');
       }
     }
-    for (final id in order.saleIds) {
-      final sale = await sales.getSaleById(id);
-      if (sale != null) await sales.voidSale(sale, reason: note, waitForCloud: false);
+    // Se cobró en otro equipo y la venta no ha bajado: anular aquí la dejaría viva (0.18.33)
+    final charged = [for (final id in order.saleIds) await sales.getSaleById(id)];
+    if (charged.contains(null)) throw StateError('Ese cobro todavía no llega a este equipo. Intenta en un momento.');
+    for (final sale in charged) {
+      await sales.voidSale(sale!, reason: note, waitForCloud: false);
     }
     for (final p in products) {
       await sales.voidSale(p, reason: note, waitForCloud: false);

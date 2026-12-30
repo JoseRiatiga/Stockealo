@@ -41,6 +41,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const account = 'services-tabs-test';
   const biz = 'biz-1';
+  // La hora del negocio desde el principio: en GitHub el equipo va en UTC y de noche ya es otro día
+  BusinessClock.use('America/Bogota');
   final now = appNow();
   final repo = ServicesRepository.instance;
   final business = Business(
@@ -97,6 +99,7 @@ void main() {
   }
 
   setUp(() async {
+    BusinessClock.use('America/Bogota');
     await close();
     await AppDatabase.instance.useAccount(account);
     final db = await AppDatabase.instance.database;

@@ -198,6 +198,18 @@ void main() {
       expect((await repo.getOrder(o.id))!.isPaid, isTrue);
     });
 
+    test('dos intentos a la vez aquí: el que falla no suelta el que sí cobró', () async {
+      final o = await receive('AAA11A');
+      answer = (name, body) => name == 'claim_service_charge' ? {'state': 'ok'} : null;
+      final results = await Future.wait([
+        for (var i = 0; i < 2; i++) charge(o).then((_) => true, onError: (_) => false),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(results.where((ok) => ok), hasLength(1));
+      expect(await sales.serviceSalesOf(o.id), hasLength(1));
+      expect(asked.where((a) => a.name == 'release_service_charge'), isEmpty);
+    });
+
     test('sin internet se cobra igual, y lo anulado aquí se puede volver a cobrar', () async {
       final o = await receive('AAA11A');
       answer = (name, body) => http.Response('{"message":"sin nube"}', 503);

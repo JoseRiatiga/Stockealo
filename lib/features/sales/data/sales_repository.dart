@@ -791,7 +791,8 @@ class SalesRepository {
         if (await txn.update('work_orders', row, where: 'id = ?', whereArgs: [order.id]) > 0) paid = done;
       });
     } catch (_) {
-      if (claimed) ServiceCloud.instance.releaseCharge(order);
+      // Si falló porque otro intento de aquí mismo ya lo cobró, sigue apartado hasta que suba
+      if (claimed && (await _liveServiceLines(db, order.id)).isEmpty) ServiceCloud.instance.releaseCharge(order);
       rethrow;
     }
 

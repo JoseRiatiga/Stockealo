@@ -86,8 +86,14 @@
       var key = null;
       try { key = localStorage.getItem('stockealo-tv'); } catch (e) {}
       if (!key || !/^[a-z0-9]{40}$/.test(key)) {
+        var safe = window.crypto || window.msCrypto;
+        if (!safe || !safe.getRandomValues) {
+          $('setupTitle').textContent = 'Este televisor no sirve para esto';
+          $('setupText').textContent = 'Su navegador es muy viejo. Conecta un TV Box o un computador y abre stockealo.online/tv.';
+          return;
+        }
         var raw = new Uint8Array(40), abc = 'abcdefghijklmnopqrstuvwxyz012345';
-        (window.crypto || window.msCrypto).getRandomValues(raw);
+        safe.getRandomValues(raw);
         key = '';
         for (var i = 0; i < 40; i++) key += abc.charAt(raw[i] & 31);
         try { localStorage.setItem('stockealo-tv', key); } catch (e) {}

@@ -256,10 +256,19 @@ void main() {
               lines: [WorkOrderLine(serviceId: 'x', name: 'Lavado', price: 15000, status: status, finishedAt: at)]),
           now: at);
       int? tab;
+      // La base corre fuera del reloj de la prueba, y en GitHub va más lento
+      Future<void> waitFor(Finder f) async {
+        for (var i = 0; i < 60 && f.evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(f, findsOneWidget);
+      }
+
       final key = GlobalKey();
       await tester.runAsync(() async {
         await (await appDb.database).update('businesses', {'services_enabled': 1, 'service_type': 'LAVADERO'});
-        await receive('VIE10A', WorkOrderLine.done, today.subtract(const Duration(hours: 10)));
+        await receive('VIE10A', WorkOrderLine.done, today.subtract(const Duration(hours: 34)));
         await receive('NUE20B', WorkOrderLine.pending, now);
         await tester.pumpWidget(MaterialApp(
           theme: AppTheme.build(Brightness.light),
@@ -270,7 +279,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 800));
       });
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Lavando'), findsOneWidget);
+      await waitFor(find.text('Lavando'));
       expect(find.text('Por cobrar'), findsWidgets);
       expect(find.text('VIE10A quedó sin cobrar'), findsOneWidget);
       expect(find.textContaining('4 cosas necesitan atención'), findsOneWidget);
@@ -288,10 +297,8 @@ void main() {
       expect(find.descendant(of: card, matching: find.text('1')), findsOneWidget);
       await tester.runAsync(() async {
         await receive('NUE30C', WorkOrderLine.pending, now);
-        await Future<void>.delayed(const Duration(milliseconds: 300));
       });
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.descendant(of: card, matching: find.text('2')), findsOneWidget);
+      await waitFor(find.descendant(of: card, matching: find.text('2')));
       // Cambiar el gráfico no repite el aviso
       await tester.tap(find.text('Mes'));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));

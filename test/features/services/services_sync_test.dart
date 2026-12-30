@@ -28,6 +28,8 @@ import 'package:stockealo/features/services/models/service_models.dart';
 import 'package:stockealo/features/services/presentation/screens/services_tab.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient;
 
+import '../../support/settle.dart';
+
 /// 0.18.33: Servicios al día entre equipos, «¿Ya terminaste?» y el promedio en Precios
 void main() {
   sqfliteFfiInit();
@@ -192,12 +194,7 @@ void main() {
 
   final shot = GlobalKey();
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 12; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
+  Future<void> settle(WidgetTester tester) => settleWork(tester);
 
   Future<void> waitFor(WidgetTester tester, Finder f, {int count = 1}) async {
     for (var i = 0; i < 20 && f.evaluate().length != count; i++) {

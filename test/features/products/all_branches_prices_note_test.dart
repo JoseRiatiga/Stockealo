@@ -14,6 +14,8 @@ import 'package:stockealo/features/business/data/branch_repository.dart';
 import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/products/presentation/screens/products_list_screen.dart';
 
+import '../../support/settle.dart';
+
 /// 0.18.15 (Fase 5): en Productos con «Todas las sedes», una nota de que los precios
 /// que se ven son los del negocio y cada sede puede tener los suyos
 void main() {
@@ -81,12 +83,7 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 10; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-    }
-  }
+  Future<void> settle(WidgetTester tester) => settleWork(tester, wait: 50, rounds: 10, pump: null);
 
   testWidgets('con «Todas las sedes» sale la nota y al elegir una sede se va', (tester) async {
     size(tester);

@@ -23,6 +23,8 @@ import 'package:stockealo/features/services/models/service_models.dart';
 import 'package:stockealo/features/services/presentation/widgets/agenda_view.dart';
 import 'package:stockealo/features/services/presentation/widgets/split_view.dart';
 
+import '../../support/settle.dart';
+
 /// 0.18.26, Fase 2: la cita con un solo botón principal; lo que no se deshace, pregunta
 void main() {
   sqfliteFfiInit();
@@ -96,12 +98,7 @@ void main() {
     });
   }
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
-      await tester.pump(const Duration(milliseconds: 200));
-    }
-  }
+  Future<void> settle(WidgetTester tester) => settleWork(tester, wait: 40, rounds: 6, pump: const Duration(milliseconds: 200));
 
   Future<void> open(WidgetTester tester, {required String status, double width = 390, double scale = 1, Brightness brightness = Brightness.light}) async {
     tester.view.physicalSize = Size(width, 1500);

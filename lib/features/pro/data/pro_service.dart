@@ -27,9 +27,15 @@ class ProStatus {
   /// Pro Servicios a la vez, [endsAt] es la fecha más lejana de los dos (24 nov).
   final DateTime? servicesEndsAt;
 
-  const ProStatus({required this.active, this.kind, this.endsAt, this.services = false, this.servicesEndsAt});
+  /// Lo dijo la nube, ahora o antes (0.18.36). false = todavía no se ha podido preguntar
+  final bool known;
 
-  static const none = ProStatus(active: false);
+  const ProStatus({required this.active, this.kind, this.endsAt, this.services = false, this.servicesEndsAt, this.known = true});
+
+  static const none = ProStatus(active: false, known: false);
+
+  /// Se sabe que no tiene Pro Servicios: el módulo Servicios queda solo para ver y cobrar
+  bool get servicesLocked => known && !services;
 
   bool get lifetime => active && endsAt == null;
 
@@ -318,13 +324,17 @@ class ProService {
         servicesEndsAt: map['services_ends_at'] == null ? null : DateTime.tryParse('${map['services_ends_at']}')?.toLocal(),
       );
 
+  /// Pruebas: el próximo [refresh] empieza como al abrir la app
+  @visibleForTesting
+  void debugForgetBusiness() => _statusBusinessId = null;
+
   /// Consulta el estado Pro del negocio. Sin conexión deja el último conocido.
   Future<ProStatus> refresh(String businessId) async {
     if (_statusBusinessId != businessId) {
       _statusBusinessId = businessId;
       // 0.18.0: sin conexión vale el último estado conocido (si no ha vencido), para que
       // las sedes y lo de Pro no se bloqueen al abrir la app sin internet
-      status.value = await cached(businessId) ?? ProStatus.none;
+      status.value = await cached(businessId) ?? ProStatus(active: false, known: await lastKnown(businessId) != null);
     }
     final client = _client;
     if (client == null) return status.value;

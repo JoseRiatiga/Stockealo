@@ -14,6 +14,7 @@ import 'package:stockealo/features/auth/data/auth_repository.dart';
 import 'package:stockealo/features/auth/models/app_user.dart';
 import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
+import 'package:stockealo/features/pro/data/pro_service.dart';
 import 'package:stockealo/features/services/data/order_whatsapp.dart';
 import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
@@ -191,6 +192,8 @@ void main() {
   }
 
   testWidgets('la primera vez se elige la plantilla del negocio', (tester) async {
+    ProService.instance.status.value = const ProStatus(active: true, kind: 'services', services: true);
+    addTearDown(() => ProService.instance.status.value = ProStatus.none);
     final nuevo = business.copyWith(servicesEnabled: false);
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.build(Brightness.light),

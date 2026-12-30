@@ -351,6 +351,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
 
   bool get _outOfHours =>
       _accessSchedule != null &&
+      // Sin Pro Servicios el horario queda guardado, en pausa (0.18.36)
+      !ProService.instance.status.value.servicesLocked &&
       Permissions.viewAs.value == null &&
       _accessSchedule!.stateAt(DateTime.now()) != ShiftState.during;
 
@@ -360,7 +362,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     if (schedule == null) return;
     // Cada minuto: aviso 10 minutos antes de que termine y bloqueo al terminar
     _accessTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (!mounted) return;
+      if (!mounted || ProService.instance.status.value.servicesLocked) return;
       final now = DateTime.now();
       final shift = schedule.on(now);
       final minute = now.hour * 60 + now.minute;
@@ -617,9 +619,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> with Active
     _seeOrders();
   }
 
-  /// Servicios se ve con Pro Servicios y, desde la 0.14.0, gratis (hasta 3 empleados)
-  /// en los negocios de servicios: los que eligieron un tipo de servicio al crearse o
-  /// ya lo usan
+  /// Servicios está en el menú con Pro Servicios y en los negocios de servicios (los que
+  /// eligieron ese tipo al crearse o ya lo usan). Sin el plan, adentro se ve qué trae
   bool get _showServices {
     final b = _activeBusiness;
     return ProService.instance.status.value.services ||

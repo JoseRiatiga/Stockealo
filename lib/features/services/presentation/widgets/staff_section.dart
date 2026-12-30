@@ -13,6 +13,7 @@ import '../../data/services_repository.dart';
 import '../../models/service_models.dart';
 import '../../models/work_schedule.dart';
 import 'schedule_editor.dart';
+import 'services_plan.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../pro/data/pro_service.dart';
 import '../../../../core/design/filter_tabs.dart';
@@ -141,21 +142,8 @@ class StaffEditor extends StatefulWidget {
   const StaffEditor({super.key, required this.business, this.person});
 
   /// true si se guardó
-  /// Empleados sin Pro Servicios (0.14.0)
-  static const freeLimit = 3;
-
   static Future<bool> show(BuildContext context, {required Business business, StaffMember? person}) async {
-    // Plan gratis: hasta 3 empleados activos
-    if (person == null && !ProService.instance.status.value.services) {
-      final active = (await ServicesRepository.instance.getStaff(business.id, where: StaffWhere.all)).where((s) => s.isActive).length;
-      if (active >= freeLimit) {
-        if (context.mounted) {
-          AppToast.showWarning(context,
-              'Con el plan gratis puedes tener hasta $freeLimit empleados. Con Pro Servicios, sin límite y con comisiones.');
-        }
-        return false;
-      }
-    }
+    if (person == null && !await ServicesPlan.ensure(context, business)) return false;
     if (!context.mounted) return false;
     final saved = await AppSheet.show<bool>(
       context: context,

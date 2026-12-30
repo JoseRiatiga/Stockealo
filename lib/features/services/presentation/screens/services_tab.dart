@@ -23,6 +23,7 @@ import '../../../../core/permissions/permissions.dart';
 import '../../../cash/data/cash_register_repository.dart';
 import '../../../../core/services/data_events.dart';
 import '../widgets/services_actions.dart';
+import '../widgets/services_plan.dart';
 
 /// Secciones de la pestaña Servicios, cada una con su nombre (0.18.31: sin «Más»)
 enum ServicesSection {
@@ -167,30 +168,35 @@ class _ServicesTabState extends State<ServicesTab> {
     if (b == null) {
       return Center(child: Text('Elige un negocio para usar Servicios.', style: TextStyle(color: c.inkMuted)));
     }
+    // Servicios es de Pro Servicios (0.18.36). Sin el plan: qué trae o, si ya lo usaba, lo
+    // guardado y el cobro de lo abierto
+    final locked = ServicesPlan.locked;
+    final pro = ProService.instance.status.value.services;
     if (!b.servicesEnabled || b.serviceType == null) {
+      // Un negocio recién creado todavía no tiene respuesta de la nube: tampoco tiene plan
+      if (!pro) return ServicesPlanPage(business: b);
       return TemplatePicker(business: b, canConfigure: _canConfigure);
     }
     final template = ServiceTemplate.of(b.serviceType);
-    // Gratis (0.14.0): catálogo, tablero, agenda, empleados (hasta 3) y cobro.
-    // Comisiones y mensajes son de Pro Servicios.
-    final pro = ProService.instance.status.value.services;
     final sections = [
       for (final s in ServicesSection.values)
         // Comisiones y catálogo: solo dueño o administrador
         if ((!const {ServicesSection.catalog, ServicesSection.messages}.contains(s) || _canConfigure) &&
             (s != ServicesSection.commissions || _canCommissions) &&
-            (pro || !const {ServicesSection.commissions, ServicesSection.messages}.contains(s)))
+            // Lo que ya se ganó el equipo se puede ver y pagar aunque el plan se venza
+            (pro || s != ServicesSection.messages && (locked || s != ServicesSection.commissions)))
           s,
     ];
 
     final phone = ModuleBottomBar.isPhone(context);
-    final showActions = !BranchRepository.instance.viewAll.value;
+    final showActions = !BranchRepository.instance.viewAll.value && !locked;
     return Scaffold(
       backgroundColor: c.paper,
       bottomNavigationBar: phone && showActions ? _bottomActions(template) : null,
       body: Column(
         children: [
           _header(b, template, sections, phone: phone, showActions: showActions),
+          if (locked) ServicesPausedNotice(business: b),
           Expanded(
             // Servicios por sede (0.18.13): al cambiar de sede (o «Todas las sedes») cada
             // sección se vuelve a cargar con lo de esa sede
@@ -232,7 +238,7 @@ class _ServicesTabState extends State<ServicesTab> {
                   business: b,
                   canEdit: _canConfigure,
                   actions: _actions,
-                  onOpenCommissions: _canCommissions && pro
+                  onOpenCommissions: _canCommissions && (pro || locked)
                       ? (id) {
                           _commissionsOf = id;
                           _open(ServicesSection.commissions);

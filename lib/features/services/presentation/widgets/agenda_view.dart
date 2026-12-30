@@ -25,6 +25,7 @@ import '../../../../core/permissions/permissions.dart';
 import '../../../../core/permissions/permission_guard.dart';
 import 'order_tag.dart';
 import 'service_picker_sheet.dart';
+import 'services_plan.dart';
 import 'services_actions.dart';
 import 'split_view.dart';
 import '../../models/work_schedule.dart';
@@ -270,6 +271,7 @@ class _AgendaViewState extends State<AgendaView> {
   /// Nueva cita: a la hora que se tocó o la que se propone
   Future<void> _new({DateTime? at, String? staffId}) async {
     if (!PermissionGuard.check(context, Perm.appointments)) return;
+    if (!await ServicesPlan.ensure(context, widget.business) || !mounted) return;
     final start = at ?? await _proposed();
     if (!mounted) return;
     final saved = await AppointmentEditor.show(context, business: widget.business, startsAt: start, staffId: staffId ?? _only);

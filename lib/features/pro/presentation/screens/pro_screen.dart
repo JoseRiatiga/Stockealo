@@ -49,7 +49,7 @@ const freeBenefits = [
 /// Lo que suma Pro Servicios además de todo Pro
 const proServicesBenefits = [
   (Icons.view_kanban_outlined, 'Módulo Servicios', 'Tablero de trabajos, cola por orden de llegada y asistencia del equipo.'),
-  (Icons.groups_outlined, 'Empleados sin límite', 'Gratis y con Pro son hasta 3.'),
+  (Icons.groups_outlined, 'Empleados sin límite', 'Agrega a todas las personas que atienden en tu negocio.'),
   // 0.18.7: lo de las sedes también va en Pro Servicios
   (Icons.storefront_outlined, 'Principal + 2 sedes incluidas', 'Cada sede con su stock y su caja; puedes sumar más sedes.'),
   (Icons.swap_horiz_outlined, 'Traslados entre sedes', 'Envía mercancía de una sede a otra y recíbela contando lo que llegó.'),

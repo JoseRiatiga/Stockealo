@@ -11,6 +11,8 @@ import 'package:stockealo/features/business/models/business.dart';
 import 'package:stockealo/features/pro/data/pro_service.dart';
 import 'package:stockealo/features/pro/presentation/widgets/pro_expiry.dart';
 
+import '../../support/settle.dart';
+
 /// 0.18.20: el aviso del Pro sale como globito sobre el nombre y en «Necesita atención»
 void main() {
   sqfliteFfiInit();
@@ -78,12 +80,7 @@ void main() {
         home: Scaffold(body: SizedBox(width: 260, child: ProExpiryBubble(business: business))),
       );
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-      await tester.pump();
-    }
-  }
+  Future<void> settle(WidgetTester tester) => settleWork(tester, wait: 50, rounds: 5, pump: null);
 
   testWidgets('el globito sale con «Renovar» y con la equis se esconde hasta mañana', (tester) async {
     ProService.instance.status.value = ProStatus(active: true, kind: 'business', endsAt: DateTime.now().add(const Duration(days: 3)));

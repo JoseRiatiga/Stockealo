@@ -10,8 +10,8 @@ enum ProNeed {
   debts('Cobrar fiados automáticamente', 'business'),
   catalogs('Catálogos con mi marca', 'business'),
   stocky('Más preguntas a Stocky', 'business'),
-  services('Ofrecer servicios con más de 3 empleados, comisiones o reservas', 'services'),
-  branches('Tener varias sedes o locales', 'services');
+  services('Ofrecer servicios: trabajos del día, citas y comisiones', 'services'),
+  branches('Tener varias sedes o locales', 'business');
 
   final String label;
 
@@ -75,7 +75,7 @@ class _PlanFinderState extends State<PlanFinder> {
           const SizedBox(height: AppSpace.xs),
           Text(
             'Porque quieres ${why.join(', ')}.'
-            '${_needs.contains(ProNeed.branches) ? ' Las sedes llegan pronto a Pro Servicios.' : ''}'
+            '${_needs.contains(ProNeed.branches) ? (kind == 'services' ? ' Ya incluye 2 sedes además de la Principal.' : ' Cada sede se agrega aparte; Pro Servicios ya incluye 2.') : ''}'
             '${kind == 'services' ? ' Pro Servicios trae todo lo de Pro.' : ''}',
             style: AppText.small(context),
           ),

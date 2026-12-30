@@ -189,7 +189,19 @@ class _RolesScreenState extends State<RolesScreen> {
         _note = null;
       });
 
+  /// Sin Pro, un límite guardado solo se puede subir o quitar
+  bool get _tightensWithoutPro =>
+      !_pro &&
+      _draftLimits.entries.any((e) => e.value.entries.any((l) {
+            final before = _origLimits[e.key]?[l.key];
+            return before == null || l.value < before;
+          }));
+
   Future<void> _save() async {
+    if (_tightensWithoutPro) {
+      AppToast.showWarning(context, 'Sin Stockealo Pro puedes subir o quitar un límite, pero no bajarlo.');
+      return;
+    }
     setState(() => _saving = true);
     try {
       for (final col in _cols) {
@@ -673,7 +685,8 @@ class _RolesScreenState extends State<RolesScreen> {
   Widget _limitField(StockealoColors c, _Col col, RoleLimit l) {
     if (col.locked) return Text('Sin límite', style: AppText.caption(context, color: c.inkFaint));
     final field = _limitFields['${col.key}|${l.name}']!;
-    final editable = widget.canEdit && _pro;
+    // Sin Pro no se ponen límites nuevos, pero los que quedaron se suben o se quitan (0.18.36)
+    final editable = widget.canEdit && (_pro || _origLimits[col.key]?[l] != null);
     final box = SizedBox(
       width: 112,
       child: TextField(

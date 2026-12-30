@@ -25,6 +25,8 @@ import 'package:stockealo/features/services/data/services_repository.dart';
 import 'package:stockealo/features/services/models/service_models.dart';
 import 'package:stockealo/features/services/presentation/screens/services_tab.dart';
 
+import '../../support/settle.dart';
+
 /// 0.18.31: Hoy con lista y detalle, Recibir con placa exacta y Cobrar con vuelto y tope
 void main() {
   sqfliteFfiInit();
@@ -113,12 +115,7 @@ void main() {
 
   final shot = GlobalKey();
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 12; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
+  Future<void> settle(WidgetTester tester) => settleWork(tester);
 
   /// Espera algo que sale después de guardar: con el equipo ocupado tarda más
   Future<void> waitFor(WidgetTester tester, Finder f) async {

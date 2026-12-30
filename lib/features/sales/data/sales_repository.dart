@@ -1,6 +1,7 @@
 import '../../services/data/commissions_repository.dart';
 import '../../services/models/service_models.dart';
 import '../../services/models/commission_models.dart';
+import '../../services/data/service_cloud.dart';
 import '../../services/data/services_repository.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -666,124 +667,134 @@ class SalesRepository {
     // Quien alquila la silla se queda con todo: para él el costo es el 100 % (0.18.21)
     final renters = await CommissionsRepository.rentersOf(businessId);
 
-    await db.transaction((txn) async {
-      // Un trabajo se cobra una sola vez (0.18.30). Lo anulado no cuenta, y los productos
-      // que se cobraron con él tampoco
-      if ((await _liveServiceLines(txn, order.id)).isNotEmpty) {
-        throw Exception('Este trabajo ya se cobró. Míralo en el historial.');
-      }
-      await _refuseIfChargedElsewhere(txn, order.id);
-      if (paymentMethod == 'FIADO' && cleanCustomer != null) {
-        final existing = await txn.query(
-          'customers',
-          where: 'business_id = ? AND LOWER(name) = ?',
-          whereArgs: [businessId, cleanCustomer.toLowerCase()],
-          limit: 1,
-        );
-        if (existing.isNotEmpty) {
-          customerId = existing.first['id'] as String;
-          await txn.rawUpdate(
-            'UPDATE customers SET debt_balance = debt_balance + ? WHERE id = ?',
-            [finalTotal, customerId],
+    // Con internet, otro equipo no lo puede cobrar al mismo tiempo (0.18.34)
+    final claimed = (await _liveServiceLines(db, order.id)).isEmpty;
+    if (claimed) await ServiceCloud.instance.claimCharge(order);
+
+    try {
+      await db.transaction((txn) async {
+        // Un trabajo se cobra una sola vez (0.18.30). Lo anulado no cuenta, y los productos
+        // que se cobraron con él tampoco
+        if ((await _liveServiceLines(txn, order.id)).isNotEmpty) {
+          throw Exception('Este trabajo ya se cobró. Míralo en el historial.');
+        }
+        await _refuseIfChargedElsewhere(txn, order.id);
+        if (paymentMethod == 'FIADO' && cleanCustomer != null) {
+          final existing = await txn.query(
+            'customers',
+            where: 'business_id = ? AND LOWER(name) = ?',
+            whereArgs: [businessId, cleanCustomer.toLowerCase()],
+            limit: 1,
           );
-        } else {
-          customerId = const Uuid().v4();
-          customerIsNew = true;
-          await txn.insert('customers', {
-            'id': customerId,
+          if (existing.isNotEmpty) {
+            customerId = existing.first['id'] as String;
+            await txn.rawUpdate(
+              'UPDATE customers SET debt_balance = debt_balance + ? WHERE id = ?',
+              [finalTotal, customerId],
+            );
+          } else {
+            customerId = const Uuid().v4();
+            customerIsNew = true;
+            await txn.insert('customers', {
+              'id': customerId,
+              'business_id': businessId,
+              'name': cleanCustomer,
+              'phone': order.customerPhone,
+              'debt_balance': finalTotal,
+              'created_at': at.toIso8601String(),
+              'is_synced': 0,
+            });
+          }
+          await BranchDebts.add(txn, businessId: businessId, customerId: customerId!, branchId: branch, delta: finalTotal);
+        }
+
+        for (final line in lines) {
+          final share = subtotal > 0 ? line.price / subtotal : 1 / lines.length;
+          final lineDiscount = discount * share;
+          final lineTotal = (line.price - lineDiscount).clamp(0.0, double.infinity).toDouble();
+          final who = [for (final id in line.staffIds) staffNames[id] ?? 'Empleado'].join(', ');
+          final note = [
+            if ((order.plate ?? '').isNotEmpty) 'Placa ${order.plate}',
+            if (who.isNotEmpty) 'Atendió: $who',
+          ].join(' · ');
+          final saleId = const Uuid().v4();
+          final staffJson = jsonEncode(line.staffIds);
+          // La comisión de quienes lo hicieron es el costo del servicio
+          final commission = CommissionsRepository.commissionOf(lineTotal, line.commissionPct, line.staffIds, renters: renters);
+          charged.add((saleId: saleId, total: lineTotal, line: line));
+          await txn.insert('sales', {
+            'id': saleId,
             'business_id': businessId,
-            'name': cleanCustomer,
-            'phone': order.customerPhone,
-            'debt_balance': finalTotal,
+            'product_id': null,
+            'product_name': line.name,
+            'quantity': 1,
+            'customer_id': customerId,
+            'customer_name': cleanCustomer,
+            'seller_name': seller,
+            'date': at.toIso8601String(),
+            'total': lineTotal,
+            'total_cost': commission,
+            'net_profit': lineTotal - commission,
+            'payment_method': paymentMethod,
+            'payment_status': paymentMethod == 'FIADO' ? 'PENDIENTE' : 'PAGADO',
+            'notes': note.isEmpty ? null : note,
+            'invoice_number': invoiceNumber,
+            'discount_amount': lineDiscount,
+            // Pago mixto: cada línea guarda su parte de cada medio (la caja cuenta el efectivo)
+            'payment_split': paymentSplit == null || finalTotal <= 0
+                ? null
+                : PaymentMethod.encodeSplit({for (final e in paymentSplit.entries) e.key: e.value * lineTotal / finalTotal}),
+            'service_id': line.serviceId,
+            'work_order_id': order.id,
+            'staff_ids': staffJson,
+            'branch_id': branch,
             'created_at': at.toIso8601String(),
+            if (tx != null) ...tx.columns,
             'is_synced': 0,
           });
+          created.add(Sale(
+            id: saleId,
+            businessId: businessId,
+            productId: '',
+            productName: line.name,
+            quantity: 1,
+            unitPrice: lineTotal,
+            unitCost: commission,
+            totalAmount: lineTotal,
+            netProfit: lineTotal - commission,
+            paymentMethod: paymentMethod,
+            customerName: cleanCustomer,
+            sellerName: seller,
+            date: at,
+            // Con su número sube a la nube: en otro equipo sigue siendo un solo cobro (0.18.30)
+            invoiceNumber: invoiceNumber,
+            serviceId: line.serviceId,
+            workOrderId: order.id,
+            staffIds: staffJson,
+            paymentSplit: paymentSplit == null || finalTotal <= 0
+                ? null
+                : PaymentMethod.encodeSplit({for (final e in paymentSplit.entries) e.key: e.value * lineTotal / finalTotal}),
+            transferBank: tx?.bank,
+            transferRef: tx?.ref,
+            branchId: branch,
+          ));
         }
-        await BranchDebts.add(txn, businessId: businessId, customerId: customerId!, branchId: branch, delta: finalTotal);
-      }
-
-      for (final line in lines) {
-        final share = subtotal > 0 ? line.price / subtotal : 1 / lines.length;
-        final lineDiscount = discount * share;
-        final lineTotal = (line.price - lineDiscount).clamp(0.0, double.infinity).toDouble();
-        final who = [for (final id in line.staffIds) staffNames[id] ?? 'Empleado'].join(', ');
-        final note = [
-          if ((order.plate ?? '').isNotEmpty) 'Placa ${order.plate}',
-          if (who.isNotEmpty) 'Atendió: $who',
-        ].join(' · ');
-        final saleId = const Uuid().v4();
-        final staffJson = jsonEncode(line.staffIds);
-        // La comisión de quienes lo hicieron es el costo del servicio
-        final commission = CommissionsRepository.commissionOf(lineTotal, line.commissionPct, line.staffIds, renters: renters);
-        charged.add((saleId: saleId, total: lineTotal, line: line));
-        await txn.insert('sales', {
-          'id': saleId,
-          'business_id': businessId,
-          'product_id': null,
-          'product_name': line.name,
-          'quantity': 1,
-          'customer_id': customerId,
-          'customer_name': cleanCustomer,
-          'seller_name': seller,
-          'date': at.toIso8601String(),
-          'total': lineTotal,
-          'total_cost': commission,
-          'net_profit': lineTotal - commission,
-          'payment_method': paymentMethod,
-          'payment_status': paymentMethod == 'FIADO' ? 'PENDIENTE' : 'PAGADO',
-          'notes': note.isEmpty ? null : note,
-          'invoice_number': invoiceNumber,
-          'discount_amount': lineDiscount,
-          // Pago mixto: cada línea guarda su parte de cada medio (la caja cuenta el efectivo)
-          'payment_split': paymentSplit == null || finalTotal <= 0
-              ? null
-              : PaymentMethod.encodeSplit({for (final e in paymentSplit.entries) e.key: e.value * lineTotal / finalTotal}),
-          'service_id': line.serviceId,
-          'work_order_id': order.id,
-          'staff_ids': staffJson,
-          'branch_id': branch,
-          'created_at': at.toIso8601String(),
-          if (tx != null) ...tx.columns,
-          'is_synced': 0,
-        });
-        created.add(Sale(
-          id: saleId,
-          businessId: businessId,
-          productId: '',
-          productName: line.name,
-          quantity: 1,
-          unitPrice: lineTotal,
-          unitCost: commission,
-          totalAmount: lineTotal,
-          netProfit: lineTotal - commission,
-          paymentMethod: paymentMethod,
-          customerName: cleanCustomer,
-          sellerName: seller,
-          date: at,
-          // Con su número sube a la nube: en otro equipo sigue siendo un solo cobro (0.18.30)
-          invoiceNumber: invoiceNumber,
-          serviceId: line.serviceId,
-          workOrderId: order.id,
-          staffIds: staffJson,
-          paymentSplit: paymentSplit == null || finalTotal <= 0
-              ? null
-              : PaymentMethod.encodeSplit({for (final e in paymentSplit.entries) e.key: e.value * lineTotal / finalTotal}),
-          transferBank: tx?.bank,
-          transferRef: tx?.ref,
-          branchId: branch,
-        ));
-      }
-      // Las comisiones y el trabajo pagado van en la misma operación: si la app se cierra
-      // enseguida, no queda cobrado a medias (0.18.30)
-      commissions = CommissionsRepository.forOrder(order: order, charged: charged, tip: tipAmount, renters: renters, at: at);
-      for (final c in commissions) {
-        await txn.insert('commissions', c.toMap());
-      }
-      final done = ServicesRepository.paidOrder(order,
-          saleIds: [for (final s in created) s.id], paymentMethod: paymentMethod, total: finalTotal, discount: discount, tip: tipAmount, at: at);
-      final row = done.toMap();
-      if (await txn.update('work_orders', row, where: 'id = ?', whereArgs: [order.id]) > 0) paid = done;
-    });
+        // Las comisiones y el trabajo pagado van en la misma operación: si la app se cierra
+        // enseguida, no queda cobrado a medias (0.18.30)
+        commissions = CommissionsRepository.forOrder(order: order, charged: charged, tip: tipAmount, renters: renters, at: at);
+        for (final c in commissions) {
+          await txn.insert('commissions', c.toMap());
+        }
+        final done = ServicesRepository.paidOrder(order,
+            saleIds: [for (final s in created) s.id], paymentMethod: paymentMethod, total: finalTotal, discount: discount, tip: tipAmount, at: at);
+        final row = done.toMap();
+        if (await txn.update('work_orders', row, where: 'id = ?', whereArgs: [order.id]) > 0) paid = done;
+      });
+    } catch (_) {
+      // Si falló porque otro intento de aquí mismo ya lo cobró, sigue apartado hasta que suba
+      if (claimed && (await _liveServiceLines(db, order.id)).isEmpty) ServiceCloud.instance.releaseCharge(order);
+      rethrow;
+    }
 
     await _queueCustomer(db, customerId, customerIsNew, finalTotal, authRequestId: authRequestId, branchId: branch);
     for (final (i, sale) in created.indexed) {
@@ -815,6 +826,31 @@ class SalesRepository {
       where: "work_order_id = ? AND COALESCE(product_id, '') = '' AND return_of IS NULL AND voided_at IS NULL",
       whereArgs: [workOrderId],
       orderBy: 'rowid');
+
+  /// Trabajos de esta sede con dos cobros vigentes (0.18.34): dos equipos lo cobraron sin
+  /// internet. Cada cobro con sus servicios; la app no anula nada sola
+  Future<List<TwiceSoldOrder>> servicesChargedTwice(String businessId) async {
+    final rows = await (await _dbProvider.database).rawQuery(
+        'SELECT s.*, w.plate AS order_plate, w.number AS order_number FROM sales s LEFT JOIN work_orders w ON w.id = s.work_order_id '
+        "WHERE s.business_id = ? AND s.date >= ? AND s.work_order_id IS NOT NULL AND COALESCE(s.product_id, '') = '' "
+        "AND s.return_of IS NULL AND s.voided_at IS NULL${BranchRepository.scope('s.branch_id')} ORDER BY s.date, s.rowid",
+        [businessId, appNow().subtract(const Duration(days: 90)).toIso8601String(), ...BranchRepository.scopeArgs()]);
+    final orders = <String, Map<String, List<Sale>>>{};
+    final names = <String, String>{};
+    for (final r in rows) {
+      final order = r['work_order_id'] as String;
+      final invoice = (r['invoice_number'] as String?) ?? '';
+      // Los cobros viejos no guardaban el número: sus líneas comparten la hora
+      final charge = invoice.isEmpty ? r['date'] as String : invoice;
+      orders.putIfAbsent(order, () => {}).putIfAbsent(charge, () => []).add(saleFromRow(r));
+      final plate = (r['order_plate'] as String?) ?? '', number = (r['order_number'] as String?) ?? '';
+      names[order] = plate.isNotEmpty ? plate : (number.isEmpty ? 'un trabajo' : 'el trabajo $number');
+    }
+    return [
+      for (final MapEntry(:key, value: charges) in orders.entries)
+        if (charges.length > 1) (code: names[key]!, sales: charges.values.toList()),
+    ];
+  }
 
   /// El trabajo ya quedó pagado en otro equipo y su venta todavía no ha bajado (0.18.33)
   static Future<void> _refuseIfChargedElsewhere(DatabaseExecutor txn, String workOrderId) async {

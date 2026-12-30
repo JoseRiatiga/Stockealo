@@ -15,6 +15,7 @@ import '../models/appointment.dart';
 import '../models/commission_models.dart';
 import '../models/service_models.dart';
 import 'commissions_repository.dart';
+import 'service_cloud.dart';
 import 'service_board.dart';
 import 'service_times.dart';
 import '../models/work_schedule.dart';
@@ -851,12 +852,14 @@ class ServicesRepository {
     // Se cobró en otro equipo y la venta no ha bajado: anular aquí la dejaría viva (0.18.33)
     final charged = [for (final id in order.saleIds) await sales.getSaleById(id)];
     if (charged.contains(null)) throw StateError('Ese cobro todavía no llega a este equipo. Intenta en un momento.');
-    for (final sale in charged) {
-      await sales.voidSale(sale!, reason: note, waitForCloud: false);
+    // Y si quedó con dos cobros, los dos (0.18.34)
+    for (final sale in {for (final s in [...charged.nonNulls, ...await sales.serviceSalesOf(order.id)]) s.id: s}.values) {
+      await sales.voidSale(sale, reason: note, waitForCloud: false);
     }
     for (final p in products) {
       await sales.voidSale(p, reason: note, waitForCloud: false);
     }
+    ServiceCloud.instance.releaseCharge(order);
     await CommissionsRepository.instance.onOrderReopened(order.id, now: now);
     final at = now ?? appNow();
     final clean = (note ?? '').trim();

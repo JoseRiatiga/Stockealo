@@ -28,7 +28,7 @@ class HomeBar {
 }
 
 /// Qué pide atención en el Inicio, de lo más urgente a lo menos
-enum AttentionKind { outOfStock, cashLeftOpen, overdueDebt, lowStock, storeOrders, toDeliver, bookings, unpaidServices }
+enum AttentionKind { outOfStock, cashLeftOpen, overdueDebt, lowStock, storeOrders, toDeliver, bookings, unpaidServices, chargedTwice }
 
 /// Un aviso de «Necesita atención». Trae lo necesario para explicar por qué pasó
 /// y para resolverlo desde su panel, sin volver a consultar.
@@ -298,6 +298,22 @@ class HomeRepository {
       }
     } catch (_) {}
 
+    // Un trabajo cobrado en dos equipos sin internet (0.18.34)
+    final twice = <AttentionItem>[];
+    try {
+      for (final o in await SalesRepository.instance.servicesChargedTwice(businessId)) {
+        final last = o.sales.last;
+        twice.add(AttentionItem(
+          kind: AttentionKind.chargedTwice,
+          refId: last.first.workOrderId!,
+          name: o.code,
+          count: o.sales.length,
+          amount: last.fold(0.0, (t, s) => t + s.totalAmount),
+          since: last.first.date,
+        ));
+      }
+    } catch (_) {}
+
     // Pedidos de la tienda por confirmar y lo cobrado que falta entregar (0.13.4)
     final orders = <AttentionItem>[];
     try {
@@ -341,7 +357,7 @@ class HomeRepository {
       outOfStockCount: out.length,
       bars: await bars(businessId, range, now: at),
       topWeek: [for (final r in top) (name: '${r['name']}', units: (r['u'] as num?)?.toInt() ?? 0)],
-      attention: [...out, ...cash, ...orders, ...overdue, ...low],
+      attention: [...twice, ...out, ...cash, ...orders, ...overdue, ...low],
     );
   }
 

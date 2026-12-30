@@ -14,7 +14,9 @@ import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../business/models/business.dart';
 import '../../data/order_whatsapp.dart';
+import '../../../business/data/branch_repository.dart';
 import '../../data/service_board.dart';
+import '../../data/service_cloud.dart';
 import '../../data/services_repository.dart';
 import '../../data/services_sync.dart';
 import '../../models/phase_messages.dart';
@@ -102,7 +104,9 @@ class _ServiceBoardViewState extends State<ServiceBoardView> {
     unawaited(ServicesSync.instance.pull(widget.business.id));
     // «Lleva 12 min» y «¿Ya terminaste?» cambian con la hora, sin tocar nada
     _clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      setState(() {});
+      _publishTimes();
     });
     // Una acción pedida justo antes de abrir Hoy no se pierde
     WidgetsBinding.instance.addPostFrameCallback((_) => _onAction());
@@ -140,11 +144,19 @@ class _ServiceBoardViewState extends State<ServiceBoardView> {
     // Dos recargas seguidas: manda la última
     if (!mounted || load != _loads) return;
     setState(() => _board = board);
+    _publishTimes();
     // Lo que se estaba cobrando aquí ya se cobró o se canceló en otro equipo
     final charging = _charging;
     if (charging != null && !_paid && !_formBusy && !board.orders.any((o) => o.id == charging.id && o.isOpen)) {
       _setForm();
       AppToast.showWarning(context, '${charging.title} ya se cerró en otro equipo.');
+    }
+  }
+
+  /// Las horas que ven el cliente y el televisor son las de este tablero (0.18.34)
+  void _publishTimes() {
+    if (_board case final board?) {
+      unawaited(ServiceCloud.instance.publishTimes(widget.business, board, branchId: BranchRepository.active));
     }
   }
 

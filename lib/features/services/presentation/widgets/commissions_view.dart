@@ -9,6 +9,10 @@ import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/widgets/app_toast.dart';
 import '../../../business/models/business.dart';
+import '../../../cash/data/cash_register_repository.dart';
+import '../../../cash/models/cash_session.dart';
+import '../../../cash/presentation/widgets/cash_move_auth.dart';
+import '../../../cash/presentation/widgets/money_source_choice.dart';
 import '../../data/commissions_repository.dart';
 import '../../../business/data/branch_repository.dart';
 import '../../data/services_repository.dart';
@@ -145,27 +149,83 @@ class _CommissionsViewState extends State<CommissionsView> {
       AppToast.showWarning(context, '$name te debe ${CurrencyFormatter.format(-bal.balance)} del alquiler. No hay nada que pagarle.');
       return;
     }
+    // Si usa caja, se pregunta si la plata salió de ahí (0.18.32)
+    final usesCash = widget.business.cashRegisterEnabled;
+    final cash = usesCash ? await CashRegisterRepository.instance.getOpenSession(widget.business.id) : null;
+    if (!context.mounted) return;
+    bool? fromCash;
+    var tipGiven = false;
+    double cashOut() => tipGiven ? math.max(0, bal.balance - e.tips) : bal.balance;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AppDialog(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AppDialog(
         title: '¿Pagar ${CurrencyFormatter.format(bal.balance)} a $name?',
-        content: Text(
-          '${_summary(e)}.\n'
-          '${bal.rent > 0 ? '${CommissionsRepository.rentLabel(renter!, bal.periods)}: −${CurrencyFormatter.format(bal.rent)}. '
-              'Le pagas ${CurrencyFormatter.format(bal.balance)}.\n' : ''}\n'
-          'Queda como pagado y ya no aparece pendiente.',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${_summary(e)}.\n'
+              '${bal.rent > 0 ? '${CommissionsRepository.rentLabel(renter!, bal.periods)}: −${CurrencyFormatter.format(bal.rent)}. '
+                  'Le pagas ${CurrencyFormatter.format(bal.balance)}.\n' : ''}\n'
+              'Queda como pagado y ya no aparece pendiente.',
+            ),
+            if (cash != null)
+              MoneySourceChoice(
+                value: fromCash,
+                onChanged: (v) => setLocal(() => fromCash = v),
+                cashNote: 'Se registra una sola salida de la caja: ${CurrencyFormatter.format(cashOut())}.',
+              )
+            else if (usesCash)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpace.md),
+                child: Text('La caja está cerrada. Si le pagas en efectivo, ábrela primero para que cuadre.',
+                    style: AppText.small(ctx)),
+              ),
+            // La propina que ya se le dio (y se anotó en Caja) no sale otra vez
+            if (fromCash == true && e.tips > 0)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: tipGiven,
+                onChanged: (v) => setLocal(() => tipGiven = v ?? false),
+                title: Text('La propina de ${CurrencyFormatter.format(e.tips)} ya se la había dado', style: AppText.body(ctx)),
+              ),
+          ],
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Marcar como pagado')),
+          FilledButton(
+            onPressed: cash != null && fromCash == null ? null : () => Navigator.pop(ctx, true),
+            child: const Text('Marcar como pagado'),
+          ),
         ],
+        ),
       ),
     );
-    if (ok != true || _paying) return;
+    if (ok != true || _paying || !context.mounted) return;
     _paying = true;
     try {
+      // Antes de tocar nada: que alcance y que pueda sacarla
+      final out = fromCash == true ? cashOut() : 0.0;
+      String? authId;
+      if (out > 0) {
+        final problem = await CashRegisterRepository.instance.movementProblem(
+            session: cash!, kind: CashMovement.exit, amount: out, reason: CashMovement.staffPayReason);
+        if (!context.mounted) return;
+        if (problem != null) return AppToast.showWarning(context, problem);
+        final auth = await authorizeCashMove(context,
+            businessId: widget.business.id,
+            kind: CashMovement.exit,
+            amount: out,
+            action: 'Pagarle ${CurrencyFormatter.format(out)} a $name con plata de la caja');
+        if (auth == null) return;
+        authId = auth.isEmpty ? null : auth;
+      }
       if (bal.rent > 0) e = await _repo.withChairRent(widget.business.id, e, renter!);
-      await _repo.pay(widget.business.id, e, staffName: name);
+      await _repo.pay(widget.business.id, e,
+          staffName: name, fromCash: out > 0 ? cash : null, cashAmount: out, authRequestId: authId);
       if (!mounted) return;
       await _load();
       if (!context.mounted) return;

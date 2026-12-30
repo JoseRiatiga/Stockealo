@@ -8,6 +8,8 @@ import 'package:stockealo/core/services/supabase_service.dart';
 import 'package:stockealo/features/auth/data/auth_repository.dart';
 import 'package:stockealo/features/auth/models/app_user.dart';
 import 'package:stockealo/features/business/models/business.dart';
+import 'package:stockealo/features/cash/data/cash_register_repository.dart';
+import 'package:stockealo/features/cash/models/cash_session.dart';
 import 'package:stockealo/features/reports/data/report_export_service.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
 import 'package:stockealo/features/services/data/commissions_repository.dart';
@@ -138,6 +140,60 @@ void main() {
     final day = await commissions.earnedBetween(businessId, DateTime(2026, 11, 10), DateTime(2026, 11, 11));
     expect(day.firstWhere((e) => e.staffId == juan.id).total, payout.total);
     expect(() => commissions.pay(businessId, const StaffEarnings('x', [])), throwsStateError);
+  });
+
+  group('la comisión sale de la caja (0.18.32)', () {
+    final cash = CashRegisterRepository.instance;
+    Future<CashSession> openCash(double amount) =>
+        cash.openSession(businessId: businessId, openingAmount: amount, openedBy: 'Ana', now: now);
+    Future<List<Map<String, Object?>>> moves() async => (await appDb.database).query('cash_movements');
+    Future<StaffEarnings> dueTo(StaffMember s) async =>
+        (await commissions.pending(businessId)).firstWhere((e) => e.staffId == s.id);
+
+    test('queda una sola salida por lo que se pagó', () async {
+      final session = await openCash(50000);
+      final (juan, _, _) = await chargedOrder(tip: 2000);
+      final payout = await commissions.pay(businessId, await dueTo(juan), staffName: 'Juan', fromCash: session, now: now);
+      final row = (await moves()).single;
+      expect([row['kind'], row['reason'], row['amount'], row['note']], ['SALIDA', CashMovement.staffPayReason, payout.total, 'Juan']);
+      expect(CashMovement.exitReasons, isNot(contains(CashMovement.staffPayReason)), reason: 'a mano no se ofrece');
+    });
+
+    test('la propina que ya se le dio no sale otra vez', () async {
+      final session = await openCash(50000);
+      final (juan, _, _) = await chargedOrder(tip: 2000);
+      final due = await dueTo(juan);
+      await commissions.pay(businessId, due, fromCash: session, cashAmount: due.total - due.tips, now: now);
+      expect((await moves()).single['amount'], 10500);
+      expect((await commissions.payouts(businessId)).single.total, 11500);
+    });
+
+    test('a quien alquila la silla le sale de la caja lo que de verdad recibe', () async {
+      final session = await openCash(50000);
+      final (juan, _, _) = await chargedOrder();
+      final renter = StaffMember(
+          id: juan.id, businessId: businessId, name: 'Juan', chairRent: 3000, rentPeriod: 'SEMANA', createdAt: now, updatedAt: now);
+      final due = await dueTo(juan);
+      final net = CommissionsRepository.balanceFor(renter, due).balance;
+      expect(net, lessThan(due.total));
+      final withRent = await commissions.withChairRent(businessId, due, renter, now: now);
+      final payout = await commissions.pay(businessId, withRent, fromCash: session, cashAmount: net, now: now);
+      expect((await moves()).single['amount'], payout.total);
+      expect(await (await appDb.database).query('commissions', where: 'label LIKE ?', whereArgs: ['Alquiler%']), hasLength(1));
+    });
+
+    test('si no alcanza no se paga nada; con otro medio no toca la caja', () async {
+      final session = await openCash(1000);
+      final (juan, _, _) = await chargedOrder();
+      // Lo cobrado en efectivo también está en la caja: se saca para que no alcance
+      await cash.addMovement(session: session, kind: CashMovement.exit, reason: 'RETIRO', amount: 30000, now: now);
+      final due = await dueTo(juan);
+      await expectLater(commissions.pay(businessId, due, fromCash: session, now: now), throwsStateError);
+      expect(await commissions.payouts(businessId), isEmpty);
+      expect((await dueTo(juan)).total, due.total);
+      await commissions.pay(businessId, due, now: now);
+      expect(await moves(), hasLength(1), reason: 'solo el retiro');
+    });
   });
 
   test('anular un cobro quita lo pendiente y deja ajuste negativo de lo ya pagado', () async {

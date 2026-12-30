@@ -29,4 +29,10 @@ class DataEvents {
   final ValueNotifier<int> customersVersion = ValueNotifier<int>(0);
 
   void customersChanged() => customersVersion.value++;
+
+  /// Sube cada vez que se recibe un trabajo de Servicios o cambia (0.18.32): Inicio
+  /// muestra cuántos hay en espera, en proceso y por cobrar
+  final ValueNotifier<int> servicesVersion = ValueNotifier<int>(0);
+
+  void servicesChanged() => servicesVersion.value++;
 }

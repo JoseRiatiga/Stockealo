@@ -28,7 +28,7 @@ class HomeBar {
 }
 
 /// Qué pide atención en el Inicio, de lo más urgente a lo menos
-enum AttentionKind { outOfStock, cashLeftOpen, overdueDebt, lowStock, storeOrders, toDeliver, bookings }
+enum AttentionKind { outOfStock, cashLeftOpen, overdueDebt, lowStock, storeOrders, toDeliver, bookings, unpaidServices }
 
 /// Un aviso de «Necesita atención». Trae lo necesario para explicar por qué pasó
 /// y para resolverlo desde su panel, sin volver a consultar.
@@ -61,7 +61,7 @@ class AttentionItem {
   // Caja
   final DateTime? since;
 
-  /// Pedidos de la tienda por confirmar o ventas por entregar (0.13.4)
+  /// Pedidos de la tienda por confirmar, ventas por entregar (0.13.4) o trabajos sin cobrar
   final int count;
 
   const AttentionItem({

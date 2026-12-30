@@ -120,6 +120,14 @@ void main() {
     }
   }
 
+  /// Espera algo que sale después de guardar: con el equipo ocupado tarda más
+  Future<void> waitFor(WidgetTester tester, Finder f) async {
+    for (var i = 0; i < 20 && f.evaluate().isEmpty; i++) {
+      await settle(tester);
+    }
+    expect(f, findsOneWidget);
+  }
+
   Future<void> open(WidgetTester tester, double width, {Brightness brightness = Brightness.light, double height = 1100, bool pane = false}) async {
     tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1;
@@ -264,10 +272,7 @@ void main() {
       await settle(tester);
       expect(await tester.runAsync(() => SalesRepository.instance.getSales(businessId: biz)), hasLength(1));
       // El recibo sale después de guardar todo: con el equipo ocupado tarda más
-      for (var i = 0; i < 10 && find.text('Servicio cobrado').evaluate().isEmpty; i++) {
-        await settle(tester);
-      }
-      expect(find.text('Servicio cobrado'), findsOneWidget, reason: 'sale el recibo');
+      await waitFor(tester, find.text('Servicio cobrado'));
       await done(tester);
     });
   }
@@ -323,8 +328,8 @@ void main() {
       expect(AppPane.isOpen, isTrue);
       await tester.tap(find.text('Cobrar \$15.000').last);
       await settle(tester);
+      await waitFor(tester, find.text('Servicio cobrado'));
       expect(AppPane.isOpen, isFalse);
-      expect(find.text('Servicio cobrado'), findsOneWidget);
       await done(tester);
     });
   }
@@ -386,4 +391,57 @@ void main() {
     expect(await tester.runAsync(() => SalesRepository.instance.getSales(businessId: biz)), isEmpty);
     await done(tester);
   });
+
+  for (final width in [390.0, 1240.0]) {
+    testWidgets('menú del trabajo: corregir datos, a la espera y cancelar con motivo (${width.toInt()})', (tester) async {
+      late WorkOrder o;
+      await tester.runAsync(() async => o = await finish(await receive('HTR914', ['Lavado completo'], who: 'Pérez')));
+      Future<WorkOrder> saved() async => (await tester.runAsync(() => repo.getOrder(o.id)))!;
+      Future<void> menu(String option) async {
+        await tester.tap(find.byTooltip('Más opciones'));
+        await settle(tester);
+        await tester.tap(find.text(option));
+        await settle(tester);
+      }
+
+      await open(tester, width);
+      // En el computador ya sale elegido, y tocarlo abre Cobrar
+      if (width < 860) await tester.tap(find.text('Pérez').first);
+      await settle(tester);
+      await menu('Corregir datos');
+      await tester.tap(find.text('Carro').last);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('correct-price')), findsOneWidget);
+      await preview(tester, 'corregir_${width.toInt()}');
+      await type(tester, find.byKey(const ValueKey('correct-plate')), 'HTR915');
+      await tester.ensureVisible(find.text('Guardar'));
+      await tester.tap(find.text('Guardar'));
+      for (var i = 0; i < 20 && (await saved()).plate != 'HTR915'; i++) {
+        await settle(tester);
+      }
+      expect((await saved()).vehicleKind, 'CARRO');
+      await tester.pump(const Duration(seconds: 10)); // se va el aviso
+      await settle(tester);
+
+      // Ya está hecho: pide el motivo
+      await menu('Cancelar HTR915');
+      await preview(tester, 'cancelar_${width.toInt()}');
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Cancelar trabajo')).onPressed, isNull);
+      await tester.tap(find.text('Volver').last);
+      await settle(tester);
+
+      await menu('Retroceder un servicio');
+      await tester.tap(find.text('A la espera'));
+      await tester.pump();
+      await preview(tester, 'retroceder_${width.toInt()}');
+      await tester.enterText(find.byType(TextField).last, 'Quedó sucio');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Retroceder'));
+      for (var i = 0; i < 20 && (await saved()).status != WorkOrder.waiting; i++) {
+        await settle(tester);
+      }
+      expect((await saved()).lines.single.isPending, isTrue);
+      await done(tester);
+    });
+  }
 }

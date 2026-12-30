@@ -2,6 +2,7 @@ import '../../../../core/utils/business_clock.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/design/app_card.dart';
+import '../../../../core/design/choice_box.dart';
 import '../../../../core/design/content_width.dart';
 import '../../../../core/design/primary_action_button.dart';
 import '../../../../core/permissions/permissions.dart';
@@ -17,6 +18,7 @@ import '../../models/service_models.dart';
 import '../../../sales/data/sales_repository.dart';
 import 'service_receipt.dart';
 import 'checkout_form.dart';
+import 'correct_data_sheet.dart';
 import 'order_tag.dart';
 import 'receive_form.dart';
 import 'service_picker_sheet.dart';
@@ -309,7 +311,10 @@ actions: [
       return;
     }
     var index = candidates.last;
-    final note = TextEditingController();
+    // Si quien lo hizo ya está ocupado, se propone la espera (0.18.32)
+    bool fits(int i) => order.lines[i].staffIds.every(board.hasRoom);
+    var toPending = !fits(index);
+    var note = '';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -321,7 +326,10 @@ content: Column(
             children: [
               RadioGroup<int>(
                 groupValue: index,
-                onChanged: (v) => setLocal(() => index = v ?? index),
+                onChanged: (v) => setLocal(() {
+                  index = v ?? index;
+                  toPending = !fits(index);
+                }),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -330,13 +338,27 @@ content: Column(
                         contentPadding: EdgeInsets.zero,
                         value: i,
                         title: Text(order.lines[i].name),
-                        subtitle: Text(order.lines[i].isDone ? 'Vuelve a En proceso' : 'Vuelve a Pendiente'),
+                        subtitle: Text(order.lines[i].isDone ? _t.readyLabel : 'En proceso: vuelve a la espera'),
                       ),
                   ],
                 ),
               ),
+              if (order.lines[index].isDone) ...[
+                Text('¿A dónde vuelve?', style: AppText.small(ctx, weight: FontWeight.w600, color: ctx.colors.ink)),
+                const SizedBox(height: AppSpace.sm),
+                ChoiceBoxes<bool>(
+                  neutral: true,
+                  options: [
+                    (value: false, label: 'En proceso', detail: order.lines[index].staffIds.isEmpty ? null : 'Con ${_names(order.lines[index].staffIds)}'),
+                    (value: true, label: 'A la espera', detail: 'Lo toma quien esté libre'),
+                  ],
+                  value: toPending,
+                  onChanged: (v) => setLocal(() => toPending = v),
+                ),
+                const SizedBox(height: AppSpace.md),
+              ],
               TextField(
-                controller: note,
+                onChanged: (v) => note = v,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: const InputDecoration(labelText: 'Motivo (queda en la actividad)'),
               ),
@@ -349,9 +371,7 @@ actions: [
 ),
       ),
     );
-    final text = note.text;
-    note.dispose();
-    if (ok == true) await _run(() => _repo.revertLine(order, index, board: board, note: text));
+    if (ok == true) await _run(() => _repo.revertLine(order, index, board: board, note: note, toPending: toPending));
   }
 
   /// Agregar, quitar o cambiar servicios de un trabajo que ya llegó (0.18.15). Lo que ya
@@ -372,23 +392,58 @@ actions: [
     if (updated != null && mounted) AppToast.showSuccess(context, 'Servicios de ${order.title} actualizados.');
   }
 
+  /// Placa, tipo, nombre o WhatsApp mal escritos al recibir (0.18.32)
+  Future<void> _correct(WorkOrder order) async {
+    final saved = await CorrectDataSheet.show(context, order: order, template: _t, others: _board?.orders ?? const []);
+    if (saved == null) return;
+    await _load();
+    if (mounted) AppToast.showSuccess(context, 'Datos de ${saved.title} corregidos.');
+  }
+
   Future<void> _cancel(WorkOrder order) async {
     if (order.lines.any((l) => l.isInProgress)) {
       AppToast.showWarning(context, 'Hay un servicio en proceso: termínalo o retrocédelo primero.');
       return;
     }
+    final done = [for (final l in order.lines) if (l.isDone) l.name];
+    var reason = '';
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AppDialog(
-title: '¿Cancelar ${order.title}?',
-content: const Text('Sale de Hoy sin cobrar nada.'),
-actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Volver')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Cancelar trabajo')),
-        ],
-),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AppDialog(
+          title: '¿Cancelar ${order.title}?',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(done.isEmpty
+                  ? 'Sale de Hoy sin cobrar nada.'
+                  : 'Ya se hizo ${done.join(' y ')}. Si lo cancelas, no se cobra ni deja comisión.'),
+              // Con algo ya hecho hay que decir por qué (0.18.32)
+              if (done.isNotEmpty) ...[
+                const SizedBox(height: AppSpace.md),
+                TextField(
+                  key: const ValueKey('cancel-reason'),
+                  autofocus: true,
+                  maxLength: 150,
+                  textCapitalization: TextCapitalization.sentences,
+                  onChanged: (v) => setLocal(() => reason = v),
+                  decoration: const InputDecoration(labelText: '¿Por qué se cancela?', helperText: 'Queda en Historial con tu nombre'),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Volver')),
+            FilledButton(
+              onPressed: done.isNotEmpty && reason.trim().isEmpty ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Cancelar trabajo'),
+            ),
+          ],
+        ),
+      ),
     );
-    if (ok == true) await _run(() => _repo.cancel(order));
+    if (ok == true) await _run(() => _repo.cancel(order, reason: reason));
   }
 
   Future<void> _checkout(WorkOrder order) async {
@@ -773,11 +828,13 @@ actions: [
   PopupMenuButton<String> _menu(WorkOrder o) => PopupMenuButton<String>(
         tooltip: 'Más opciones',
         onSelected: (v) => switch (v) {
+          'correct' => _correct(o),
           'revert' => _revert(o),
           'cancel' => _cancel(o),
           _ => _onExtra(o, v),
         },
         itemBuilder: (_) => [
+          const PopupMenuItem(value: 'correct', child: Text('Corregir datos')),
           ..._extraMenu(o),
           const PopupMenuItem(value: 'revert', child: Text('Retroceder un servicio')),
           PopupMenuItem(value: 'cancel', child: Text('Cancelar ${o.title}')),
@@ -791,7 +848,7 @@ actions: [
     // Lo que anota la app al anular o retroceder se ve en Historial, no como nota del cliente
     final notes = {
       for (final n in (o.notes ?? '').split('\n'))
-        if (n.trim().isNotEmpty && !n.startsWith('Se anuló el cobro') && !n.startsWith('Se retrocedió ')) n.trim(),
+        if (n.trim().isNotEmpty && !WorkOrder.appNotePrefixes.any(n.startsWith)) n.trim(),
     };
     final turn = board.turnOf(o);
     final wait = board.estimatedWait(o);

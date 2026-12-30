@@ -11,6 +11,8 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../business/data/branch_repository.dart';
 import '../../business/models/business.dart';
+import '../../cash/data/cash_register_repository.dart';
+import '../../cash/models/cash_session.dart';
 import '../../customers/data/debt_reminder.dart';
 import '../../team/data/activity_repository.dart';
 import '../models/commission_models.dart';
@@ -225,7 +227,6 @@ class CommissionsRepository {
     return [for (final e in byStaff.entries) StaffEarnings(e.key, e.value)];
   }
 
-  /// Paga lo pendiente de una persona: crea la liquidación y marca sus comisiones
   /// Alquiler de silla: cuántos periodos (días, semanas o meses) trabajó en lo que se
   /// le va a pagar, y el valor a descontar
   static ({int periods, double amount}) chairRentFor(StaffMember staff, StaffEarnings earnings) {
@@ -287,12 +288,23 @@ class CommissionsRepository {
     return StaffEarnings(earnings.staffId, [...earnings.items, adj]);
   }
 
-  Future<StaffPayout> pay(String businessId, StaffEarnings earnings, {String? staffName, DateTime? now}) async {
+  /// Paga lo pendiente. Con [fromCash] (0.18.32) la plata salió de esa caja: queda UNA
+  /// salida «Pago a empleado» para que el cuadre dé. [cashAmount]: lo que de verdad salió,
+  /// si la propina ya se la habían entregado antes. Si no alcanza, no se paga nada.
+  Future<StaffPayout> pay(String businessId, StaffEarnings earnings,
+      {String? staffName, CashSession? fromCash, double? cashAmount, String? authRequestId, DateTime? now}) async {
     if (earnings.items.isEmpty) throw StateError('No hay nada pendiente por pagar.');
     // Cada sede paga lo que se ganó allá (0.18.13)
     final branch = BranchRepository.active;
     if (BranchRepository.instance.viewAll.value || earnings.items.any((c) => c.branchId != branch)) {
       throw StateError('Se paga dentro de cada sede: elige la sede donde se ganó.');
+    }
+    final out = fromCash == null ? 0.0 : _round(cashAmount ?? earnings.total);
+    final cash = CashRegisterRepository.instance;
+    if (out > 0) {
+      final problem =
+          await cash.movementProblem(session: fromCash!, kind: CashMovement.exit, amount: out, reason: CashMovement.staffPayReason);
+      if (problem != null) throw StateError(problem);
     }
     final at = now ?? appNow();
     final dates = earnings.items.map((c) => c.date).toList()..sort();
@@ -324,6 +336,17 @@ class CommissionsRepository {
           '(${earnings.services} ${earnings.services == 1 ? 'servicio' : 'servicios'})',
       data: {'payout_id': payout.id, 'staff_id': payout.staffId, 'total': payout.total},
     );
+    if (out > 0) {
+      await cash.addMovement(
+        session: fromCash!,
+        kind: CashMovement.exit,
+        reason: CashMovement.staffPayReason,
+        amount: out,
+        note: staffName,
+        authRequestId: authRequestId,
+        now: now,
+      );
+    }
     return payout;
   }
 

@@ -504,6 +504,10 @@ class WorkOrder {
   /// Placa limpia: mayúsculas, sin espacios ni guiones ("abc-12d" -> "ABC12D")
   static String normalizePlate(String raw) => raw.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
 
+  /// Lo que anota la app al anular, retroceder o cancelar: va en Historial, no como nota
+  /// del cliente
+  static const appNotePrefixes = ['Se anuló el cobro', 'Se retrocedió ', 'Se canceló'];
+
   /// Cómo se llama la orden en pantalla: placa, cliente o número
   String get title => (plate ?? '').isNotEmpty ? plate! : ((customerName ?? '').isNotEmpty ? customerName! : '#$number');
 
@@ -524,16 +528,19 @@ class WorkOrder {
     List<String>? saleIds,
     DateTime? updatedAt,
     OrderExtra? extra,
+    bool clearPlate = false,
+    bool clearName = false,
+    bool clearPhone = false,
   }) =>
       WorkOrder(
         id: id,
         businessId: businessId,
         number: number,
-        plate: plate ?? this.plate,
+        plate: clearPlate ? null : (plate ?? this.plate),
         vehicle: vehicle ?? this.vehicle,
         vehicleKind: vehicleKind ?? this.vehicleKind,
-        customerName: customerName ?? this.customerName,
-        customerPhone: customerPhone ?? this.customerPhone,
+        customerName: clearName ? null : (customerName ?? this.customerName),
+        customerPhone: clearPhone ? null : (customerPhone ?? this.customerPhone),
         status: status ?? this.status,
         lines: lines ?? this.lines,
         notes: notes ?? this.notes,

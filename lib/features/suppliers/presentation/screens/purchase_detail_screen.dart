@@ -12,6 +12,7 @@ import '../../../products/data/product_image_service.dart';
 import '../../data/invoice_photo_service.dart';
 import '../../data/supplier_repository.dart';
 import '../../models/purchase.dart';
+import '../../../cash/presentation/widgets/money_source_choice.dart';
 import '../../../cash/data/cash_register_repository.dart';
 import '../../../cash/models/cash_session.dart';
 import '../../../cash/presentation/widgets/cash_move_auth.dart';
@@ -70,36 +71,10 @@ class _PurchaseDetailScreenState extends State<PurchaseDetailScreen> {
   /// «De la caja» u «Otro medio»: hay que elegir uno antes de guardar
   Widget _sourceChoice(ValueNotifier<bool?> fromCash) => ValueListenableBuilder<bool?>(
         valueListenable: fromCash,
-        builder: (ctx, value, _) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: AppSpace.md),
-            Text('¿De dónde salió la plata?', style: AppText.body(ctx, weight: FontWeight.w600)),
-            const SizedBox(height: AppSpace.xs),
-            Wrap(
-              spacing: AppSpace.sm,
-              runSpacing: AppSpace.sm,
-              children: [
-                ChoiceChip(
-                  label: const Text('De la caja'),
-                  selected: value == true,
-                  showCheckmark: false,
-                  onSelected: (_) => fromCash.value = true,
-                ),
-                ChoiceChip(
-                  label: const Text('Otro medio (Nequi, banco…)'),
-                  selected: value == false,
-                  showCheckmark: false,
-                  onSelected: (_) => fromCash.value = false,
-                ),
-              ],
-            ),
-            if (value == true)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpace.xs),
-                child: Text('Se registra como salida de la caja «Proveedor».', style: AppText.caption(ctx)),
-              ),
-          ],
+        builder: (_, value, __) => MoneySourceChoice(
+          value: value,
+          onChanged: (v) => fromCash.value = v,
+          cashNote: 'Se registra como salida de la caja «Proveedor».',
         ),
       );
 

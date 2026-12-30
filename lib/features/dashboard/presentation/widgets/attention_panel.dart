@@ -28,11 +28,12 @@ extension AttentionLook on AttentionItem {
         AttentionKind.storeOrders => Icons.storefront_outlined,
         AttentionKind.toDeliver => Icons.local_shipping_outlined,
         AttentionKind.bookings => Icons.event_available_outlined,
+        AttentionKind.unpaidServices => Icons.payments_outlined,
       };
 
   AppTone get tone => switch (kind) {
         AttentionKind.outOfStock || AttentionKind.cashLeftOpen => AppTone.danger,
-        AttentionKind.overdueDebt || AttentionKind.lowStock || AttentionKind.toDeliver => AppTone.warning,
+        AttentionKind.overdueDebt || AttentionKind.lowStock || AttentionKind.toDeliver || AttentionKind.unpaidServices => AppTone.warning,
         AttentionKind.storeOrders || AttentionKind.bookings => AppTone.info,
       };
 
@@ -46,6 +47,7 @@ extension AttentionLook on AttentionItem {
           count == 1 ? '1 pedido de la tienda por confirmar' : '$count pedidos de la tienda por confirmar',
         AttentionKind.toDeliver => count == 1 ? '1 pedido por entregar' : '$count pedidos por entregar',
         AttentionKind.bookings => count == 1 ? '1 reserva por confirmar' : '$count reservas por confirmar',
+        AttentionKind.unpaidServices => count == 1 ? '$name quedó sin cobrar' : '$count trabajos quedaron sin cobrar',
       };
 
   String get detail => switch (kind) {
@@ -59,6 +61,8 @@ extension AttentionLook on AttentionItem {
         AttentionKind.storeOrders => 'Llegaron de tu tienda en línea · vencen a los 7 días',
         AttentionKind.toDeliver => 'El cliente los recoge o van por domicilio',
         AttentionKind.bookings => 'Pedidas desde tu tienda en línea',
+        AttentionKind.unpaidServices =>
+          '${CurrencyFormatter.format(amount)} · ${count == 1 ? 'listo' : 'el más viejo, listo'} desde el ${DateFormat('d MMM', 'es_CO').format(since!)}',
       };
 
   String get pill => switch (kind) {
@@ -69,6 +73,7 @@ extension AttentionLook on AttentionItem {
         AttentionKind.storeOrders => 'Por confirmar',
         AttentionKind.toDeliver => 'Por entregar',
         AttentionKind.bookings => 'Por confirmar',
+        AttentionKind.unpaidServices => 'Por cobrar',
       };
 }
 
@@ -136,6 +141,21 @@ class _PanelBody extends StatelessWidget {
       AttentionKind.cashLeftOpen => _cash(context),
       AttentionKind.storeOrders => _orders(context),
       AttentionKind.toDeliver => _deliveries(context),
+      AttentionKind.unpaidServices => [
+          const _Reason(
+            icon: '?',
+            tone: AppTone.info,
+            title: 'Qué es',
+            text: 'Trabajos que se terminaron otro día y nadie ha cobrado. Mientras no se cobren, no salen en Ventas ni '
+                'dejan comisión.',
+          ),
+          _Solution(
+            title: 'Cobrarlos o cancelarlos',
+            detail: 'Están en Servicios › Hoy, en «Por cobrar». Si el cliente ya pagó, cóbralo ahí; si no se va a cobrar, cancélalo con el motivo.',
+            primary: 'Ir a Servicios',
+            onPrimary: () => _go(context, AppPlace.servicios),
+          ),
+        ],
       AttentionKind.bookings => [
           const _Reason(
             icon: '?',

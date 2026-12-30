@@ -105,6 +105,12 @@ const kAppFunctions = <AppFunction>[
       keywords: ['excel', 'descargar', 'exportar', 'reporte', 'xlsx'], perm: Perm.exportExcel),
   AppFunction(id: 'services', title: 'Servicios', where: 'Servicios', tab: 5, icon: Icons.view_kanban_outlined,
       keywords: ['servicio', 'tablero', 'hoy', 'lavado', 'turno', 'cola', 'asistencia', 'comision', 'placa'], needsServices: true),
+  AppFunction(id: 'receive_service', title: 'Recibir', where: 'Servicios › Hoy › Recibir', tab: 5, icon: Icons.add_task_outlined,
+      keywords: ['recibir', 'vehiculo', 'moto', 'carro', 'placa', 'cliente', 'llego'], needsServices: true),
+  // 0.18.32: arreglar o cancelar un trabajo que ya se recibió
+  AppFunction(id: 'correct_service', title: 'Corregir datos', where: 'Servicios › Hoy › abre el trabajo › ⋮ › Corregir datos',
+      tab: 5, icon: Icons.edit_outlined,
+      keywords: ['corregir', 'placa', 'equivocada', 'tipo de vehiculo', 'whatsapp', 'nombre', 'cancelar trabajo'], needsServices: true),
   AppFunction(id: 'agenda', title: 'Agenda de citas', where: 'Servicios › Agenda', tab: 5, icon: Icons.event_outlined,
       keywords: ['agenda', 'cita', 'citas', 'reserva', 'turno', 'calendario', 'agendar', 'mover cita', 'cambiar hora'], needsServices: true),
   // 0.18.15: ajustes de las reservas de la tienda y cambiar servicios en el local

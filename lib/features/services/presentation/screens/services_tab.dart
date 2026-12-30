@@ -83,12 +83,28 @@ class _ServicesTabState extends State<ServicesTab> {
     BranchRepository.instance.addListener(_loadCash);
     // The tab lives in an IndexedStack: opening or closing the cash elsewhere must refresh the line
     DataEvents.instance.cashVersion.addListener(_loadCash);
+    ServicesActions.receiveRequest.addListener(_onReceiveRequest);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onReceiveRequest());
+  }
+
+  /// «Recibir» desde Inicio: abre Hoy con el formulario. Si ya hay uno abierto, se queda
+  void _onReceiveRequest() {
+    if (!mounted || !ServicesActions.receiveRequest.value) return;
+    ServicesActions.receiveRequest.value = false;
+    if (BranchRepository.instance.viewAll.value || widget.business?.serviceType == null) return;
+    if (_section != ServicesSection.board) {
+      _open(ServicesSection.board);
+    } else if (_formOpen) {
+      return;
+    }
+    _actions.send(ServicesAction.receive);
   }
 
   @override
   void dispose() {
     BranchRepository.instance.removeListener(_loadCash);
     DataEvents.instance.cashVersion.removeListener(_loadCash);
+    ServicesActions.receiveRequest.removeListener(_onReceiveRequest);
     _actions.dispose();
     super.dispose();
   }
@@ -204,7 +220,6 @@ class _ServicesTabState extends State<ServicesTab> {
                           _open(ServicesSection.commissions);
                         }
                       : null,
-                  onOpenCatalog: _canConfigure ? () => _open(ServicesSection.catalog) : null,
                 ),
               ServicesSection.history => HistoryView(key: ValueKey('history-${b.id}-$at'), business: b, template: template),
               ServicesSection.commissions => CommissionsView(key: ValueKey('commissions-${b.id}-$at'), business: b, initialStaffId: _commissionsOf),

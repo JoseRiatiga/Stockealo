@@ -23,6 +23,7 @@ import '../../../cash/data/cash_register_repository.dart';
 import '../../../cash/models/cash_session.dart';
 import '../../../home/navigation/app_places.dart';
 import '../../../home/presentation/widgets/whats_new_sheet.dart';
+import '../../../services/presentation/widgets/services_actions.dart';
 import '../../../services/data/services_repository.dart';
 import '../../../services/models/service_models.dart';
 import '../../../team/data/activity_repository.dart';
@@ -101,6 +102,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
     DataEvents.instance.cashVersion.addListener(_reload);
     DataEvents.instance.productsVersion.addListener(_reload);
     DataEvents.instance.customersVersion.addListener(_reload);
+    DataEvents.instance.servicesVersion.addListener(_reloadBoard);
     ProService.instance.status.addListener(_reload);
     _syncSilently();
   }
@@ -112,12 +114,48 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
     DataEvents.instance.cashVersion.removeListener(_reload);
     DataEvents.instance.productsVersion.removeListener(_reload);
     DataEvents.instance.customersVersion.removeListener(_reload);
+    DataEvents.instance.servicesVersion.removeListener(_reloadBoard);
     ProService.instance.status.removeListener(_reload);
     super.dispose();
   }
 
   void _reload() {
     if (mounted) _load(quiet: true);
+  }
+
+  /// Se recibió, empezó o terminó un servicio (0.18.32): solo cambian esos números
+  Future<void> _reloadBoard() async {
+    final biz = _business;
+    if (biz == null || !biz.servicesEnabled) return;
+    try {
+      final board = await ServicesRepository.instance.getBoard(biz.id, allBranches: BranchRepository.instance.viewAll.value);
+      if (mounted && _business?.id == biz.id) setState(() => _board = board);
+    } catch (_) {}
+  }
+
+  /// Lo que se terminó otro día y sigue sin cobrar (0.18.32)
+  AttentionItem? get _unpaidServices {
+    final now = appNow();
+    final today = DateTime(now.year, now.month, now.day);
+    final left = [
+      for (final o in _board ?? const <WorkOrder>[])
+        if (o.status == WorkOrder.ready && o.since.isBefore(today)) o,
+    ]..sort((a, b) => a.since.compareTo(b.since));
+    if (left.isEmpty) return null;
+    return AttentionItem(
+      kind: AttentionKind.unpaidServices,
+      refId: 'services',
+      name: left.first.title,
+      count: left.length,
+      amount: left.fold(0.0, (t, o) => t + o.subtotal),
+      since: left.first.since,
+    );
+  }
+
+  /// Todo lo de «Necesita atención»: lo sin cobrar, de primero
+  List<AttentionItem> get _attention {
+    final unpaid = _unpaidServices;
+    return [if (unpaid != null) unpaid, ..._data.attention];
   }
 
   Future<void> _syncSilently() async {
@@ -292,6 +330,8 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
                   ExpiryAlert(key: ValueKey('expiry-${_business!.id}'), business: _business!),
                 // Metas de ventas (0.16.0)
                 if (_business != null) GoalsCard(key: ValueKey('goals-${_business!.id}-$_role'), business: _business!, role: _role),
+                // Servicios, de primero: es lo del día en un lavadero o una barbería (0.18.32)
+                if (_board != null) ...[_servicesCard(), SizedBox(height: gap)],
                 _figures(wide, box.maxWidth - pad.horizontal),
                 SizedBox(height: gap),
                 _grid(
@@ -313,7 +353,6 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
                   children: [
                     _topCard(),
                     if (_can(Perm.activity)) _activityCard(),
-                    if (_board != null) _servicesCard(),
                   ],
                 ),
               ],
@@ -368,7 +407,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
 
   Widget _greeting(bool wide) {
     final date = toBeginningOfSentenceCase(DateFormat("EEEE d 'de' MMMM", 'es_CO').format(appNow())); // la fecha del negocio (0.18.14), no la del equipo
-    final n = _data.attention.length;
+    final n = _attention.length;
     final parts = [
       date,
       if (_data.todayCount > 0) '${_data.todayCount} ${_data.todayCount == 1 ? 'venta' : 'ventas'} hasta ahora',
@@ -598,7 +637,7 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
   }
 
   Widget _attentionCard() {
-    final items = _data.attention;
+    final items = _attention;
     final more = items.length - _attentionShown;
     final pro = _proNotice;
     final count = items.length + (pro == null ? 0 : 1);
@@ -770,6 +809,8 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
     final board = _board ?? const <WorkOrder>[];
     int count(String status) => board.where((o) => o.status == status).length;
     final delivered = count(WorkOrder.delivered);
+    final t = ServiceTemplate.of(_business?.serviceType);
+    final canReceive = _business?.serviceType != null && !BranchRepository.instance.viewAll.value;
     return _card(
       title: BranchRepository.instance.viewAll.value ? 'Servicios de hoy · todas las sedes' : 'Servicios de hoy',
       trailing: _link('Ver servicios', () => _go(AppPlace.servicios)),
@@ -778,15 +819,31 @@ class _DashboardScreenState extends State<DashboardScreen> with ActiveBusinessAw
           children: [
             Expanded(child: _serviceBox(count(WorkOrder.waiting), 'En espera', AppTone.neutral)),
             const SizedBox(width: AppSpace.sm),
-            Expanded(child: _serviceBox(count(WorkOrder.inProgress), 'Atendiendo', AppTone.info)),
+            Expanded(child: _serviceBox(count(WorkOrder.inProgress), t.inProgress, AppTone.info)),
             const SizedBox(width: AppSpace.sm),
-            Expanded(child: _serviceBox(count(WorkOrder.ready), 'Listos', AppTone.success)),
+            Expanded(child: _serviceBox(count(WorkOrder.ready), 'Por cobrar', AppTone.success)),
           ],
         ),
         const SizedBox(height: AppSpace.md),
-        Text(
-          delivered == 0 ? 'Todavía no se ha entregado nada hoy' : 'Entregados hoy: $delivered',
-          style: AppText.small(context),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                delivered == 0 ? 'Todavía no se ha entregado nada hoy' : 'Entregados hoy: $delivered',
+                style: AppText.small(context),
+              ),
+            ),
+            if (canReceive) ...[
+              const SizedBox(width: AppSpace.sm),
+              FilledButton(
+                onPressed: () {
+                  ServicesActions.receiveRequest.value = true;
+                  _go(AppPlace.servicios);
+                },
+                child: Text('Recibir ${t.unit.toLowerCase()}'),
+              ),
+            ],
+          ],
         ),
       ],
     );

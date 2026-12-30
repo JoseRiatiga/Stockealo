@@ -142,6 +142,7 @@ class CashMovement {
     'RETIRO': 'Retiro',
     'PROVEEDOR': 'Pago a proveedor',
     'PROPINA': 'Propina entregada',
+    staffPayReason: 'Pago a empleado',
     'BASE': 'Más base',
     'OTRO': 'Otro',
     voidReason: 'Anulación',
@@ -152,6 +153,10 @@ class CashMovement {
   /// No se borra nada: queda quién lo anuló y cuándo.
   static const voidReason = 'ANULA';
   static const voidNotePrefix = 'anula:';
+
+  /// Lo que se le pagó a un empleado en Comisiones (0.18.32). No se ofrece a mano en Caja,
+  /// para no anotarlo dos veces, y no es «Gasto»: la ganancia ya descontó esa comisión.
+  static const staffPayReason = 'COMISION';
 
   static const exitReasons = ['GASTO', 'RETIRO', 'PROVEEDOR', 'PROPINA', 'OTRO'];
   static const entryReasons = ['BASE', 'OTRO'];

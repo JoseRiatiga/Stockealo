@@ -150,8 +150,8 @@ class AppointmentsRepository {
 
   /// Llegó el cliente: la cita se vuelve una orden en el tablero, con sus servicios.
   /// [services] y [kind] (0.18.15): los que se eligen en el local al llegar (una cita
-  /// «Sin definir», o el largo del cabello en el salón).
-  Future<WorkOrder> arrive(Appointment a, {List<ShopService>? services, String? kind, DateTime? now}) async {
+  /// «Sin definir», o el largo del cabello en el salón). [plate]: la placa o el serial.
+  Future<WorkOrder> arrive(Appointment a, {List<ShopService>? services, String? kind, String? plate, DateTime? now}) async {
     final repo = ServicesRepository.instance;
     final chosen = services ?? await servicesOf(a);
     final lines = [
@@ -162,6 +162,7 @@ class AppointmentsRepository {
     final arrived = services == null ? a : withServices(a, services);
     final order = await repo.createOrder(
       businessId: a.businessId,
+      plate: plate,
       vehicleKind: kind,
       lines: lines,
       customerName: a.customerName,

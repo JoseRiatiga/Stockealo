@@ -29,6 +29,10 @@ class ServicesActions extends ValueNotifier<ServicesRequest?> {
 
   void send(ServicesAction action) => value = ServicesRequest(action);
 
+  /// «Recibir» pedido desde fuera de Servicios (Inicio, los accesos rápidos, 0.18.32): la
+  /// pestaña lo atiende al abrirse
+  static final receiveRequest = ValueNotifier<bool>(false);
+
   /// Takes the pending request for [action], if any (so it runs once)
   bool take(ServicesAction action) {
     if (value?.action != action) return false;

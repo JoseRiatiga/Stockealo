@@ -353,26 +353,44 @@ class _AgendaViewState extends State<AgendaView> {
   }
 
   /// Llegó: si la cita no tiene servicios (o en el salón, que se elige el largo), se
-  /// eligen aquí antes de pasarla al tablero
+  /// eligen aquí antes de pasarla al tablero. Con vehículos o equipos se piden siempre la
+  /// placa y el tipo (0.18.32): sin el tipo se cobraba un precio que no era
   Future<void> _arrive(Appointment a) async {
     final known = await _repo.servicesOf(a);
     if (!mounted) return;
     ServicePick? pick;
+    final vehicle = _template.usesIdentifier || _template.kindsRequired;
+    WorkOrder? last;
+    if (vehicle && ServicesRepository.samePhone(a.customerPhone ?? '').length >= 7) {
+      // Lo de su última visita queda puesto y se puede cambiar
+      final visits = await ServicesRepository.instance.exactVisits(widget.business.id, phone: a.customerPhone);
+      last = visits.where((o) => (o.plate ?? '').isNotEmpty).firstOrNull;
+      if (!mounted) return;
+    }
     final lengths = _template.usesVehicleKinds && !_template.kindsAreVehicles && known.any((s) => s.prices.isNotEmpty);
-    if (known.isEmpty || lengths) {
+    if (known.isEmpty || lengths || vehicle) {
       pick = await ServicePickerSheet.show(
         context,
         businessId: widget.business.id,
         template: _template,
         title: '${a.customerName} llegó',
-        subtitle: known.isEmpty ? 'Elige los servicios que se va a hacer.' : 'Elige el largo para cobrar el precio que es.',
+        subtitle: known.isEmpty
+            ? 'Elige los servicios que se va a hacer.'
+            : vehicle
+                ? (last == null
+                    ? 'Revisa antes de pasarlo a Hoy.'
+                    : 'Pusimos lo de su última visita. Cámbialo si trajo otro.')
+                : 'Elige el largo para cobrar el precio que es.',
+        askIdentifier: _template.usesIdentifier,
+        plate: last?.plate,
+        kind: last != null && _template.vehicleKinds.any((k) => k.code == last!.vehicleKind) ? last.vehicleKind : null,
         selected: {for (final s in known) s.id},
         action: 'Pasar a Hoy',
       );
       if (pick == null || !mounted) return;
     }
     await _run(() async {
-      await _repo.arrive(a, services: pick?.services, kind: pick?.kind);
+      await _repo.arrive(a, services: pick?.services, kind: pick?.kind, plate: pick?.plate);
       widget.onOpenBoard?.call();
     }, done: '${a.customerName} pasó a Hoy.');
   }

@@ -2,7 +2,9 @@ import 'package:sqflite/sqflite.dart' show ConflictAlgorithm;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../../core/services/data_events.dart';
 import '../../../core/services/supabase_service.dart';
+import '../../../core/utils/currency_formatter.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../business/data/branch_prices.dart';
 import '../../business/data/branch_repository.dart';
@@ -184,6 +186,35 @@ class ServicesRepository {
       [staff.id, if (staff.branchId != null) staff.branchId],
     );
     return (working: working, appointments: appointments.length, unpaid: (unpaid.first['t'] as num).toDouble());
+  }
+
+  /// [s] con o sin esa persona (0.18.32). Un servicio que «lo hace cualquiera», al
+  /// quitárselo a uno, queda para los demás ([everyone]). null = nadie más lo hace: no se
+  /// quita, porque quedaría para cualquiera sin haberlo dicho.
+  static ShopService? withStaff(ShopService s, String staffId, bool does, List<StaffMember> everyone) {
+    if (s.doneBy(staffId) == does) return s;
+    if (does) return s.copyWith(staffIds: [...s.staffIds, staffId]);
+    final active = {for (final p in everyone) if (p.isActive && p.id != staffId) p.id};
+    final rest = s.staffIds.isEmpty ? active.toList() : [for (final id in s.staffIds) if (id != staffId) id];
+    return rest.any(active.contains) ? s.copyWith(staffIds: rest) : null;
+  }
+
+  /// Guarda qué servicios hace una persona desde su ficha (0.18.32): solo los que se
+  /// tocaron ([choices]), sobre el catálogo del negocio (no el precio de una sede).
+  Future<void> setStaffServices(String businessId, String staffId, Map<String, bool> choices) async {
+    if (choices.isEmpty) return;
+    final everyone = await getStaff(businessId, where: StaffWhere.all);
+    final next = <ShopService>[];
+    for (final s in await getServices(businessId, includeInactive: true)) {
+      final does = choices[s.id];
+      if (does == null || s.doneBy(staffId) == does) continue;
+      final changed = withStaff(s, staffId, does, everyone);
+      if (changed == null) throw StateError('Nadie más hace ${s.name}. Elige primero a otra persona en Precios.');
+      next.add(changed);
+    }
+    for (final s in next) {
+      await saveService(s);
+    }
   }
 
   Future<List<Appointment>> _futureAppointments(StaffMember staff, DateTime at) async {
@@ -424,6 +455,7 @@ class ServicesRepository {
       await db.update('work_orders', row, where: 'id = ?', whereArgs: [order.id]);
     }
     _cloud.upsertWorkOrderToCloud(row);
+    DataEvents.instance.servicesChanged();
   }
 
   /// Cambia los datos extra de la orden (0.14.0): estado propio, presupuesto, entrega…
@@ -447,6 +479,95 @@ class ServicesRepository {
   /// (lo mismo al recibir que al cambiar servicios)
   static double linePrice(ShopService s, String? kind) => s.priceFor(kind) ?? s.price;
 
+  /// La línea con el precio de ese tipo. Por cantidad (kilos) el precio ya es el total:
+  /// no se toca
+  static WorkOrderLine repriced(WorkOrderLine l, ShopService s, String? kind) =>
+      l.unit == null ? l.copyWith(price: linePrice(s, kind)) : l;
+
+  /// Los servicios de [order] si fuera de tipo [kind] (0.18.32). [missing]: los que no se
+  /// hacen en ese tipo; [kept]: los que ya no están en Precios y siguen con su precio.
+  /// La hoja «Corregir datos» lo muestra antes de guardar y [correctData] guarda lo mismo.
+  static ({List<WorkOrderLine> lines, List<String> missing, List<String> kept}) linesForKind(
+      WorkOrder order, String? kind, List<ShopService> services) {
+    if (kind == null || kind == order.vehicleKind) return (lines: order.lines, missing: const [], kept: const []);
+    final byId = {for (final s in services) s.id: s};
+    final lines = <WorkOrderLine>[];
+    final missing = <String>[], kept = <String>[];
+    for (final l in order.lines) {
+      final s = byId[l.serviceId];
+      if (s == null) {
+        kept.add(l.name);
+      } else if (!s.offeredFor(kind)) {
+        missing.add(l.name);
+      }
+      lines.add(s == null ? l : repriced(l, s, kind));
+    }
+    return (lines: lines, missing: missing, kept: kept);
+  }
+
+  /// Cómo cambiar un servicio que no se hace en ese tipo: si ya empezó, antes hay que
+  /// devolverlo a la espera
+  static String howToChange(WorkOrder order, List<String> missing) =>
+      order.lines.any((l) => !l.isPending && missing.contains(l.name))
+          ? 'Como ya empezó, devuélvelo a la espera en «Retroceder un servicio» y luego quítalo en «Cambiar servicios».'
+          : 'Cámbialo primero en «Cambiar servicios».';
+
+  /// Corrige la placa, el tipo, el nombre y el WhatsApp de un trabajo que ya se recibió
+  /// (0.18.32); vacío = quitarlo. Con otro tipo cambian los precios. Lo que cambió queda
+  /// en Actividad. Lanza [StateError] si ya se cobró o si un servicio no se hace en ese tipo.
+  Future<WorkOrder> correctData(
+    WorkOrder order, {
+    required String plate,
+    String? kind,
+    required String name,
+    required String phone,
+    required ServiceTemplate template,
+    DateTime? now,
+  }) async {
+    // Lo último guardado: mientras se corregía pudo terminar un servicio
+    final o = await getOrder(order.id) ?? order;
+    if (o.isPaid) throw StateError('Ya se cobró: primero anula el cobro.');
+    if (!o.isOpen) throw StateError('Ese trabajo ya no está en Hoy.');
+    final next = linesForKind(o, kind, await servicesHere(o.businessId));
+    if (template.kindsRequired && next.missing.isNotEmpty) {
+      throw StateError('${next.missing.join(' y ')}: no se hace en ${template.vehicleLabel(kind)}. ${howToChange(o, next.missing)}');
+    }
+    final cleanPlate = WorkOrder.normalizePlate(plate);
+    final cleanName = _clean(name), cleanPhone = _clean(phone);
+    final changed = o.copyWith(
+      plate: cleanPlate,
+      clearPlate: cleanPlate.isEmpty,
+      vehicleKind: kind,
+      customerName: cleanName,
+      clearName: cleanName == null,
+      customerPhone: cleanPhone,
+      clearPhone: cleanPhone == null,
+      lines: next.lines,
+    );
+    final what = [
+      if ((o.plate ?? '') != cleanPlate)
+        '${(template.identifierLabel ?? 'placa').toLowerCase()} ${o.plate ?? 'vacía'} → ${cleanPlate.isEmpty ? 'vacía' : cleanPlate}',
+      if (kind != null && kind != o.vehicleKind)
+        '${o.vehicleKind == null ? 'sin tipo' : template.vehicleLabel(o.vehicleKind)} → ${template.vehicleLabel(kind)}',
+      if (changed.subtotal != o.subtotal)
+        'precio ${CurrencyFormatter.format(o.subtotal)} → ${CurrencyFormatter.format(changed.subtotal)}',
+      if (cleanName != _clean(o.customerName)) 'nombre',
+      if (cleanPhone != _clean(o.customerPhone)) 'WhatsApp',
+    ];
+    if (what.isEmpty) return o;
+    final saved = await updateOrder(changed, now: now);
+    ActivityRepository.instance.log(
+      businessId: o.businessId,
+      action: 'service_edit',
+      summary: _short('Corrigió los datos de ${o.title}: ${what.join(', ')}'),
+      data: {'work_order_id': o.id},
+    );
+    return saved;
+  }
+
+  /// La nube acepta hasta 300 letras en Actividad
+  static String _short(String text) => text.length <= 300 ? text : '${text.substring(0, 299)}…';
+
   /// Cambia los servicios de un trabajo del tablero (0.18.15): lo que ya empezó o terminó
   /// se queda igual; se quitan los pendientes que no están en [chosen] y se agregan los
   /// nuevos como pendientes. Con otro [kind] (largo del salón, tipo de vehículo) se
@@ -468,9 +589,7 @@ class ServicesRepository {
         if (!l.isPending) throw StateError('${l.name} ya empezó: no se puede quitar.');
         continue;
       }
-      final s = byId[l.serviceId]!;
-      // Por cantidad (kilos) el precio ya es el total: no se toca
-      lines.add(nextKind != order.vehicleKind && l.unit == null ? l.copyWith(price: linePrice(s, nextKind)) : l);
+      lines.add(nextKind != order.vehicleKind ? repriced(l, byId[l.serviceId]!, nextKind) : l);
     }
     final present = {for (final l in lines) l.serviceId};
     for (final s in chosen) {
@@ -493,10 +612,35 @@ class ServicesRepository {
     return updated;
   }
 
-  /// Cancelar no cobra nada; una orden ya cobrada no se cancela (se anula la venta)
-  Future<WorkOrder> cancel(WorkOrder order) async {
-    if (order.isPaid) throw StateError('La orden ya se cobró: anula la venta en Ventas.');
-    return moveTo(order, WorkOrder.cancelled);
+  /// Cancelar no cobra nada; una orden ya cobrada no se cancela (se anula la venta). Si ya
+  /// hay algo hecho hay que decir por qué (0.18.32): queda en Historial y en Actividad con
+  /// el nombre de quien canceló.
+  Future<WorkOrder> cancel(WorkOrder order, {String? reason, DateTime? now}) async {
+    // Lo último guardado: otro equipo pudo terminarlo o cobrarlo mientras tanto
+    final o = await getOrder(order.id) ?? order;
+    if (o.isPaid) throw StateError('La orden ya se cobró: anula la venta en Ventas.');
+    if (!o.isOpen) throw StateError('Ese trabajo ya no está en Hoy.');
+    if (o.lines.any((l) => l.isInProgress)) {
+      throw StateError('Hay un servicio en proceso: termínalo o retrocédelo primero.');
+    }
+    final why = _clean(reason);
+    final done = [for (final l in o.lines) if (l.isDone) l.name];
+    if (done.isNotEmpty && why == null) throw StateError('Escribe por qué se cancela: ya se hizo ${done.join(' y ')}.');
+    final who = AuthRepository.instance.currentUser?.displayName.trim() ?? '';
+    final note = 'Se canceló${who.isEmpty ? '' : ' ($who)'}${why == null ? '' : ': $why'}';
+    final cancelled = await moveTo(
+      o.copyWith(notes: [if ((o.notes ?? '').trim().isNotEmpty) o.notes!.trim(), note].join('\n')),
+      WorkOrder.cancelled,
+      now: now,
+    );
+    ActivityRepository.instance.log(
+      businessId: o.businessId,
+      action: 'service_cancel',
+      summary: _short('Canceló ${o.title} (${CurrencyFormatter.format(o.subtotal)})'
+          '${done.isEmpty ? '' : ' con ${done.join(' y ')} ya hecho'}${why == null ? '' : ': $why'}'),
+      data: {'work_order_id': o.id},
+    );
+    return cancelled;
   }
 
   /// Después de cobrar: guarda la venta, el descuento y la propina, y la entrega
@@ -609,13 +753,15 @@ class ServicesRepository {
     return _saveDerived(order.copyWith(lines: lines), at);
   }
 
-  /// Retrocede un servicio un paso (Terminado → En proceso → Pendiente) con una nota.
-  /// No se puede si el trabajo ya se cobró: primero hay que anular el cobro.
+  /// Retrocede un servicio un paso (Terminado → En proceso → Pendiente) con una nota. Con
+  /// [toPending], uno terminado vuelve de una vez a la espera, así quien lo hizo esté
+  /// ocupado (0.18.32). No se puede si el trabajo ya se cobró: primero hay que anular el cobro.
   Future<WorkOrder> revertLine(
     WorkOrder order,
     int index, {
     required ServiceBoard board,
     String? note,
+    bool toPending = false,
     DateTime? now,
   }) async {
     if (order.isPaid) throw StateError('Ya se cobró: primero anula el cobro.');
@@ -623,13 +769,12 @@ class ServicesRepository {
     final at = now ?? appNow();
     final lines = [...order.lines];
     final String step;
-    if (line.isDone) {
-      // Vuelve a quien lo hacía, si sigue libre
+    if (line.isDone && !toPending) {
+      // Vuelve a quien lo hacía, si le cabe
       for (final id in line.staffIds) {
-        final busy = board.activeLineOf(id);
-        if (busy != null) {
-          throw StateError('${board.staffOf(id)?.name ?? 'Quien lo hizo'} ya está en otro servicio. '
-              'Termínalo primero o retrocede este servicio hasta Pendiente.');
+        if (!board.hasRoom(id)) {
+          throw StateError('${board.staffOf(id)?.name ?? 'Quien lo hizo'} ya está ocupado. '
+              'Devuélvelo a la espera.');
         }
       }
       lines[index] = WorkOrderLine(
@@ -640,11 +785,14 @@ class ServicesRepository {
         staffIds: line.staffIds,
         status: WorkOrderLine.inProgress,
         startedAt: line.startedAt ?? at,
+        // Antes se perdían los kilos de la lavandería (0.18.32)
+        quantity: line.quantity,
+        unit: line.unit,
       );
       step = 'de Terminado a En proceso';
-    } else if (line.isInProgress) {
+    } else if (line.isInProgress || line.isDone) {
       lines[index] = line.copyWith(staffIds: const [], status: WorkOrderLine.pending, clearTimes: true);
-      step = 'de En proceso a Pendiente';
+      step = 'de ${line.isDone ? 'Terminado' : 'En proceso'} a Pendiente';
     } else {
       throw StateError('Ese servicio todavía no ha empezado.');
     }

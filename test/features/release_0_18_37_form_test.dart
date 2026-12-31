@@ -18,6 +18,8 @@ import 'package:stockealo/features/products/models/product.dart';
 import 'package:stockealo/features/products/presentation/screens/product_form_screen.dart';
 import 'package:stockealo/features/products/presentation/widgets/variant_editor.dart';
 
+import '../support/settle.dart';
+
 /// 0.18.37: el formulario de producto por bloques, igual al crear y al editar
 void main() {
   sqfliteFfiInit();
@@ -83,12 +85,7 @@ void main() {
         alertInPacks: inPacks, stockAlert: alert, isSupply: supply, priceTiers: tiers,
       );
 
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 6; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-      await tester.pump(const Duration(milliseconds: 60));
-    }
-  }
+  Future<void> settle(WidgetTester tester) => settleWork(tester, pump: const Duration(milliseconds: 60));
 
   Future<void> open(WidgetTester tester, {Product? edit, double width = 390}) async {
     tester.view.physicalSize = Size(width, 3200);

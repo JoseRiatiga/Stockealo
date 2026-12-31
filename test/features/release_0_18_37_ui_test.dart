@@ -34,6 +34,8 @@ import 'package:stockealo/features/sales/presentation/screens/sell_screen.dart';
 import 'package:stockealo/features/suppliers/models/purchase.dart';
 import 'package:stockealo/features/suppliers/presentation/screens/purchase_entry_screen.dart';
 
+import '../support/settle.dart';
+
 /// 0.18.37: paquetes, insumos y avisos en Vender, Stock, Entrada y Ganancias
 void main() {
   sqfliteFfiInit();
@@ -126,8 +128,9 @@ void main() {
     await t.pumpWidget(MaterialApp(theme: AppTheme.build(Brightness.light), home: Scaffold(body: child)));
   }
 
-  /// Los avisos (toast) se cierran solos con un temporizador
+  /// Termina lo que se está guardando y deja que los avisos (toast) se cierren solos
   Future<void> settle(WidgetTester t) async {
+    await settleWork(t, rounds: 6, pump: null);
     await t.pump(const Duration(seconds: 6));
     await t.pump(const Duration(seconds: 1));
   }
@@ -217,10 +220,7 @@ void main() {
         });
         Future<void> open(Product x) async {
           await show(t, ProductDetailScreen(key: ValueKey(x.id), product: x), size);
-          for (var i = 0; i < 6; i++) {
-            await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-            await t.pump(const Duration(milliseconds: 50));
-          }
+          await settleWork(t, pump: const Duration(milliseconds: 50));
           expect(t.takeException(), isNull);
         }
 
@@ -272,10 +272,7 @@ void main() {
         expect(find.textContaining('El costo cambió'), findsOneWidget);
         expect(t.takeException(), isNull);
         await t.tap(find.text('Guardar entrada'));
-        for (var i = 0; i < 40; i++) {
-          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-          await t.pump(const Duration(milliseconds: 25));
-        }
+        await settleWork(t, pump: const Duration(milliseconds: 50));
         final saved = await t.runAsync(() => repo.getProductById('vasos', biz));
         expect(saved!.stock, 54);
         expect(saved.purchasePrice, 2000, reason: 'el costo del producto es por unidad');
@@ -455,10 +452,7 @@ void main() {
         await t.pump();
       }
       await t.tap(find.byType(Switch));
-      for (var i = 0; i < 10; i++) {
-        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-        await t.pump(const Duration(milliseconds: 25));
-      }
+      await settleWork(t, pump: const Duration(milliseconds: 50));
       final rows = await t.runAsync(() async => (await appDb.database).query('businesses', where: 'id = ?', whereArgs: [biz]));
       expect(rows!.single['stock_alerts'], 0);
       await settle(t);

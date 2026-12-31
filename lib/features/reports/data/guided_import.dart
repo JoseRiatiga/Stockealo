@@ -400,6 +400,8 @@ class GuidedImport {
           'sale_price': r.price ?? 0,
           'stock': branch == null ? r.stock ?? 0 : 0,
           'min_stock': r.minStock ?? 0,
+          // Sin «Stock mínimo» en el archivo no avisa (0.18.37)
+          'stock_alert': r.minStock == null ? 0 : 1,
           'photo_path': null,
           'is_active': 1,
           'created_at': now,

@@ -1,4 +1,5 @@
 import '../../../core/utils/business_clock.dart';
+import '../../products/models/pack.dart';
 
 class Sale {
   final String id;
@@ -19,6 +20,19 @@ class Sale {
   final bool isSynced;
   final String? variantId;
   final String? variantName;
+
+  /// Se vendió por paquete (0.18.37): cuántas unidades trae. [quantity] y [unitPrice]
+  /// siempre van por unidad; null = unidades sueltas
+  final int? packUnits;
+
+  bool get isPack => Pack.valid(packUnits) && quantity % packUnits! == 0;
+
+  /// Cuántos paquetes completos van en la línea
+  int get packCount => isPack ? quantity ~/ packUnits! : 0;
+
+  /// La línea como se le dice al cliente: «2 × Jabón · paquete de 10»
+  ({int count, String name, double unitPrice}) asSold(String name, [double? price]) =>
+      Pack.line(quantity: quantity, name: name, unitPrice: price ?? unitPrice, packUnits: packUnits);
 
   /// Línea de servicio (lavado, corte...): no tiene producto (productId vacío)
   final String? serviceId;
@@ -147,6 +161,7 @@ class Sale {
     this.isSynced = false,
     this.variantId,
     this.variantName,
+    this.packUnits,
     this.serviceId,
     this.workOrderId,
     this.staffIds,
@@ -193,6 +208,7 @@ class Sale {
       'is_synced': isSynced ? 1 : 0,
       'variant_id': variantId,
       'variant_name': variantName,
+      if (packUnits != null) 'pack_units': packUnits,
       'service_id': serviceId,
       'work_order_id': workOrderId,
       'staff_ids': staffIds,
@@ -236,6 +252,7 @@ class Sale {
       isSynced: (map['is_synced'] as int?) == 1,
       variantId: map['variant_id'] as String?,
       variantName: map['variant_name'] as String?,
+      packUnits: (map['pack_units'] as num?)?.toInt(),
       serviceId: map['service_id'] as String?,
       workOrderId: map['work_order_id'] as String?,
       staffIds: map['staff_ids'] as String?,

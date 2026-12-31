@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../../products/models/pack.dart';
 import '../../../../core/design/app_dialog.dart';
 import '../../../../core/design/stat_card.dart';
 import '../../../../core/design/status_pill.dart';
@@ -57,7 +58,7 @@ extension AttentionLook on AttentionItem {
             ? 'Lo pediste hace $waitingDays días y no ha llegado'
             : '${soldThisWeek > 0 ? 'Esta semana vendiste $soldThisWeek' : 'Sin unidades'}'
                 '${reminded ? ' · te avisamos si no llega' : ' · ¿Lo vas a volver a pedir?'}',
-        AttentionKind.lowStock => 'Mínimo $minStock${soldThisWeek > 0 ? ' · vendiste $soldThisWeek esta semana' : ''}',
+        AttentionKind.lowStock => 'Mínimo $minText${soldThisWeek > 0 ? ' · vendiste $soldThisWeek esta semana' : ''}',
         AttentionKind.overdueDebt => neverPaid ? 'Hace $days días · no ha abonado' : 'Último abono hace $days días',
         AttentionKind.cashLeftOpen => 'Desde el ${DateFormat("d MMM, h:mm a", 'es_CO').format(since!)}',
         AttentionKind.storeOrders => 'Llegaron de tu tienda en línea · vencen a los 7 días',
@@ -201,7 +202,7 @@ class _PanelBody extends StatelessWidget {
     final why = [
       if (item.soldThisWeek > 0) 'Esta semana vendiste ${item.soldThisWeek}.' else 'Esta semana no se ha vendido.',
       if (entry != null) 'La última entrada fue el $entry.' else 'No tiene entradas de mercancía registradas.',
-      'El mínimo es ${item.minStock}.',
+      'El mínimo es ${item.minText}.',
     ].join(' ');
     // Si se vende más de lo que alcanza el mínimo, sugerir subirlo
     final suggestedMin = item.soldThisWeek > item.minStock ? item.soldThisWeek : null;
@@ -232,7 +233,7 @@ class _PanelBody extends StatelessWidget {
                 : 'Arma el pedido con lo que falta y envíalo por WhatsApp${visit == null ? '' : ' · $visit'}.',
             footer: suggestedMin == null
                 ? null
-                : 'Para que no se repita: sube el mínimo a $suggestedMin, porque se vende más que antes. Se cambia en el producto.',
+                : 'Para que no se repita: sube el mínimo a ${item.alertPackUnits == null ? suggestedMin : Pack.packsText((suggestedMin / item.alertPackUnits!).ceil())}, porque se vende más que antes. Se cambia en el producto.',
             primary: 'Pedir al proveedor',
             onPrimary: () {
               Navigator.of(context).maybePop();

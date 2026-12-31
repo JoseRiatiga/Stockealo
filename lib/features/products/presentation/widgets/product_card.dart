@@ -46,7 +46,7 @@ class ProductCard extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(AppSpace.sm, 0, AppSpace.sm, AppSpace.md),
                 child: Text(product.name, style: TextStyle(fontSize: AppText.sizeTitle, fontWeight: FontWeight.w700, color: c.ink)),
               ),
-              if (onSale != null && !product.isOutOfStock)
+              if (onSale != null && !product.isOutOfStock && !product.isSupply)
                 ListTile(
                   leading: const Icon(Icons.shopping_bag_outlined),
                   title: const Text('Vender'),
@@ -143,8 +143,8 @@ class ProductCard extends StatelessWidget {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(CurrencyFormatter.format(product.salePrice), style: AppText.amount(context)),
-              if (showMargin && product.purchasePrice > 0) MarginLabel(product: product),
+              Text(product.isSupply ? 'Insumo' : CurrencyFormatter.format(product.salePrice), style: AppText.amount(context)),
+              if (showMargin && !product.isSupply && product.purchasePrice > 0) MarginLabel(product: product),
             ],
           ),
           _moreButton(context),
@@ -188,7 +188,7 @@ class ProductCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(CurrencyFormatter.format(product.salePrice), style: AppText.amount(context)),
+                          Text(product.isSupply ? 'Insumo' : CurrencyFormatter.format(product.salePrice), style: AppText.amount(context)),
                           const SizedBox(height: 4),
                           StockPill(product: product),
                         ],

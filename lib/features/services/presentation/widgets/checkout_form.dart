@@ -555,7 +555,7 @@ class _ProductPickerSheetState extends State<ProductPickerSheet> {
 
   Future<void> _search(String q) async {
     final list = await ProductRepository.instance.searchProducts(q, businessId: widget.businessId);
-    if (mounted) setState(() => _found = list.where((p) => p.isActive && p.stock > 0).take(40).toList());
+    if (mounted) setState(() => _found = list.sellable.where((p) => p.isActive && p.stock > 0).take(40).toList());
   }
 
   @override

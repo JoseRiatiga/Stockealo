@@ -1,5 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 
+import '../../products/models/pack.dart';
 import '../../../core/database/app_database.dart';
 import '../../business/data/branch_repository.dart';
 import '../../cash/data/cash_days.dart';
@@ -42,6 +43,13 @@ class AttentionItem {
   // Producto
   final int stock;
   final int minStock;
+
+  /// El mínimo como se escribió en el producto: «2 paquetes» o «20» (0.18.37)
+  final String? _minText;
+  String get minText => _minText ?? '$minStock';
+
+  /// Unidades del paquete si el aviso va en paquetes
+  final int? alertPackUnits;
   final int soldThisWeek;
   final DateTime? lastEntry;
   final String? supplierId;
@@ -72,6 +80,8 @@ class AttentionItem {
     required this.name,
     this.stock = 0,
     this.minStock = 0,
+    String? minText,
+    this.alertPackUnits,
     this.soldThisWeek = 0,
     this.lastEntry,
     this.supplierId,
@@ -81,7 +91,7 @@ class AttentionItem {
     this.neverPaid = false,
     this.since,
     this.count = 0,
-  });
+  }) : _minText = minText;
 }
 
 /// Todo lo que muestra el Inicio, en una sola lectura de la base del dispositivo
@@ -236,6 +246,7 @@ class HomeRepository {
     final hereStock = perBranch == null && BranchRepository.active != null ? await BranchRepository.stockIn(BranchRepository.active!) : null;
     final candidates = await db.rawQuery('''
       SELECT p.id, p.name, p.stock, p.min_stock, p.supplier_id,
+        CASE WHEN p.alert_in_packs = 1 AND COALESCE(p.has_variants, 0) = 0 THEN p.pack_units END AS alert_pack_units,
         (SELECT COALESCE(SUM(s.quantity), 0) FROM sales_here s WHERE s.product_id = p.id AND s.date >= ?) AS sold_week,
         (SELECT MAX(m.date) FROM stock_movements m WHERE m.product_id = p.id AND m.type LIKE 'ENTRADA%') AS last_entry
       FROM products p
@@ -272,6 +283,8 @@ class HomeRepository {
         name: '${r['name']}',
         stock: (r['stock'] as num?)?.toInt() ?? 0,
         minStock: (r['min_stock'] as num?)?.toInt() ?? 0,
+        minText: Pack.minText((r['min_stock'] as num?)?.toInt() ?? 0, packUnits: (r['alert_pack_units'] as num?)?.toInt(), inPacks: true),
+        alertPackUnits: (r['alert_pack_units'] as num?)?.toInt(),
         soldThisWeek: (r['sold_week'] as num?)?.toInt() ?? 0,
         lastEntry: DateTime.tryParse('${r['last_entry']}'),
         supplierId: r['supplier_id'] as String?,

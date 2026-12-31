@@ -790,6 +790,7 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
     final lowStock = _stats['lowStock'] ?? 0;
     // Por reponer sin los que tienen el aviso apagado (0.18.12)
     final toRestock = _stats['toRestock'] ?? 0;
+    final alertsOn = _stats['alertsOn'] != false;
     // A precio de costo, como dice la tarjeta (0.18.1; antes sumaba el precio de venta)
     final totalValue = _stats['totalCost'] ?? 0.0;
 
@@ -800,8 +801,14 @@ class _ProductsListScreenState extends State<ProductsListScreen> with ActiveBusi
         if (lowStock > 0) '$lowStock con stock bajo',
       ];
       return Text(
-        parts.isEmpty ? 'Todo tu inventario está por encima del mínimo.' : '${parts.join(' · ')}. Están arriba en la lista.',
-        style: AppText.body(context, weight: FontWeight.w600, color: parts.isEmpty ? c.success : c.ink),
+        [
+          if (parts.isNotEmpty) '${parts.join(' · ')}. Están arriba en la lista.',
+          if (!alertsOn)
+            'Avisos de stock apagados en todo el negocio.'
+          else if (parts.isEmpty)
+            'Nada por reponer.',
+        ].join(' '),
+        style: AppText.body(context, weight: FontWeight.w600, color: !alertsOn && parts.isEmpty ? c.inkMuted : (parts.isEmpty ? c.success : c.ink)),
       );
     }
 

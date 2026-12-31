@@ -81,6 +81,13 @@ const kAppFunctions = <AppFunction>[
   AppFunction(id: 'stock', title: 'Stock por reponer', where: 'Stock', tab: 8, icon: Icons.layers_outlined,
       keywords: ['stock', 'reponer', 'agotado', 'falta', 'minimo', 'pedir', 'faltante']),
   // 0.17.0: conteo de inventario (bloque C) y pedido sugerido (bloque D)
+  // Paquetes, insumos y avisos de stock (0.18.37)
+  AppFunction(id: 'product_packs', title: 'Vender por paquete', where: 'Productos › abre el producto › Viene en paquete', tab: 1,
+      icon: Icons.inventory_2_outlined, keywords: ['paquete', 'paca', 'caja', 'docena', 'sixpack', 'por mayor', 'codigo del paquete']),
+  AppFunction(id: 'supplies', title: 'Insumos', where: 'Stock › Abrí otro', tab: 8, icon: Icons.cleaning_services_outlined,
+      keywords: ['insumo', 'insumos', 'bolsas', 'empaque', 'champu', 'gasto', 'abri otro', 'abrir paquete'], perm: Perm.stockAdjust),
+  AppFunction(id: 'stock_alerts', title: 'Avisos de stock', where: 'Ajustes › Avisos', tab: 3, icon: Icons.notifications_none_outlined,
+      keywords: ['aviso', 'avisos', 'alerta', 'alertas', 'notificacion', 'apagar', 'silenciar', 'stock bajo']),
   // Traslados entre sedes (0.18.5): solo con sedes; se abre desde Stock
   AppFunction(id: 'transfers', title: 'Traslados', where: 'Stock › Traslados', tab: 8, icon: Icons.swap_horiz_outlined,
       keywords: ['traslado', 'trasladar', 'enviar', 'sede', 'mover', 'recibir', 'mercancia']),

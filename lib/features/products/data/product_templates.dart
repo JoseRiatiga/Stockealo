@@ -24,6 +24,14 @@ class VariantPreset {
     secondName: 'Sabor',
   );
 
+  /// Tienda y comida, barbería y lavadero (0.18.37)
+  static const flavors =
+      VariantPreset(label: 'Tamaño · sabor', attributeName: 'Tamaño', values: ['Pequeño', 'Mediano', 'Grande'], secondName: 'Sabor');
+  static const shades =
+      VariantPreset(label: 'Tamaño · tono', attributeName: 'Tamaño', values: ['Pequeño', 'Mediano', 'Grande'], secondName: 'Tono');
+  static const scents =
+      VariantPreset(label: 'Tamaño · aroma', attributeName: 'Tamaño', values: ['500 ml', '1 L', '1 galón'], secondName: 'Aroma');
+
   /// Pantalón (0.18.7): las tallas van por número y cambian según para quién es.
   /// El botón «Pantalón» pregunta cuál.
   static const pantsMen = VariantPreset(label: 'Hombre', attributeName: 'Talla', values: ['28', '30', '32', '34', '36', '38']);
@@ -41,6 +49,36 @@ class VariantPreset {
   static const _fashionKinds = {'ropa', 'sastreria', 'bebes', 'marroquineria', 'zapatos'};
   static const _drinkKinds = {'licores', 'vinos', 'cerveza', 'bebidas', 'bar'};
 
+  static const _foodKinds = {
+    'tienda', 'miscelanea', 'supermercado', 'canasta', 'mayorista', 'bodega', 'huevos', 'fruver', 'comida', 'casera', //
+    'sopas', 'cafe', 'desayunos', 'panaderia', 'postres', 'heladeria', 'pizza', 'comida_rapida', 'fastfood',
+    'para_llevar', 'asados', 'pescaderia', 'asiatica',
+  };
+  static const _beautyKinds = {'barberia', 'belleza', 'unas', 'cosmeticos', 'spa'};
+
+  /// Ejemplos para «¿Tiene variantes? (…)» según el negocio (0.18.37)
+  static String examplesFor(String? businessKind) {
+    if (businessKind == null || _fashionKinds.contains(businessKind)) return 'tallas, colores…';
+    if (businessKind == 'vapers') return 'nicotina, sabores…';
+    if (businessKind == 'lavadero') return 'tamaños, aromas…';
+    if (_beautyKinds.contains(businessKind)) return 'tamaños, tonos…';
+    if (_foodKinds.contains(businessKind) || _drinkKinds.contains(businessKind)) return 'sabores, tamaños…';
+    return 'tamaños, colores…';
+  }
+
+  /// Lo que se carga al prender las variantes (0.18.37): lo propio del negocio. null =
+  /// se empieza vacío y se elige con los botones (antes siempre S, M, L y XL)
+  static VariantPreset? startFor(String? businessKind) {
+    if (businessKind == 'zapatos') return shoes;
+    if (_fashionKinds.contains(businessKind)) return clothes;
+    if (businessKind == 'vapers') return nicotine;
+    if (businessKind == 'lavadero') return scents;
+    if (_beautyKinds.contains(businessKind)) return shades;
+    if (_foodKinds.contains(businessKind)) return flavors;
+    if (_drinkKinds.contains(businessKind)) return bottles;
+    return null;
+  }
+
   /// Botones rápidos según el tipo de negocio (0.18.9). Antes salían todos para
   /// todos, y una boutique veía «Nicotina · sabor». Sin tipo elegido (o de otro
   /// rubro) salen todos menos Nicotina, que solo tiene sentido en vapers.
@@ -48,6 +86,9 @@ class VariantPreset {
     if (businessKind == 'vapers') return (presets: const [nicotine], pants: false);
     if (_fashionKinds.contains(businessKind)) return (presets: const [clothes, shoes], pants: true);
     if (_drinkKinds.contains(businessKind)) return (presets: const [bottles], pants: false);
+    if (businessKind == 'lavadero') return (presets: const [scents, bottles], pants: false);
+    if (_beautyKinds.contains(businessKind)) return (presets: const [shades, bottles], pants: false);
+    if (_foodKinds.contains(businessKind)) return (presets: const [flavors, bottles, clothes, shoes], pants: true);
     return (presets: const [clothes, shoes, bottles], pants: true);
   }
 

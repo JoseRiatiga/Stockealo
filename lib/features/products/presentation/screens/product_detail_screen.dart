@@ -7,6 +7,7 @@ import '../../data/product_repository.dart';
 import '../../models/product.dart';
 import '../../models/product_variant.dart';
 import '../widgets/barcode_modal.dart';
+import '../widgets/open_supply.dart';
 import '../widgets/product_image_view.dart';
 import '../widgets/stock_status_badge.dart';
 import 'product_form_screen.dart';
@@ -292,8 +293,7 @@ actions: [
         const SizedBox(height: 14),
         _buildVariantsCard(),
       ],
-      const SizedBox(height: 14),
-      _buildPricingCard(),
+      if (!_product.isSupply || canViewCosts) ...[const SizedBox(height: 14), _buildPricingCard()],
       if (canViewCosts && _supplierCosts.isNotEmpty) ...[
         const SizedBox(height: 14),
         _buildSupplierCostsCard(),
@@ -545,7 +545,7 @@ actions: [
 
   /// Dueño y administradores (los que eligen sede), con sedes abiertas
   bool get _showBranchPrices =>
-      canEdit && BranchRepository.instance.canSwitch && BranchRepository.instance.openBranches.isNotEmpty;
+      canEdit && !_product.isSupply && BranchRepository.instance.canSwitch && BranchRepository.instance.openBranches.isNotEmpty;
 
   Map<String, double> _branchPrices = const {};
 
@@ -729,18 +729,27 @@ actions: [
                   '${_product.stock} ${_product.stock == 1 ? 'unidad' : 'unidades'}',
                   style: TextStyle(fontSize: AppText.sizePage, fontWeight: FontWeight.bold, color: c.ink),
                 ),
+                if (_product.hasPack && _product.stock >= _product.packUnits!)
+                  Text(_product.stockText, style: AppText.small(context, weight: FontWeight.w600)),
                 const SizedBox(height: AppSpace.xs),
                 Text(
                   _withVariants
                       ? 'Suma de ${variants.length} ${variants.length == 1 ? 'variante' : 'variantes'}'
                           '${outOfStock > 0 ? ' · $outOfStock agotada${outOfStock == 1 ? '' : 's'}' : ''}'
-                      : 'Alerta mínima: ${_product.minStock} unid.',
+                      : '${_product.isSupply ? 'Insumo · ' : ''}${_product.alertText}',
                   style: TextStyle(fontSize: AppText.sizeCaption, color: c.inkMuted),
                 ),
               ],
             ),
           ),
           const SizedBox(width: AppSpace.md),
+          if (_product.isSupply)
+            // Un insumo no se vende: se abre para usarlo (0.18.37)
+            if (OpenSupplyButtons.visibleFor(_product))
+              Flexible(child: OpenSupplyButtons(product: _product, onOpened: _refreshProduct))
+            else
+              const SizedBox.shrink()
+          else
           FilledButton.icon(
             onPressed: _sell,
             icon: const Icon(Icons.shopping_bag_outlined, size: 17),
@@ -854,7 +863,9 @@ actions: [
   Widget _buildPricingCard() {
     final c = context.colors;
     return _card(
-      child: Column(
+      child: _product.isSupply
+          ? _row('Costo de cada unidad', _product.purchasePrice > 0 ? CurrencyFormatter.format(_product.purchasePrice) : 'Sin costo')
+          : Column(
         children: [
           Row(
             children: [
@@ -867,6 +878,10 @@ actions: [
               ),
             ],
           ),
+          if (_product.sellsPack) ...[
+            const SizedBox(height: 10),
+            _row('Paquete de ${_product.packUnits}', CurrencyFormatter.format(_product.packPrice!)),
+          ],
           if (canViewCosts) ...[
             Divider(height: 24, color: c.line),
             _row('Costo de compra', _product.purchasePrice > 0 ? CurrencyFormatter.format(_product.purchasePrice) : 'Sin costo'),
@@ -959,11 +974,13 @@ actions: [
           ),
           const SizedBox(height: AppSpace.md),
           _row('Invertido en stock', CurrencyFormatter.format(totalCost)),
-          const SizedBox(height: AppSpace.sm),
-          _row('Venta total estimada', CurrencyFormatter.format(totalSale)),
-          const SizedBox(height: AppSpace.sm),
-          _row('Ganancia proyectada', CurrencyFormatter.format(totalSale - totalCost),
-              valueColor: c.success, bold: true),
+          // Un insumo no se vende: no hay venta ni ganancia que estimar (0.18.37)
+          if (!_product.isSupply) ...[
+            const SizedBox(height: AppSpace.sm),
+            _row('Venta total estimada', CurrencyFormatter.format(totalSale)),
+            const SizedBox(height: AppSpace.sm),
+            _row('Ganancia proyectada', CurrencyFormatter.format(totalSale - totalCost), valueColor: c.success, bold: true),
+          ],
         ],
       ),
     );

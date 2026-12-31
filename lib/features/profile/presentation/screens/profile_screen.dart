@@ -5,6 +5,7 @@ import '../../../../core/utils/countries.dart';
 import '../../../business/presentation/business_identity.dart';
 import '../widgets/change_password_dialog.dart';
 import '../widgets/up_to_date_dialog.dart';
+import '../widgets/business_stock_alerts.dart';
 import '../widgets/settings_cards.dart';
 import '../../../business/presentation/active_business_scope.dart';
 import 'dart:io';
@@ -199,8 +200,30 @@ class _ProfileScreenState extends State<ProfileScreen> with ActiveBusinessAware 
   void _openAlerts() {
     SettingsSubpage.open(context, title: 'Avisos', refresh: _refresh, children: () {
       final c = context.colors;
+      final biz = _businessRepo.currentActiveBusiness;
       return [
-        SettingsGroup(label: 'En la barra del celular', children: [
+        if (biz != null)
+          BusinessStockAlerts(
+            key: ValueKey('avisos-${biz.id}'),
+            businessId: biz.id,
+            onChanged: (_) {
+              PhoneAlertsService.instance.refreshVisitReminders();
+              if (mounted) setState(() {});
+              _refresh.value++;
+            },
+          ),
+        // En la web no hay avisos al celular (0.16.8, #53, E1 a): dónde llegan
+        if (!PhoneAlertsService.instance.isSupported)
+          SettingsGroup(label: 'En tu celular', children: [
+            SettingsRow(
+              icon: Icons.install_mobile_outlined,
+              title: 'Avisos en el celular',
+              subtitle: 'Pedidos, stock bajo y resumen del día llegan en la app del celular. Toca para instalarla.',
+              onTap: () => launchUrl(Uri.parse('https://stockealo.online/instalar'), mode: LaunchMode.externalApplication),
+            ),
+          ]),
+        if (PhoneAlertsService.instance.isSupported) ...[
+        SettingsGroup(label: 'En este celular', children: [
           // Sin permiso del sistema no sale ningún aviso (0.13.5)
           if (!_alertsAllowed)
             SettingsRow(
@@ -229,13 +252,15 @@ class _ProfileScreenState extends State<ProfileScreen> with ActiveBusinessAware 
               _refresh.value++;
             },
           ),
-          SettingsRow.toggle(
-            icon: Icons.inventory_2_outlined,
-            title: 'Stock bajo',
-            subtitle: 'Cuando un producto llega a su mínimo o se agota, y el día que pasa tu proveedor',
-            value: _stockAlerts,
-            onChanged: (v) => _setAlert(true, v),
-          ),
+          // Con los avisos del negocio apagados no hay de qué avisar (0.18.37)
+          if (biz?.stockAlerts ?? true)
+            SettingsRow.toggle(
+              icon: Icons.inventory_2_outlined,
+              title: 'Stock bajo',
+              subtitle: 'Cuando un producto llega a su mínimo o se agota, y el día que pasa tu proveedor',
+              value: _stockAlerts,
+              onChanged: (v) => _setAlert(true, v),
+            ),
           SettingsRow.toggle(
             icon: Icons.summarize_outlined,
             title: 'Resumen del día',
@@ -299,6 +324,7 @@ class _ProfileScreenState extends State<ProfileScreen> with ActiveBusinessAware 
             style: TextStyle(fontSize: AppText.sizeSmall, height: 1.4, color: c.inkMuted),
           ),
         ),
+        ],
       ];
     });
   }
@@ -947,18 +973,18 @@ actions: [
                           title: 'Avisos',
                           subtitle: [
                             if (_orderAlerts) 'Pedidos',
-                            if (_stockAlerts) 'Stock bajo',
+                            if (_stockAlerts && (_businessRepo.currentActiveBusiness?.stockAlerts ?? true)) 'Stock bajo',
                             if (_summaryAlerts) 'Resumen a las ${_hourLabel(_summaryHour)}',
                           ].join(' · ').ifEmpty('Apagados'),
                           onTap: _openAlerts,
                         )
-                      // En la web no hay avisos al celular (0.16.8, #53, E1 a): dónde llegan
-                      else if (kIsWeb)
+                      // En la web están los del negocio (0.18.37) y dónde llegan los del celular
+                      else
                         SettingsRow(
                           icon: Icons.notifications_none_outlined,
                           title: 'Avisos',
-                          subtitle: 'Pedidos, stock bajo y resumen del día llegan en la app del celular. Toca para instalarla.',
-                          onTap: () => launchUrl(Uri.parse('https://stockealo.online/instalar'), mode: LaunchMode.externalApplication),
+                          subtitle: (_businessRepo.currentActiveBusiness?.stockAlerts ?? true) ? 'Avisos de stock encendidos' : 'Avisos de stock apagados',
+                          onTap: _openAlerts,
                         ),
                     ]),
                     SettingsGroup(label: 'Datos', children: [

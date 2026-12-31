@@ -47,7 +47,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('Agotado'), findsOneWidget);
-        expect(find.text('Bajo'), findsOneWidget);
+        expect(find.text('Por reponer'), findsOneWidget);
         expect(find.text('Ajustar'), findsNWidgets(2));
       });
     }

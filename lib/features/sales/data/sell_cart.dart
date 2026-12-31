@@ -102,7 +102,15 @@ class SellCart extends ChangeNotifier {
       if (!l.autoPrice) {
         l.customUnitPrice = l.fixedPrice;
         l.wholesale = false;
-        l.promotion = promoAt(l.unitPrice);
+        l.promotion = l.isPack ? null : promoAt(l.unitPrice);
+        _applyManualPrice(l);
+        continue;
+      }
+      // El paquete tiene su precio (0.18.37): ni promoción ni precio por cantidad
+      if (l.isPack) {
+        l.customUnitPrice = l.basePrice;
+        l.wholesale = false;
+        l.promotion = null;
         _applyManualPrice(l);
         continue;
       }
@@ -196,30 +204,46 @@ class SellCart extends ChangeNotifier {
   bool get hasLoss => lines.isNotEmpty && total < cost - 0.5;
   double get loss => (cost - total).clamp(0, double.infinity);
 
+  /// Unidades del producto (y su talla) que ya van en la cuenta, sueltas y en paquetes.
+  /// [except] no se cuenta: es la línea que se está cambiando
+  int unitsOf(Product product, [ProductVariant? variant, CartItem? except]) => lines.fold(
+      0, (s, l) => s + (l.product.id == product.id && l.variant?.id == variant?.id && !identical(l, except) ? l.quantity : 0));
+
   /// Agrega una unidad. Devuelve el aviso si no se puede (sin stock o ya están todas).
-  String? add(Product product, [ProductVariant? variant]) {
+  String? add(Product product, [ProductVariant? variant]) => _add(product, variant, null);
+
+  /// Agrega un paquete completo (0.18.37). Si el paquete no tiene precio propio, van sus
+  /// unidades sueltas, al precio de la unidad.
+  String? addPack(Product product) => _add(product, null, product.sellsPack ? product.packUnits : null, units: product.hasPack ? product.packUnits! : 1);
+
+  String? _add(Product product, ProductVariant? variant, int? packUnits, {int units = 1}) {
     final available = variant?.stock ?? product.stock;
-    final i = lines.indexWhere((l) => l.product.id == product.id && l.variant?.id == variant?.id);
     final name = variant == null ? product.name : '${product.name} (${variant.label})';
+    if (product.isSupply) return '$name es un insumo: no se vende';
     if (available <= 0) return '$name no tiene stock';
+    final step = packUnits ?? units;
+    if (unitsOf(product, variant) + step > available) {
+      return step == 1 ? 'Solo hay $available de $name' : 'No alcanza para otro paquete de $name: hay $available';
+    }
+    final i = lines.indexWhere((l) => l.product.id == product.id && l.variant?.id == variant?.id && l.packUnits == packUnits);
     if (i >= 0) {
-      if (lines[i].quantity >= available) return 'Solo hay $available de $name';
-      lines[i].quantity++;
+      lines[i].quantity += step;
     } else {
-      lines.add(CartItem(product: product, variant: variant));
+      lines.add(CartItem(product: product, variant: variant, packUnits: packUnits, quantity: step));
     }
     _fitDiscount();
     notifyListeners();
     return null;
   }
 
-  /// Cambia la cantidad de una línea (0 la quita). Devuelve el aviso si no hay tantas.
+  /// Cambia la cantidad de una línea, en unidades (0 la quita). Devuelve el aviso si no
+  /// hay tantas, contando lo que va en otra línea del mismo producto (0.18.37).
   String? setQuantity(int index, int quantity) {
     if (index < 0 || index >= lines.length) return null;
     final line = lines[index];
     if (quantity <= 0) {
       lines.removeAt(index);
-    } else if (quantity > line.availableStock) {
+    } else if (quantity + unitsOf(line.product, line.variant, line) > line.availableStock) {
       return 'Solo hay ${line.availableStock} de ${line.displayName}';
     } else {
       line.quantity = quantity;
@@ -291,6 +315,7 @@ class SellCart extends ChangeNotifier {
                 'product_id': l.product.id,
                 'variant_id': l.variant?.id,
                 'quantity': l.quantity,
+                if (l.isPack) 'pack_units': l.packUnits,
                 'unit_price': l.fixedPrice,
                 'auto': l.autoPrice,
                 'discount_percent': l.discountPercent,
@@ -329,12 +354,17 @@ class SellCart extends ChangeNotifier {
               variant = (await repo.getVariantsForProduct(product.id)).where((v) => v.id == variantId).firstOrNull;
               if (variant == null) continue;
             }
+            if (product.isSupply) continue;
+            // Si el paquete cambió mientras esperaba, quedan sus unidades sueltas
+            final pack = (l['pack_units'] as num?)?.toInt();
+            final samePack = pack != null && product.sellsPack && product.packUnits == pack;
             saved.add(CartItem(
               product: product,
               variant: variant,
+              packUnits: samePack ? pack : null,
               quantity: (l['quantity'] as num).toInt(),
               customUnitPrice: (l['unit_price'] as num?)?.toDouble(),
-              autoPrice: l['auto'] as bool?,
+              autoPrice: pack != null && !samePack ? true : l['auto'] as bool?,
               discountPercent: (l['discount_percent'] as num?)?.toDouble(),
             )
               ..lineDiscount = (l['line_discount'] as num?)?.toDouble() ?? 0

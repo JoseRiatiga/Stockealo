@@ -9,6 +9,7 @@ import '../database/app_database.dart';
 import '../../features/products/models/product_variant.dart';
 import '../../features/store/data/store_order_claims.dart';
 import 'error_reporter.dart';
+import 'late_columns.dart';
 import 'cloud_pages.dart';
 import 'maintenance_service.dart';
 import 'sync_queue.dart';
@@ -314,7 +315,18 @@ class SupabaseService {
         final toSend = formattedBusinesses
             .where((b) => (pushLocal && inCloud.contains(b['id'])) || (!inCloud.contains(b['id']) && ownedIds.contains(b['id'])))
             .toList();
-        if (toSend.isNotEmpty) await _upsertGrouped(client!, 'businesses', toSend);
+        if (toSend.isNotEmpty) {
+          try {
+            await _upsertGrouped(client!, 'businesses', toSend);
+          } catch (e) {
+            // La nube sin el interruptor de avisos (0.18.37): se sube el resto
+            if (!LateColumns.missing(e, LateColumns.business)) rethrow;
+            await _upsertGrouped(client!, 'businesses', [
+              for (final b in toSend) {...b}..removeWhere((k, _) => LateColumns.business.contains(k)),
+            ]);
+            await LateColumns.add('businesses', [for (final b in toSend) b['id'] as String]);
+          }
+        }
       }
 
       // 1.1 Sincronizar Categories
@@ -422,16 +434,27 @@ class SupabaseService {
             'has_variants': (p['has_variants'] as int? ?? 0) == 1,
             'description': p['description'],
             'created_at': p['created_at'],
+            ...LateColumns.productToCloud(p),
           });
         }
 
         // Solo crea los que faltan: el stock de los existentes cambia por diferencia
         // (ventas) y pisarlo con el de este teléfono borraría ventas de otros
-        await client!.from('products').upsert(
-          formattedProducts,
-          onConflict: 'id',
-          ignoreDuplicates: true,
-        );
+        Future<void> create(List<Map<String, dynamic>> rows) =>
+            client!.from('products').upsert(rows, onConflict: 'id', ignoreDuplicates: true);
+        try {
+          await create(formattedProducts);
+        } catch (e) {
+          // La nube sin las columnas de paquetes e insumos (0.18.37): se sube el resto
+          if (!LateColumns.missing(e, LateColumns.product)) rethrow;
+          await create([
+            for (final p in formattedProducts) {...p}..removeWhere((k, _) => LateColumns.product.contains(k)),
+          ]);
+          await LateColumns.add('products', [
+            for (final p in formattedProducts)
+              if (p['pack_units'] != null || p['is_supply'] == true) p['id'] as String,
+          ]);
+        }
 
         // Los productos que ya estaban en la nube no se tocan arriba: se les marca aquí
         // que tienen variantes (antes la nube no guardaba ese dato)
@@ -512,7 +535,16 @@ class SupabaseService {
         try {
           // 0.18.8: solo las ventas que faltan; una entrega, anulación o cambio de pago
           // hecho en otro equipo no vuelve atrás con la copia de este
-          await _upsertGrouped(client!, 'sales', formattedSales, ignoreDuplicates: onlyMissing);
+          try {
+            await _upsertGrouped(client!, 'sales', formattedSales, ignoreDuplicates: onlyMissing);
+          } catch (e) {
+            // La nube sin la columna del paquete (0.18.37): se suben sin ella
+            if (!e.toString().contains('pack_units')) rethrow;
+            for (final s in formattedSales) {
+              s.remove('pack_units');
+            }
+            await _upsertGrouped(client!, 'sales', formattedSales, ignoreDuplicates: onlyMissing);
+          }
         } catch (e) {
           if (e.toString().contains('product_name') ||
               e.toString().contains('customer_name') ||
@@ -630,6 +662,8 @@ class SupabaseService {
       // 1. Descargar Empresas
       try {
         final List<dynamic> cloudBusinesses = await CloudPages.all(client!, 'businesses', eq: {'is_deleted': 0});
+        final lateBusinesses = await LateColumns.waiting('businesses');
+        final resend = <String>[];
 
         for (final b in cloudBusinesses) {
           final existing = await db.query('businesses', where: 'id = ?', whereArgs: [b['id']], limit: 1);
@@ -681,6 +715,10 @@ class SupabaseService {
               'services_multi': b['services_multi'] == true ? 1 : 0,
               'ticket_info': b['ticket_info'],
               'cash_close_days': (b['cash_close_days'] as num?)?.toInt() ?? 1,
+              // «Avisos de stock» (0.18.37); si la nube no lo tiene, lo del equipo
+              'stock_alerts': b.containsKey('stock_alerts') && !lateBusinesses.contains(b['id'])
+                  ? (b['stock_alerts'] == false ? 0 : 1)
+                  : (existing.isEmpty ? 1 : existing.first['stock_alerts'] ?? 1),
               'is_deleted': (b['is_deleted'] as int?) ?? 0,
               'deleted_at': b['deleted_at'],
               'created_at': b['created_at'] ?? DateTime.now().toIso8601String(),
@@ -689,7 +727,9 @@ class SupabaseService {
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
           businessesCount++;
+          if (b.containsKey('stock_alerts') && lateBusinesses.contains(b['id'])) resend.add(b['id'] as String);
         }
+        await _resendLate('businesses', resend, upsertBusinessToCloud);
       } catch (e) {
         debugPrint('Error descargando empresas de Supabase: $e');
       }
@@ -883,9 +923,11 @@ class SupabaseService {
         final List<dynamic> cloudProducts = await CloudPages.all(client!, 'products');
         // Lo que la nube no guardaba antes (variantes, descripción) no se pierde al reescribir
         final localExtras = <String, Map<String, Object?>>{
-          for (final r in await db.query('products', columns: ['id', 'stock', 'has_variants', 'description', 'supplier_id', 'compare_price', 'brand', 'tracks_expiry', 'price_tiers', 'stock_alert']))
+          for (final r in await db.query('products', columns: ['id', 'stock', 'has_variants', 'description', 'supplier_id', 'compare_price', 'brand', 'tracks_expiry', 'price_tiers', 'stock_alert', ...LateColumns.product]))
             r['id'] as String: r,
         };
+        final lateProducts = await LateColumns.waiting('products');
+        final resend = <String>[];
         await db.transaction((txn) async {
           for (final p in cloudProducts) {
             if (held.contains('products:${p['id']}')) continue;
@@ -915,6 +957,8 @@ class SupabaseService {
                 'min_stock': (p['min_stock_alert'] as num?)?.toInt() ?? 0,
                 // «Avisar cuando quede poco» (0.18.12); sin la columna, lo del celular
                 'stock_alert': p.containsKey('stock_alert') ? (p['stock_alert'] == false ? 0 : 1) : (local?['stock_alert'] ?? 1),
+                // Paquetes e insumos (0.18.37)
+                ...LateColumns.productToLocal(Map<String, dynamic>.from(p as Map), local, keepLocal: lateProducts.contains(p['id'])),
                 'photo_path': p['image_url'],
                 'is_active': 1,
                 'created_at': p['created_at'] ?? DateTime.now().toIso8601String(),
@@ -924,8 +968,10 @@ class SupabaseService {
               conflictAlgorithm: ConflictAlgorithm.replace,
             );
             productsCount++;
+            if (p.containsKey('pack_units') && lateProducts.contains(p['id'])) resend.add(p['id'] as String);
           }
         });
+        await _resendLate('products', resend, upsertProductToCloud);
       } catch (e) {
         debugPrint('Error descargando productos de Supabase: $e');
       }
@@ -1047,7 +1093,7 @@ class SupabaseService {
             'id', 'variant_id', 'variant_name', 'seller_name', 'invoice_number', 'product_photo_path', 'discount_amount',
             'service_id', 'work_order_id', 'staff_ids', 'voided_at', 'void_reason', 'voided_by', 'payment_split',
             'promotion_id', 'promotion_name', 'promotion_discount', 'delivery_status', 'delivery_note', 'delivered_at',
-            'return_of', 'line_discount', 'transfer_bank', 'transfer_ref', 'payment_method', 'delivery_fee', 'paid_at', 'notes',
+            'return_of', 'line_discount', 'pack_units', 'transfer_bank', 'transfer_ref', 'payment_method', 'delivery_fee', 'paid_at', 'notes',
           ]))
             r['id'] as String: r,
         };
@@ -1142,6 +1188,8 @@ class SupabaseService {
                 'created_at': s['sale_date'] ?? DateTime.now().toIso8601String(),
                 'variant_id': s['variant_id'] ?? local?['variant_id'],
                 'variant_name': s['variant_name'] ?? local?['variant_name'],
+                // Se vendió por paquete (0.18.37)
+                'pack_units': s['pack_units'] ?? local?['pack_units'],
                 'service_id': s['service_id'] ?? local?['service_id'],
                 'work_order_id': s['work_order_id'] ?? local?['work_order_id'],
                 'staff_ids': s['staff_ids'] ?? local?['staff_ids'],
@@ -1622,11 +1670,21 @@ class SupabaseService {
       case 'delete_sale':
         await db.from('sales').delete().eq('id', p['id'] as String);
       case 'upsert_business':
-        Future<List<dynamic>> update({bool stamp = true}) => db
-            .from('businesses')
-            .update({..._businessCloudFields(p), if (stamp && editedAt != null) 'updated_at': editedAt})
-            .eq('id', p['id'] as String)
-            .select('id');
+        Future<List<dynamic>> update({bool stamp = true}) async {
+          final fields = {..._businessCloudFields(p), if (stamp && editedAt != null) 'updated_at': editedAt};
+          Future<List<dynamic>> send() => db.from('businesses').update(fields).eq('id', p['id'] as String).select('id');
+          try {
+            final rows = await send();
+            if (fields.containsKey('stock_alerts')) await LateColumns.done('businesses', [p['id'] as String]);
+            return rows;
+          } catch (e) {
+            // La nube sin el interruptor de avisos (0.18.37): se guarda el resto
+            if (!LateColumns.missing(e, LateColumns.business)) rethrow;
+            LateColumns.business.forEach(fields.remove);
+            await LateColumns.add('businesses', [p['id'] as String]);
+            return send();
+          }
+        }
         if ((await update()).isEmpty) {
           // Es nuevo: se crea con su dueño y luego se completan país, ícono, color...
           await _createBusinessWithOwner(db, p);
@@ -1903,6 +1961,8 @@ class SupabaseService {
         if (b['ticket_info'] != null) 'ticket_info': b['ticket_info'],
         // Caja diaria o semanal (0.18.16)
         'cash_close_days': (b['cash_close_days'] as num?)?.toInt() ?? 1,
+        // «Avisos de stock» en todo el negocio (0.18.37)
+        if (b.containsKey('stock_alerts')) 'stock_alerts': b['stock_alerts'] != 0 && b['stock_alerts'] != false,
         'is_deleted': (b['is_deleted'] as int?) ?? 0,
       };
 
@@ -1931,6 +1991,20 @@ class SupabaseService {
       'p_user_name': owner.isNotEmpty ? owner.first['name'] : null,
     });
   }
+
+  /// Lo que subió sin las columnas de la 0.18.37 vuelve a subir, ya con ellas. Deja de
+  /// estar anotado cuando el envío llega bien, no antes
+  Future<void> _resendLate(String table, List<String> ids, Future<void> Function(Map<String, dynamic>) send) async {
+    if (ids.isEmpty) return;
+    final db = await AppDatabase.instance.database;
+    for (final id in ids) {
+      final rows = await db.query(table, where: 'id = ?', whereArgs: [id], limit: 1);
+      if (rows.isNotEmpty) unawaited(send(Map<String, dynamic>.from(rows.first)));
+    }
+  }
+
+  @visibleForTesting
+  Future<void> sendProductForTest(SupabaseClient db, Map<String, dynamic> p) => _sendProduct(db, p);
 
   Future<void> _sendProduct(SupabaseClient db, Map<String, dynamic> p) async {
     String? imageUrl = p['photo_path'] as String?;
@@ -1986,7 +2060,25 @@ class SupabaseService {
       if (p.containsKey('price_tiers')) 'price_tiers': [for (final t in PriceTier.parse(p['price_tiers'])) t.toJson()],
       // «Avisar cuando quede poco» (0.18.12). Un celular viejo no lo manda y la nube lo conserva
       if (p.containsKey('stock_alert')) 'stock_alert': p['stock_alert'] != 0 && p['stock_alert'] != false,
+      ...LateColumns.productToCloud(p),
     };
+    // La nube sin las columnas de la 0.18.37: se quitan SOLO esas y el resto viaja completo
+    if (LateColumns.product.any(row.containsKey)) {
+      try {
+        await _updateOrInsert(db, 'products', row, keepColumns: ['current_stock', 'created_at']);
+        await LateColumns.done('products', [p['id'] as String]);
+        return;
+      } catch (e) {
+        if (!LateColumns.missing(e, LateColumns.product)) {
+          // Otro error: lo resuelve (o lo informa) el intento de abajo, como antes
+        } else {
+          if (row['pack_units'] != null || row['is_supply'] == true) {
+            await LateColumns.add('products', [p['id'] as String]);
+          }
+          LateColumns.product.forEach(row.remove);
+        }
+      }
+    }
     try {
       await _updateOrInsert(db, 'products', row, keepColumns: ['current_stock', 'created_at']);
     } catch (e) {
@@ -2002,6 +2094,7 @@ class SupabaseService {
       row.remove('tracks_expiry');
       row.remove('price_tiers');
       row.remove('stock_alert');
+      LateColumns.product.forEach(row.remove);
       await _updateOrInsert(db, 'products', row, keepColumns: ['current_stock', 'created_at']);
     }
   }
@@ -2010,6 +2103,8 @@ class SupabaseService {
   static Map<String, dynamic> _saleVariantFields(Map<String, dynamic> s) => {
         if ((s['variant_id'] as String?)?.isNotEmpty == true) 'variant_id': s['variant_id'],
         if ((s['variant_name'] as String?)?.isNotEmpty == true) 'variant_name': s['variant_name'],
+        // Por paquete (0.18.37)
+        if (((s['pack_units'] as num?) ?? 0) > 0) 'pack_units': s['pack_units'],
         // Línea de servicio (lavado, corte...): solo la mandan los negocios de servicios
         if ((s['service_id'] as String?)?.isNotEmpty == true) 'service_id': s['service_id'],
         if ((s['work_order_id'] as String?)?.isNotEmpty == true) 'work_order_id': s['work_order_id'],
@@ -2037,7 +2132,7 @@ class SupabaseService {
       };
 
   /// Columnas de la venta que la nube puede no tener todavía (0.18.11, 0.18.12 y 0.18.27)
-  static const _saleNewColumns = ['line_discount', 'transfer_bank', 'transfer_ref', 'notes'];
+  static const _saleNewColumns = ['line_discount', 'transfer_bank', 'transfer_ref', 'notes', 'pack_units'];
 
   /// Las únicas notas de la venta que suben, porque las usan los demás equipos: «Pedido
   /// T-0008 de la tienda» (saber si un pedido se vendió dos veces, 0.18.27) y «Cambio de la
@@ -2106,6 +2201,7 @@ class SupabaseService {
         final msg = e.toString();
         if (msg.contains('line_discount')) payload.remove('line_discount');
         if (msg.contains('notes')) payload.remove('notes');
+        if (msg.contains('pack_units')) payload.remove('pack_units');
         if (msg.contains('transfer_')) {
           payload.remove('transfer_bank');
           payload.remove('transfer_ref');
@@ -2146,6 +2242,7 @@ class SupabaseService {
         payload.remove('work_order_id');
         payload.remove('staff_ids');
         payload.remove('line_discount');
+        payload.remove('pack_units');
         payload.remove('transfer_bank');
         payload.remove('transfer_ref');
         payload.remove('notes');

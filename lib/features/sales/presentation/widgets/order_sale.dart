@@ -12,6 +12,7 @@ import '../../../auth/data/auth_repository.dart';
 import '../../../business/presentation/active_business_scope.dart';
 import '../../../cash/presentation/widgets/open_cash.dart';
 import '../../../products/data/product_repository.dart';
+import '../../../products/models/pack.dart';
 import '../../../products/models/product_variant.dart';
 import '../../../store/data/store_orders_repository.dart';
 import '../../data/sales_repository.dart';
@@ -135,7 +136,10 @@ abstract final class OrderSale {
       );
 
   /// «2 × Camiseta, talla M, Negro»
-  static String itemText(QuotationItem i) => '${i.quantity} × ${itemName(i)}';
+  static String itemText(QuotationItem i) {
+    final l = i.asSold(itemName(i));
+    return '${l.count} × ${l.name}';
+  }
 
   /// El producto con su talla y color una sola vez: los pedidos de la tienda ya la traen en el nombre
   static String itemName(QuotationItem i) {
@@ -146,6 +150,7 @@ abstract final class OrderSale {
   /// Los productos como están hoy en el catálogo, con el precio del pedido
   static Future<List<CartItem>> _items(Quotation q) async {
     final out = <CartItem>[];
+    final asked = <String, int>{};
     for (final i in q.items) {
       final product = await ProductRepository.instance.getProductById(i.productId, q.businessId);
       if (product == null) throw Exception('El producto «${i.productName}» ya no existe en el catálogo.');
@@ -153,11 +158,21 @@ abstract final class OrderSale {
       if (i.variantId != null && product.hasVariants) {
         variant = product.variants.where((v) => v.id == i.variantId).firstOrNull;
       }
+      if (product.isSupply) throw Exception('«${i.productName}» ahora es un insumo: no se vende.');
       final available = variant?.stock ?? product.stock;
-      if (available < i.quantity) {
-        throw Exception('No alcanza el stock de «${i.productName}»: quedan $available y el pedido lleva ${i.quantity}.');
+      // Sueltas y paquetes del mismo producto salen del mismo stock (0.18.37)
+      final key = '${product.id}|${variant?.id ?? ''}';
+      final wanted = asked[key] = (asked[key] ?? 0) + i.quantity;
+      if (available < wanted) {
+        throw Exception('No alcanza el stock de «${i.productName}»: quedan $available y el pedido lleva $wanted.');
       }
-      out.add(CartItem(product: product, variant: variant, quantity: i.quantity, customUnitPrice: i.unitPrice));
+      out.add(CartItem(
+        product: product,
+        variant: variant,
+        quantity: i.quantity,
+        customUnitPrice: i.unitPrice,
+        packUnits: Pack.valid(i.packUnits) && i.quantity % i.packUnits! == 0 ? i.packUnits : null,
+      ));
     }
     return out;
   }
@@ -185,13 +200,8 @@ abstract final class OrderSale {
         date: q.createdAt,
         validUntil: until,
         lines: [
-          for (final i in q.items)
-            SaleDocumentLine(
-              quantity: i.quantity,
-              name: itemName(i),
-              unitPrice: i.unitPrice,
-              total: i.subtotal,
-            ),
+          for (final (l, total) in [for (final i in q.items) (i.asSold(itemName(i)), i.subtotal)])
+            SaleDocumentLine(quantity: l.count, name: l.name, unitPrice: l.unitPrice, total: total),
         ],
         before: DeliveryRows.where(address: q.isShipping ? q.deliveryAddress ?? '' : null, pickup: q.deliveryMethod == Quotation.pickup),
         after: q.isShipping ? DeliveryRows.fee(q.deliveryFee, q.totalAmount) : const [],

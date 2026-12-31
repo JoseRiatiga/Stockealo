@@ -10,6 +10,7 @@ import '../../../core/utils/share_pdf.dart';
 import '../../business/models/business.dart';
 import '../../reports/data/catalog_pdf_service.dart';
 import '../models/customer.dart';
+import '../../products/models/pack.dart';
 import '../../sales/models/payment_method.dart';
 import '../../../core/utils/business_clock.dart';
 
@@ -88,8 +89,10 @@ class AccountStatement {
   static double _round(double v) => (v * 100).roundToDouble() / 100;
 
   static String _saleDescription(Map<String, dynamic> s) {
-    final name = (s['product_name'] as String? ?? '').trim();
-    final qty = (s['quantity'] as num?)?.toInt() ?? 1;
+    final sold = (s['product_name'] as String? ?? '').trim();
+    final line = Pack.line(
+        quantity: (s['quantity'] as num?)?.toInt() ?? 1, name: sold, unitPrice: 0, packUnits: (s['pack_units'] as num?)?.toInt());
+    final qty = line.count, name = sold.isEmpty ? '' : line.name;
     final invoice = (s['invoice_number'] as String? ?? '').trim();
     final base = name.isEmpty ? 'Compra fiada' : (qty > 1 ? '$name ×$qty' : name);
     return invoice.isEmpty ? base : '$base · $invoice';

@@ -634,7 +634,11 @@ class _VariantEditorState extends State<VariantEditor> {
               controller: input,
               autofocus: true,
               textCapitalization: TextCapitalization.sentences,
-              decoration: InputDecoration(labelText: ctrl.secondName, hintText: 'Ej.: Mango, Uva, Menta'),
+              decoration: InputDecoration(labelText: ctrl.secondName, hintText: switch (ctrl.secondName) {
+                'Tono' => 'Ej.: Natural, Rubio, Negro',
+                'Aroma' => 'Ej.: Limón, Lavanda, Coco',
+                _ => 'Ej.: Mango, Uva, Menta',
+              }),
               onSubmitted: (_) => Navigator.pop(ctx, true),
             ),
             if (ctrl.sizes.length > 1)
@@ -739,7 +743,7 @@ class _VariantEditorState extends State<VariantEditor> {
             textInputAction: TextInputAction.done,
             decoration: InputDecoration(
               labelText: 'Agregar ${label.toLowerCase()}',
-              hintText: 'Ej. M  ·  varias separadas por coma: S, M, L',
+              hintText: label == 'Talla' ? 'Ej. M  ·  varias separadas por coma: S, M, L' : 'Varias separadas por coma',
               isDense: true,
               suffixIcon: IconButton(
                 tooltip: 'Agregar',

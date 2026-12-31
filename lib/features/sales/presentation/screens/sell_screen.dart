@@ -37,6 +37,7 @@ import '../widgets/price_editor.dart';
 import '../../models/cart_item.dart';
 import '../../../pro/data/pro_service.dart';
 import '../widgets/quotations_list_modal.dart';
+import '../widgets/pack_picker.dart';
 import '../widgets/variant_picker.dart';
 import '../../../../core/codes/code_reader.dart';
 import '../../data/promotions_repository.dart';
@@ -63,7 +64,10 @@ class SellScreen extends StatefulWidget {
 
   /// Agrega un producto a la cuenta de Vender y lleva allá (desde el detalle de
   /// un producto o el buscador). Pregunta la talla o el color si hace falta.
-  static Future<void> sell(BuildContext context, Product product, {ProductVariant? variant}) async {
+  ///
+  /// [pack]: true = un paquete completo, false = una unidad; null pregunta si el producto
+  /// se vende de las dos formas (0.18.37).
+  static Future<void> sell(BuildContext context, Product product, {ProductVariant? variant, bool? pack}) async {
     // Todas las entradas al carrito pasan por aquí (escáner, búsqueda, accesos): con
     // «Todas las sedes» no se arma el carrito con precios y stock de otra sede (0.18.14)
     if (BranchRepository.instance.viewAll.value && !SellCart.instance.practice) {
@@ -75,7 +79,14 @@ class SellScreen extends StatefulWidget {
       v = await VariantPicker.pick(context, product);
       if (v == null) return;
     }
-    final problem = SellCart.instance.add(product, v);
+    var asPack = pack ?? false;
+    if (product.sellsPack && pack == null) {
+      if (!context.mounted) return;
+      final picked = await PackPicker.pick(context, product, inCart: SellCart.instance.unitsOf(product));
+      if (picked == null) return;
+      asPack = picked;
+    }
+    final problem = asPack ? SellCart.instance.addPack(product) : SellCart.instance.add(product, v);
     if (context.mounted && problem != null) AppToast.showWarning(context, problem);
   }
 
@@ -305,7 +316,7 @@ class _SellScreenState extends State<SellScreen> {
     _cart.setPromotions(await PromotionsRepository.instance.live(widget.business.id));
     if (!mounted) return;
     setState(() {
-      _products = products.where((p) => p.isActive && !(p.stock <= 0 && hidden.contains(p.id))).toList();
+      _products = products.sellable.where((p) => p.isActive && !(p.stock <= 0 && hidden.contains(p.id))).toList();
       _customers = [for (final c in customers) c.name];
       _categoryIcons = {for (final c in categories) c.name.trim().toLowerCase(): c.icon};
       _cashClosed = closed;
@@ -348,8 +359,8 @@ class _SellScreenState extends State<SellScreen> {
       });
   }
 
-  Future<void> _add(Product p, [ProductVariant? v]) async {
-    await SellScreen.sell(context, p, variant: v);
+  Future<void> _add(Product p, [ProductVariant? v, bool? pack]) async {
+    await SellScreen.sell(context, p, variant: v, pack: pack);
   }
 
   /// Enter en el buscador: el lector de código escribe el código y da Enter.
@@ -361,7 +372,8 @@ class _SellScreenState extends State<SellScreen> {
     if (!mounted) return;
     if (product != null) {
       final variant = product.variants.where((v) => v.skuOrBarcode == code).firstOrNull;
-      await _add(product, variant);
+      // El código del paquete agrega el paquete completo; el del producto, una unidad (0.18.37)
+      await _add(product, variant, product.hasPack && product.packCode == code);
       _search.clear();
       setState(() {});
       _searchFocus.requestFocus();
@@ -724,9 +736,9 @@ class _SellScreenState extends State<SellScreen> {
                   : wide
                       ? GridView.builder(
                           padding: EdgeInsets.fromLTRB(side, 0, side, AppSpace.xl),
-                          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                          gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                             maxCrossAxisExtent: 200,
-                            mainAxisExtent: 186,
+                            mainAxisExtent: products.any((p) => p.sellsPack) ? 206 : 186,
                             crossAxisSpacing: AppSpace.md,
                             mainAxisSpacing: AppSpace.md,
                           ),
@@ -1094,6 +1106,7 @@ class _SellScreenState extends State<SellScreen> {
     }
 
     final manual = l.manualPrice;
+    final each = l.isPack ? 'el paquete' : 'c/u';
     final editing = identical(_editing.value, l);
     final caption = AppText.caption(context);
     return Container(
@@ -1109,16 +1122,17 @@ class _SellScreenState extends State<SellScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(l.displayName, maxLines: 2, overflow: TextOverflow.ellipsis, style: AppText.body(context, weight: FontWeight.w600)),
+                    if (l.isPack) Text(l.packLabel, style: AppText.caption(context, weight: FontWeight.w700, color: c.inkMuted)),
                     // «Precio en esta venta» (0.18.11): el de siempre tachado y el nuevo
                     if (manual != null && manual < l.unitPrice)
                       Text.rich(TextSpan(children: [
                         TextSpan(
-                            text: CurrencyFormatter.format(l.unitPrice),
+                            text: CurrencyFormatter.format(l.stepPrice),
                             style: caption.copyWith(decoration: TextDecoration.lineThrough, color: c.inkFaint)),
-                        TextSpan(text: '  ${CurrencyFormatter.format(manual)} c/u', style: caption),
+                        TextSpan(text: '  ${CurrencyFormatter.format(l.perStep(manual))} $each', style: caption),
                       ]))
                     else
-                      Text('${CurrencyFormatter.format(l.unitPrice)} c/u', style: caption),
+                      Text('${CurrencyFormatter.format(l.stepPrice)} $each', style: caption),
                     // Se toca para poner otro precio o un descuento; ya puesto, dice «Cambiar»
                     InkWell(
                       onTap: () => _openPrice(l),
@@ -1163,10 +1177,10 @@ class _SellScreenState extends State<SellScreen> {
               ),
               const SizedBox(width: AppSpace.sm),
               QtyStepper(
-                value: l.quantity,
-                removeDeletes: l.quantity == 1,
-                onRemove: () => set(l.quantity - 1),
-                onAdd: () => set(l.quantity + 1),
+                value: l.quantity ~/ l.step,
+                removeDeletes: l.quantity <= l.step,
+                onRemove: () => set(l.quantity - l.step),
+                onAdd: () => set(l.quantity + l.step),
               ),
               const SizedBox(width: AppSpace.sm),
               SizedBox(
@@ -1179,12 +1193,12 @@ class _SellScreenState extends State<SellScreen> {
           if (editing)
             PriceEditor(
               key: ObjectKey(l),
-              priceLabel: 'Nuevo precio',
+              priceLabel: l.isPack ? 'Nuevo precio del paquete' : 'Nuevo precio',
               base: (l.subtotal - l.promoDiscount).clamp(0, double.infinity).toDouble(),
-              quantity: l.quantity,
+              quantity: l.quantity ~/ l.step,
               allowPrice: Permissions.can(widget.role, Perm.changePrice),
               maxSafe: l.unitCost > 0 ? (l.subtotal - l.promoDiscount - l.totalCost).clamp(0, double.infinity).toDouble() : null,
-              currentPrice: manual,
+              currentPrice: manual == null ? null : l.perStep(manual),
               currentDiscount: manual == null ? l.lineDiscount : 0,
               onCancel: _closePrice,
               onApply: (edit) => _applyLine(l, edit),
@@ -1210,7 +1224,7 @@ class _SellScreenState extends State<SellScreen> {
     if (i < 0) return _closePrice();
     switch (edit) {
       case PriceSet(:final value):
-        _cart.setLinePrice(i, value);
+        _cart.setLinePrice(i, value / l.step);
       case DiscountSet(:final amount):
         _cart.setLineDiscount(i, amount);
       case PriceCleared():
@@ -1582,6 +1596,13 @@ StatusPill _stockPill(Product p) {
   return StatusPill('${p.stock} u.', tone: AppTone.neutral, compact: true);
 }
 
+/// «Paquete de 10 · $22.000», debajo del precio de la unidad (0.18.37)
+Widget _packLine(BuildContext context, Product p) => Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Text('Paquete de ${p.packUnits} · ${CurrencyFormatter.format(p.packPrice!)}',
+          maxLines: 1, overflow: TextOverflow.ellipsis, style: AppText.caption(context, weight: FontWeight.w600)),
+    );
+
 /// Foto del producto, o sus iniciales sobre un color suave
 class _ProductPicture extends StatelessWidget {
   final Product product;
@@ -1663,6 +1684,7 @@ class _ProductTile extends StatelessWidget {
                       _stockPill(product),
                     ],
                   ),
+                  if (product.sellsPack) _packLine(context, product),
                 ],
               ),
             ),
@@ -1723,6 +1745,7 @@ class _ProductRow extends StatelessWidget {
                             _stockPill(product),
                           ],
                         ),
+                        if (product.sellsPack) _packLine(context, product),
                       ],
                     ),
                   ),

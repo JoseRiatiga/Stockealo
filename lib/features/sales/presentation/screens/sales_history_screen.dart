@@ -253,7 +253,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
     final ok = await AppSheet.show<bool>(
       context: context,
       title: 'Devolver',
-      subtitle: '${sale.listName} · se vendieron ${sale.quantity}${left < sale.quantity ? ', quedan $left por devolver' : ''}',
+      subtitle: '${sale.listName} · se vendieron ${sale.quantity}${sale.isPack ? ' (paquete de ${sale.packUnits})' : ''}${left < sale.quantity ? ', quedan $left por devolver' : ''}',
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final amount = sale.totalAmount / sale.quantity * qty;

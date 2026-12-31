@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../products/models/product.dart';
 import '../../../../core/utils/app_clipboard.dart';
 import '../../../business/models/ticket_info.dart';
 import '../../../dashboard/presentation/widgets/stocky_floating_button.dart';
@@ -1105,7 +1106,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
   }
 
   Future<void> _pickFeatured() async {
-    final products = (await ProductRepository.instance.getAllProducts(widget.business.id)).where((p) => p.stock > 0).toList()
+    final products = (await ProductRepository.instance.getAllProducts(widget.business.id)).sellable.where((p) => p.stock > 0).toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     if (!mounted) return;
     final picked = [..._look.featured];
@@ -1329,7 +1330,7 @@ class _OnlineStoreScreenState extends State<OnlineStoreScreen> {
   }
 
   Future<PublicStore> _localStore(String slug) async {
-    final products = await ProductRepository.instance.getAllProducts(widget.business.id);
+    final products = (await ProductRepository.instance.getAllProducts(widget.business.id)).sellable.toList();
     final categories = await ProductRepository.instance.getCategories(widget.business.id);
     return PublicStore(
       address: _address,

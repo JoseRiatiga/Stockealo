@@ -6,6 +6,7 @@ import '../../../business/data/branch_repository.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../business/presentation/active_business_scope.dart';
+import '../../../products/models/pack.dart';
 import '../../../services/presentation/widgets/service_receipt.dart';
 import '../../data/sales_repository.dart';
 import '../../models/payment_method.dart';
@@ -179,7 +180,8 @@ class DigitalTicketModal {
     // Cada línea con su precio, antes del ajuste a toda la venta; el ajuste va en su
     // propio renglón y las líneas suman el subtotal (prueba del 30 nov). Al ver de
     // nuevo un recibo el ajuste no llega aparte: se saca de la diferencia.
-    double gross(Sale s) => s.quantity * s.chargedUnitPrice - s.promotionDiscount;
+    // Por paquete, a centavos: 3 × (10.000 / 3) son 10.000 exactos (0.18.37)
+    double gross(Sale s) => Pack.money(s.quantity * s.chargedUnitPrice - s.promotionDiscount);
     final total = items.fold(0.0, (sum, s) => sum + s.totalAmount);
     final grossTotal = items.fold(0.0, (sum, s) => sum + gross(s));
     var adjust = discount;
@@ -202,14 +204,14 @@ class DigitalTicketModal {
       lines: [
         for (final s in items)
           SaleDocumentLine(
-            quantity: s.quantity,
+            quantity: s.asSold('').count,
             // Con promoción (0.13.4): «Camiseta · Promo Fin de mes −$5.000»
             name: s.promotionName == null || s.promotionDiscount <= 0
-                ? s.productName
+                ? s.asSold(s.productName).name
                 : '${s.productName} · Promo ${s.promotionName} −${CurrencyFormatter.format(s.promotionDiscount)}',
             // Precio cambiado en la venta (0.18.11): el de lista sale tachado
-            unitPrice: s.lineDiscount > 0 ? s.chargedUnitPrice : s.unitPrice,
-            listPrice: s.lineDiscount > 0 ? s.unitPrice : null,
+            unitPrice: s.asSold('', s.lineDiscount > 0 ? s.chargedUnitPrice : s.unitPrice).unitPrice,
+            listPrice: s.lineDiscount > 0 ? s.asSold('').unitPrice : null,
             total: useGross ? gross(s) : s.totalAmount,
           ),
       ],

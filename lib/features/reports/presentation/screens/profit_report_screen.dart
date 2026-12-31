@@ -170,6 +170,9 @@ class _ProfitReportScreenState extends State<ProfitReportScreen> {
               _divider(),
               _line('Ganancia bruta', _money(r.grossProfit), strong: true),
               if (r.shrinkageLoss > 0) _line('Mermas', '− ${_money(r.shrinkageLoss)}', color: c.danger),
+              if (r.suppliesCost > 0)
+                _line('Insumos usados', '− ${_money(r.suppliesCost)}',
+                    hint: '${r.suppliesUnits} ${r.suppliesUnits == 1 ? 'unidad abierta' : 'unidades abiertas'} en este equipo', color: c.danger),
               if (r.cashExpenses > 0) _line('Gastos de caja', '− ${_money(r.cashExpenses)}', color: c.danger),
               _divider(),
               _line('Ganancia neta', _money(r.netProfit), strong: true, color: r.netProfit < 0 ? c.danger : c.success),
@@ -254,7 +257,8 @@ class _ProfitReportScreenState extends State<ProfitReportScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
           child: Text(
-            'Resta los gastos que registras en Caja. Arriendo, servicios o sueldos cuentan solo si los sacas de la caja como gasto. Las mermas se calculan con el costo actual de cada producto.',
+            'Resta los gastos que registras en Caja. Arriendo, servicios o sueldos cuentan solo si los sacas de la caja como gasto. Las mermas y los insumos usados se calculan con el costo actual de cada producto. '
+            'Si un insumo ya está en tu inventario, no anotes su compra también como gasto de caja: se restaría dos veces.',
             style: TextStyle(fontSize: AppText.sizeCaption, height: 1.4, color: c.inkFaint),
           ),
         ),

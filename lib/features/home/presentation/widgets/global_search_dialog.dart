@@ -364,7 +364,7 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
                   runSpacing: AppSpace.xs,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text(CurrencyFormatter.format(product.salePrice), style: AppText.amount(context, size: 14)),
+                    Text(product.isSupply ? 'Insumo' : CurrencyFormatter.format(product.salePrice), style: AppText.amount(context, size: 14)),
                     StockStatusBadge(product: product),
                   ],
                 ),
@@ -380,8 +380,9 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
             ),
             child: const Text('Ver'),
           ),
-          const SizedBox(width: AppSpace.xs),
-          FilledButton(
+          // Un insumo se busca, pero no se vende (0.18.37)
+          if (!product.isSupply) const SizedBox(width: AppSpace.xs),
+          if (!product.isSupply) FilledButton(
             onPressed: () => _sellProduct(product),
             style: FilledButton.styleFrom(
               visualDensity: VisualDensity.compact,

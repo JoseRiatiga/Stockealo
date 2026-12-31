@@ -1,3 +1,4 @@
+import '../../products/models/pack.dart';
 import 'dart:convert';
 
 import '../../../core/utils/business_clock.dart';
@@ -15,6 +16,10 @@ class PurchaseItem {
   final String? lotCode;
   final DateTime? expiresOn;
 
+  /// Llegó en paquetes de tantas unidades (0.18.37). [quantity] y [unitCost] siguen
+  /// siendo por unidad; esto es solo para decirlo como llegó.
+  final int? packUnits;
+
   const PurchaseItem({
     required this.productId,
     required this.productName,
@@ -24,9 +29,17 @@ class PurchaseItem {
     required this.unitCost,
     this.lotCode,
     this.expiresOn,
+    this.packUnits,
   });
 
-  double get subtotal => unitCost * quantity;
+  /// En paquetes se redondea a centavos: 3 × (10.000 / 3) son 10.000 exactos
+  double get subtotal => packUnits == null ? unitCost * quantity : Pack.money(unitCost * quantity);
+
+  /// «2 × Vasos · paquete de 10» o «20 × Vasos»
+  String get arrivedText {
+    final l = Pack.line(quantity: quantity, name: label, unitPrice: unitCost, packUnits: packUnits);
+    return '${l.count} × ${l.name}';
+  }
 
   String get label => (variantName ?? '').isEmpty ? productName : '$productName ($variantName)';
 
@@ -37,6 +50,7 @@ class PurchaseItem {
         if (variantName != null) 'variant_name': variantName,
         'quantity': quantity,
         'unit_cost': unitCost,
+        if (packUnits != null) 'pack_units': packUnits,
         if (lotCode != null) 'lot_code': lotCode,
         if (expiresOn != null)
           'expires_on': '${expiresOn!.year.toString().padLeft(4, '0')}-${expiresOn!.month.toString().padLeft(2, '0')}-${expiresOn!.day.toString().padLeft(2, '0')}',
@@ -49,6 +63,7 @@ class PurchaseItem {
         variantName: j['variant_name'] as String?,
         quantity: (j['quantity'] as num?)?.toInt() ?? 0,
         unitCost: (j['unit_cost'] as num?)?.toDouble() ?? 0,
+        packUnits: (j['pack_units'] as num?)?.toInt(),
         lotCode: j['lot_code'] as String?,
         expiresOn: DateTime.tryParse('${j['expires_on'] ?? ''}'),
       );

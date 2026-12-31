@@ -170,7 +170,7 @@ class _CatalogGeneratorModalState extends State<CatalogGeneratorModal> {
         whereArgs: [widget.business.id],
         orderBy: 'category ASC, name ASC',
       );
-      final products = maps.map((m) => Product.fromMap(m)).toList();
+      final products = maps.map((m) => Product.fromMap(m)).sellable.toList();
       final catSet = <String>{'Todas'};
       for (final p in products) {
         if (p.category.trim().isNotEmpty) catSet.add(p.category.trim());

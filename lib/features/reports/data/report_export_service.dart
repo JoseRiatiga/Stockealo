@@ -560,6 +560,7 @@ class ReportExportService {
         'ENTRADA_COMPRA' => 'Entrada',
         'SALIDA_VENTA' || 'VENTA' => 'Venta',
         'AJUSTE' => 'Ajuste',
+        'INSUMO' => 'Insumo usado',
         'DEVOLUCION' => 'Devolución',
         _ => t ?? '',
       };
@@ -603,6 +604,29 @@ class ReportExportService {
       DoubleCellValue(cost),
       DoubleCellValue(total - cost),
       DoubleCellValue(total > 0 ? double.parse(((total - cost) / total * 100).toStringAsFixed(1)) : 0),
+    ]);
+    // Insumos abiertos (0.18.37): un gasto aparte, nunca una ganancia
+    final opened = await db.rawQuery('''
+      SELECT m.date, m.quantity, m.quantity * COALESCE(m.unit_cost, pr.purchase_price, 0) AS cost
+      FROM stock_movements m LEFT JOIN products pr ON pr.id = m.product_id
+      WHERE m.business_id = ? AND m.type = 'INSUMO'
+    ''', [b.id]);
+    var used = 0;
+    var usedCost = 0.0;
+    for (final m in opened) {
+      final date = BusinessClock.parseWall(m['date']);
+      if (p.from != null && (date == null || !p.contains(date))) continue;
+      used += (m['quantity'] as num?)?.toInt() ?? 0;
+      usedCost += (m['cost'] as num?)?.toDouble() ?? 0;
+    }
+    if (used == 0) return;
+    sheet.appendRow([
+      TextCellValue('Insumos usados (en este equipo)'),
+      IntCellValue(used),
+      const DoubleCellValue(0),
+      DoubleCellValue(usedCost),
+      DoubleCellValue(-usedCost),
+      TextCellValue(''),
     ]);
   }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../models/product.dart';
 import '../../../../core/utils/business_clock.dart';
 import '../../../../core/database/app_database.dart';
 import '../../../../core/design/app_dialog.dart';
@@ -36,7 +37,7 @@ abstract final class IdleProducts {
       SELECT p.id, p.name, p.stock, p.purchase_price AS cost, p.created_at,
              (SELECT MAX(s.date) FROM sales_here s WHERE s.product_id = p.id) AS last_sale
       FROM products p
-      WHERE p.business_id = ? AND COALESCE(p.is_active, 1) = 1 AND p.stock > 0 AND p.created_at < ?
+      WHERE p.business_id = ? AND COALESCE(p.is_active, 1) = 1 AND ${Product.sellableSql('p')} AND p.stock > 0 AND p.created_at < ?
         AND NOT EXISTS (SELECT 1 FROM sales_here s WHERE s.product_id = p.id AND s.date >= ? AND s.quantity > 0)
     ''', [businessId, since, since]);
     final list = [

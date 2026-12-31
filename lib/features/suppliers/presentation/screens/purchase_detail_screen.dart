@@ -346,7 +346,7 @@ class _PurchaseDetailScreenState extends State<PurchaseDetailScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 3),
                         child: Row(
                           children: [
-                            Expanded(child: Text('${i.quantity} × ${i.label}', style: TextStyle(color: c.ink, fontSize: AppText.sizeSmall))),
+                            Expanded(child: Text(i.arrivedText, style: TextStyle(color: c.ink, fontSize: AppText.sizeSmall))),
                             Text(CurrencyFormatter.format(i.subtotal), style: TextStyle(color: c.ink, fontSize: AppText.sizeSmall)),
                           ],
                         ),

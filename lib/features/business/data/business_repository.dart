@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../../products/data/product_templates.dart';
 import '../../../core/utils/business_clock.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
@@ -137,6 +138,8 @@ class BusinessRepository extends ChangeNotifier {
       timeZone: timeZone,
       icon: icon,
       color: color,
+      // La ropa cambia mucho y no se repite: empieza sin avisos de stock (0.18.37)
+      stockAlerts: ProductTemplate.suggestedFor(icon) != ProductTemplate.ropa,
       createdAt: DateTime.now(),
     );
 
@@ -204,6 +207,9 @@ class BusinessRepository extends ChangeNotifier {
 
     /// Cada cuántos días se cierra la caja (0.18.16): 1 o 7
     int? cashCloseDays,
+
+    /// «Avisos de stock» en todo el negocio (0.18.37)
+    bool? stockAlerts,
   }) async {
     final db = await _dbProvider.database;
     final Map<String, dynamic> updateData = {
@@ -223,6 +229,7 @@ class BusinessRepository extends ChangeNotifier {
       if (ticketInfo != null) 'ticket_info': ticketInfo.isEmpty ? null : ticketInfo,
       if (timeZone != null) 'time_zone': timeZone.isEmpty ? null : timeZone,
       if (cashCloseDays != null) 'cash_close_days': cashCloseDays == 7 ? 7 : 1,
+      if (stockAlerts != null) 'stock_alerts': stockAlerts ? 1 : 0,
     };
 
     await db.update(

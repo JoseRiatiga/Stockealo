@@ -1,3 +1,5 @@
+import '../../products/models/pack.dart';
+
 class QuotationItem {
   final String id;
   final String quotationId;
@@ -9,6 +11,9 @@ class QuotationItem {
   final String? variantId;
   final String? variantName;
 
+  /// Se cotizó por paquete (0.18.37): cuántas unidades trae. [quantity] va en unidades
+  final int? packUnits;
+
   QuotationItem({
     required this.id,
     required this.quotationId,
@@ -19,7 +24,12 @@ class QuotationItem {
     required this.subtotal,
     this.variantId,
     this.variantName,
+    this.packUnits,
   });
+
+  /// La línea como se le dice al cliente: «2 × Jabón · paquete de 10»
+  ({int count, String name, double unitPrice}) asSold(String name) =>
+      Pack.line(quantity: quantity, name: name, unitPrice: unitPrice, packUnits: packUnits);
 
   Map<String, dynamic> toMap() => {
     'id': id,
@@ -31,6 +41,7 @@ class QuotationItem {
     'subtotal': subtotal,
     'variant_id': variantId,
     'variant_name': variantName,
+    'pack_units': packUnits,
   };
 
   factory QuotationItem.fromMap(Map<String, dynamic> map) => QuotationItem(
@@ -43,6 +54,7 @@ class QuotationItem {
     subtotal: (map['subtotal'] as num).toDouble(),
     variantId: map['variant_id'] as String?,
     variantName: map['variant_name'] as String?,
+    packUnits: (map['pack_units'] as num?)?.toInt(),
   );
 }
 

@@ -19,7 +19,7 @@ class FirstSale {
   /// Productos activos del negocio
   static Future<int> products(String businessId) async {
     final db = await AppDatabase.instance.database;
-    final rows = await db.rawQuery('SELECT COUNT(*) AS n FROM products WHERE business_id = ? AND COALESCE(is_active, 1) = 1', [businessId]);
+    final rows = await db.rawQuery('SELECT COUNT(*) AS n FROM products WHERE business_id = ? AND COALESCE(is_active, 1) = 1 AND ${Product.sellableSql('products')}', [businessId]);
     return (rows.first['n'] as num?)?.toInt() ?? 0;
   }
 
@@ -30,7 +30,7 @@ class FirstSale {
   /// si solo hay con variantes, la primera variante con stock. Null si todo está en 0.
   static Future<(Product, ProductVariant?)?> pickProduct(String businessId) async {
     final repo = ProductRepository.instance;
-    final all = await repo.getAllProducts(businessId);
+    final all = (await repo.getAllProducts(businessId)).sellable;
     final simple = all.where((p) => !p.hasVariants && p.stock > 0).firstOrNull;
     if (simple != null) return (simple, null);
     for (final p in all.where((p) => p.hasVariants && p.stock > 0)) {

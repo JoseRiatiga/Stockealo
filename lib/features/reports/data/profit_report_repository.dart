@@ -82,6 +82,11 @@ class ProfitReport {
   final double shrinkageLoss;
   final int shrinkageUnits;
 
+  /// Insumos que se abrieron para usar, a costo (0.18.37): son un gasto, no una pérdida
+  /// ni algo vendido
+  final double suppliesCost;
+  final int suppliesUnits;
+
   /// Salidas de caja de tipo «Gasto» en el periodo, sin las anuladas (0.16.8, #43)
   final double cashExpenses;
 
@@ -108,6 +113,8 @@ class ProfitReport {
     required this.belowCostLoss,
     required this.shrinkageLoss,
     required this.shrinkageUnits,
+    this.suppliesCost = 0,
+    this.suppliesUnits = 0,
     this.cashExpenses = 0,
     required this.byPaymentMethod,
     required this.creditPending,
@@ -119,12 +126,12 @@ class ProfitReport {
 
   double get grossProfit => revenue - cost;
 
-  /// Ganancia después de descontar las mermas y los gastos registrados en caja
-  double get netProfit => grossProfit - shrinkageLoss - cashExpenses;
+  /// Ganancia después de descontar las mermas, los insumos usados y los gastos de caja
+  double get netProfit => grossProfit - shrinkageLoss - suppliesCost - cashExpenses;
 
   double get margin => revenue > 0 ? netProfit / revenue * 100 : 0;
 
-  bool get isEmpty => salesCount == 0 && returns == 0 && shrinkageUnits == 0 && cashExpenses == 0;
+  bool get isEmpty => salesCount == 0 && returns == 0 && shrinkageUnits == 0 && suppliesUnits == 0 && cashExpenses == 0;
 
   /// Cambio de la ganancia bruta frente al periodo anterior, en %. Null si no hay con qué comparar.
   double? get change {
@@ -199,6 +206,14 @@ class ProfitReportRepository {
       WHERE m.business_id = ? AND m.type = 'MERMA' AND m.date >= ? AND m.date < ?
     ''', args)).first;
 
+    // Insumos abiertos (0.18.37), al costo del día en que se abrieron y de la sede que se mira
+    final supplies = (await db.rawQuery('''
+      SELECT COALESCE(SUM(m.quantity), 0) AS units,
+             COALESCE(SUM(m.quantity * COALESCE(m.unit_cost, p.purchase_price, 0)), 0) AS cost
+      FROM stock_movements m LEFT JOIN products p ON p.id = m.product_id
+      WHERE m.business_id = ? AND m.type = 'INSUMO' AND m.date >= ? AND m.date < ?${BranchRepository.scope('m.branch_id')}
+    ''', [...args, ...BranchRepository.scopeArgs()])).first;
+
     // Gastos de caja (0.16.8, #43): las salidas «Gasto» que nadie anuló. Retiros,
     // pagos a proveedor y propinas no son gasto del negocio
     final expenses = (await db.rawQuery('''
@@ -253,6 +268,8 @@ class ProfitReportRepository {
       belowCostLoss: num0(totals['below_cost']),
       shrinkageLoss: num0(shrinkage['loss']),
       shrinkageUnits: (shrinkage['units'] as num?)?.toInt() ?? 0,
+      suppliesCost: num0(supplies['cost']),
+      suppliesUnits: (supplies['units'] as num?)?.toInt() ?? 0,
       cashExpenses: num0(expenses['amount']),
       byPaymentMethod: {for (final m in methods) m.key: m.value},
       creditPending: creditPending,

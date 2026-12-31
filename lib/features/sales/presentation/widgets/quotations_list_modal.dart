@@ -227,7 +227,7 @@ actions: [
                                 const SizedBox(height: 6),
                                 // Resumen de ítems
                                 Text(
-                                  q.items.map((i) => '${i.quantity}x ${i.productName}').join(' • '),
+                                  q.items.map((i) => i.asSold(i.productName)).map((l) => '${l.count}x ${l.name}').join(' • '),
                                   style: TextStyle(fontSize: AppText.sizeCaption, color: textMain.withValues(alpha: 0.85)),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,

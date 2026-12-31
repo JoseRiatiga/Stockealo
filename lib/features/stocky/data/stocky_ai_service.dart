@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../products/models/product.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/countries.dart';
@@ -182,7 +183,7 @@ class StockyAiService {
     ''', [businessId, appNow().subtract(const Duration(days: 30)).toIso8601String()]);
     final stagnant = await db.rawQuery('''
       SELECT name FROM products
-      WHERE business_id = ? AND is_active = 1 AND stock > 0
+      WHERE business_id = ? AND is_active = 1 AND stock > 0 AND ${Product.sellableSql('products')}
         AND id NOT IN (SELECT DISTINCT product_id FROM sales_here WHERE business_id = ? AND date >= ? AND product_id IS NOT NULL)
       LIMIT 5
     ''', [businessId, businessId, appNow().subtract(const Duration(days: 14)).toIso8601String()]);
@@ -204,7 +205,7 @@ class StockyAiService {
         'valor_a_costo': money(inventoryCost),
       },
       'agotados': [for (final p in outOfStock.take(8)) p.name],
-      'con_stock_bajo': [for (final p in lowStock.take(8)) '${p.name} (quedan ${_qty(p.stock)}, mínimo ${_qty(p.minStock)})'],
+      'con_stock_bajo': [for (final p in lowStock.take(8)) '${p.name} (quedan ${_qty(p.stock)}, mínimo ${p.minText})'],
       'mas_vendidos_30_dias': [for (final r in top) '${r['product_name']} (${_qty(r['qty'] as num? ?? 0)} unidades)'],
       'sin_ventas_14_dias': [for (final r in stagnant) r['name']],
       'fiados': {'total_por_cobrar': money(totalDebt), 'clientes_con_deuda': debtors.length},

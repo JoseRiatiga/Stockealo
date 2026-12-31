@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../models/product.dart';
+import 'open_supply.dart';
 import 'product_image_view.dart';
 
 /// Un renglón de Stock (0.16.7, decisión E2): el producto, cuántas hay, el mínimo y
@@ -35,7 +36,7 @@ class StockRow extends StatelessWidget {
     final p = product;
     final (String? state, AppTone tone) = p.isOutOfStock
         ? ('Agotado', AppTone.danger)
-        : (p.isLowStock ? ('Bajo', AppTone.warning) : (null, AppTone.neutral));
+        : (p.isLowStock ? ('Por reponer', AppTone.warning) : (null, AppTone.neutral));
     final qtyColor = p.isOutOfStock ? c.danger : (p.isLowStock ? c.warning : c.ink);
     return Material(
       color: c.surface,
@@ -45,7 +46,10 @@ class StockRow extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpace.md, vertical: AppSpace.sm + 2),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+          Row(
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(AppRadius.tile),
@@ -62,10 +66,12 @@ class StockRow extends StatelessWidget {
                       spacing: AppSpace.sm,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text('Mínimo ${p.minStock}', style: AppText.caption(context)),
+                        Text('${p.isSupply ? 'Insumo · ' : ''}${p.alertText}', style: AppText.caption(context)),
                         if (state != null) StatusPill(state, tone: tone, compact: true),
                       ],
                     ),
+                    if (p.hasPack && p.stock >= p.packUnits!)
+                      Text(p.stockText, style: AppText.caption(context, weight: FontWeight.w600)),
                     if (elsewhere != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
@@ -90,6 +96,9 @@ class StockRow extends StatelessWidget {
                   child: const Text('Ajustar'),
                 ),
               ],
+            ],
+          ),
+              if (onAdjust != null && OpenSupplyButtons.visibleFor(p)) ...[const SizedBox(height: AppSpace.sm), OpenSupplyButtons(product: p)],
             ],
           ),
         ),

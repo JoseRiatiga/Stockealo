@@ -20,7 +20,9 @@ import '../../../../core/widgets/app_toast.dart';
 import '../../../auth/data/auth_repository.dart';
 import '../../../business/models/business.dart';
 import '../../../products/data/product_repository.dart';
+import '../../../products/models/pack.dart';
 import '../../../products/models/product.dart';
+import '../../../../core/design/filter_tabs.dart';
 import '../../../products/presentation/widgets/product_image_view.dart';
 import '../../data/supplier_repository.dart';
 import '../../models/purchase.dart';
@@ -49,9 +51,25 @@ class _Line {
   DateTime? expiresOn;
   bool get tracksExpiry => product.tracksExpiry && !withVariants;
 
+  /// «¿Cómo llegó?» (0.18.37): en paquetes, [qty] y [cost] son paquetes y costo del paquete
+  bool inPacks;
+
+  /// Lo escrito antes de cambiar «¿Cómo llegó?», para volver sin perder decimales
+  ({String cost, String shown})? _costBefore;
+
+  /// En paquetes si el producto viene así y lo que llega son paquetes completos
+  static bool _startsInPacks(Product p, int units, bool? wanted) => p.hasPack && units % p.packUnits! == 0 && (wanted ?? true);
+
+  static String _countText(Product p, int units, bool? wanted) =>
+      units <= 0 || p.hasVariants ? '' : '${_startsInPacks(p, units, wanted) ? units ~/ p.packUnits! : units}';
+
+  static String _costText(Product p, int units, bool? wanted, double unitCost) =>
+      unitCost > 0 ? (_startsInPacks(p, units, wanted) ? unitCost * p.packUnits! : unitCost).toStringAsFixed(0) : '';
+
   _Line(this.product,
-      {int initialQty = 0, String? variantId, Map<String, int> initialVariantQty = const {}, double? cost})
-      : qty = TextEditingController(text: initialQty > 0 && !product.hasVariants ? '$initialQty' : ''),
+      {int initialQty = 0, String? variantId, Map<String, int> initialVariantQty = const {}, double? cost, bool? inPacks})
+      : inPacks = _startsInPacks(product, initialQty, inPacks),
+        qty = TextEditingController(text: _countText(product, initialQty, inPacks)),
         variantQty = {
           for (final v in product.variants)
             v.id: TextEditingController(
@@ -61,12 +79,14 @@ class _Line {
             ),
         },
         cost = TextEditingController(
-          text: (cost ?? product.purchasePrice) > 0 ? (cost ?? product.purchasePrice).toStringAsFixed(0) : '',
+          text: _costText(product, initialQty, inPacks, cost ?? product.purchasePrice),
         );
 
   Map<String, dynamic> toDraft() => {
         'product_id': product.id,
-        'qty': _n(qty),
+        // Siempre en unidades y por unidad; «in_packs» solo dice cómo se escribió
+        'qty': withVariants ? _n(qty) : units,
+        if (product.hasPack) 'in_packs': inPacks,
         'variants': {
           for (final e in variantQty.entries)
             if (_n(e.value) > 0) e.key: _n(e.value)
@@ -79,9 +99,29 @@ class _Line {
 
   static int _n(TextEditingController c) => int.tryParse(c.text.trim()) ?? 0;
 
-  int get units => withVariants ? variantQty.values.fold(0, (s, c) => s + _n(c)) : _n(qty);
-  double get unitCost => double.tryParse(cost.text.trim()) ?? 0;
-  bool get costChanged => unitCost > 0 && unitCost != product.purchasePrice;
+  /// Unidades por cada cosa que se escribe: las del paquete, o 1
+  int get step => inPacks ? product.packUnits! : 1;
+
+  int get units => withVariants ? variantQty.values.fold(0, (s, c) => s + _n(c)) : _n(qty) * step;
+
+  /// Lo escrito en el campo de costo: por unidad o por paquete
+  double get typedCost => double.tryParse(cost.text.trim()) ?? 0;
+  double get unitCost => inPacks ? Pack.unitCost(typedCost, step) : typedCost;
+  double get subtotal => inPacks ? typedCost * _n(qty) : unitCost * units;
+
+  /// En paquetes se compara el costo del paquete: el de la unidad puede tener decimales
+  bool get costChanged =>
+      typedCost > 0 && (inPacks ? typedCost != (product.purchasePrice * step).roundToDouble() : typedCost != product.purchasePrice);
+
+  void setInPacks(bool packs) {
+    if (packs == inPacks || !product.hasPack) return;
+    final n = units, each = unitCost, before = _costBefore, typed = cost.text;
+    inPacks = packs;
+    // Lo que no completa paquetes no se inventa: queda en blanco para escribirlo
+    qty.text = n > 0 && n % step == 0 ? '${n ~/ step}' : '';
+    cost.text = before != null && before.shown == typed ? before.cost : (each > 0 ? (each * step).toStringAsFixed(0) : '');
+    _costBefore = (cost: typed, shown: cost.text);
+  }
 
   List<PurchaseItem> get items => withVariants
       ? [
@@ -101,16 +141,24 @@ class _Line {
             PurchaseItem(
               productId: product.id,
               productName: product.name,
-              quantity: _n(qty),
+              quantity: units,
               unitCost: unitCost,
+              packUnits: inPacks ? step : null,
               lotCode: tracksExpiry && lot.text.trim().isNotEmpty ? lot.text.trim() : null,
               expiresOn: tracksExpiry ? expiresOn : null,
             ),
         ];
 
-  void addOne(String? variantId) {
-    final c = variantId != null && variantQty.containsKey(variantId) ? variantQty[variantId]! : qty;
-    c.text = '${_n(c) + 1}';
+  /// Suma [n] unidades (1, o las del paquete si se leyó su código)
+  void add(String? variantId, [int n = 1]) {
+    if (variantId != null && variantQty.containsKey(variantId)) {
+      final c = variantQty[variantId]!;
+      c.text = '${_n(c) + n}';
+      return;
+    }
+    // Una suelta en una línea de paquetes: se sigue contando en unidades
+    if (n % step != 0) setInPacks(false);
+    qty.text = '${_n(qty) + n ~/ step}';
   }
 
   void dispose() {
@@ -325,6 +373,7 @@ class _PurchaseEntryScreenState extends State<PurchaseEntryScreen> {
               e.key: (e.value as num).toInt(),
           },
           cost: (m['cost'] as num?)?.toDouble(),
+          inPacks: m['in_packs'] as bool?,
         )..updateCost = m['update_cost'] as bool? ?? true;
         lines.add(line);
       }
@@ -455,7 +504,7 @@ actions: [
     _dueDate = _credit ? _date.add(Duration(days: _supplier?.creditDays ?? 30)) : null;
   }
 
-  double get _total => _lines.fold(0.0, (s, l) => s + l.unitCost * l.units);
+  double get _total => _lines.fold(0.0, (s, l) => s + l.subtotal);
   int get _units => _lines.fold(0, (s, l) => s + l.units);
 
   Future<void> _pickSupplier() async {
@@ -475,7 +524,7 @@ actions: [
     setState(() {
       final existing = _lines.where((l) => l.product.id == full.id).firstOrNull;
       if (existing != null) {
-        if (qty > 0) existing.addOne(variantId);
+        if (qty > 0) existing.add(variantId, qty);
       } else {
         _lines.insert(0, _Line(full, initialQty: qty, variantId: variantId));
       }
@@ -505,7 +554,9 @@ actions: [
       return;
     }
     final variant = product.variants.where((v) => v.skuOrBarcode == code).firstOrNull;
-    await _addProduct(product, variantId: variant?.id, qty: product.hasVariants && variant == null ? 0 : 1);
+    await _addProduct(product, variantId: variant?.id,
+        // El código del paquete suma el paquete completo (0.18.37)
+        qty: product.hasVariants && variant == null ? 0 : (product.hasPack && product.packCode == code ? product.packUnits! : 1));
   }
 
   Future<void> _pickDate({required bool due}) async {
@@ -883,15 +934,15 @@ actions: [
     );
   }
 
-  Widget _qtyField(TextEditingController controller) => SizedBox(
-        width: 84,
+  Widget _qtyField(TextEditingController controller, {bool packs = false}) => SizedBox(
+        width: packs ? 96 : 84,
         child: TextField(
           controller: controller,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           textAlign: TextAlign.center,
           onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(isDense: true, hintText: '0', suffixText: 'u.'),
+          decoration: InputDecoration(isDense: true, hintText: '0', suffixText: packs ? 'paq.' : 'u.'),
         ),
       );
 
@@ -925,11 +976,11 @@ actions: [
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(p.name, style: TextStyle(color: c.ink, fontWeight: FontWeight.w600)),
-                      Text('Hay ${p.stock} · Cód: ${p.code}', style: TextStyle(color: c.inkMuted, fontSize: AppText.sizeCaption)),
+                      Text('Hay ${p.hasPack ? p.stockText : p.stock} · Cód: ${p.code}', style: TextStyle(color: c.inkMuted, fontSize: AppText.sizeCaption)),
                     ],
                   ),
                 ),
-                if (!l.withVariants) _qtyField(l.qty),
+                if (!l.withVariants) _qtyField(l.qty, packs: l.inPacks),
                 IconButton(
                   tooltip: 'Quitar',
                   icon: Icon(Icons.close_outlined, size: 18, color: c.inkFaint),
@@ -963,6 +1014,17 @@ actions: [
                   ),
                 ),
             ],
+            if (p.hasPack) ...[
+              const SizedBox(height: AppSpace.sm),
+              Text('¿Cómo llegó?', style: AppText.caption(context, weight: FontWeight.w600)),
+              const SizedBox(height: AppSpace.xs),
+              FilterTabs<bool>(
+                key: ValueKey('arrived-${p.id}'),
+                options: {false: 'Unidades', true: 'Paquetes de ${p.packUnits}'},
+                value: l.inPacks,
+                onChanged: (v) => setState(() => l.setInPacks(v)),
+              ),
+            ],
             const SizedBox(height: AppSpace.sm),
             Row(
               children: [
@@ -974,16 +1036,28 @@ actions: [
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(isDense: true, labelText: 'Costo por unidad', prefixText: '\$ '),
+                    decoration: InputDecoration(isDense: true, labelText: l.inPacks ? 'Costo por paquete' : 'Costo por unidad', prefixText: '\$ '),
                   ),
                 ),
                 const Spacer(),
                 Text(
-                  CurrencyFormatter.format(l.unitCost * l.units),
+                  CurrencyFormatter.format(l.subtotal),
                   style: TextStyle(color: c.ink, fontWeight: FontWeight.bold),
                 ),
               ],
             ),
+            if (l.inPacks && l.units > 0)
+              Padding(
+                padding: const EdgeInsets.only(left: 52, top: AppSpace.xs),
+                child: Text.rich(
+                  TextSpan(children: [
+                    const TextSpan(text: 'Entran '),
+                    TextSpan(text: '${l.units} unidades', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    if (l.unitCost > 0) TextSpan(text: ' a ${CurrencyFormatter.format(l.unitCost)} cada una'),
+                  ]),
+                  style: AppText.small(context, color: c.inkMuted),
+                ),
+              ),
             // Avisos apagados («No lo voy a reponer»): se dice y se puede encender (0.18.12)
             if (!l.product.stockAlert && !l.alertTurnedOn)
               Padding(
@@ -1062,7 +1136,7 @@ actions: [
                   onChanged: (v) => setState(() => l.updateCost = v ?? true),
                   title: Text(
                     p.purchasePrice > 0
-                        ? 'El costo cambió (antes ${CurrencyFormatter.format(p.purchasePrice)}). Actualizarlo en el producto'
+                        ? 'El costo cambió (antes ${CurrencyFormatter.format(l.inPacks ? p.purchasePrice * l.step : p.purchasePrice)}${l.inPacks ? ' el paquete' : ''}). Actualizarlo en el producto'
                         : 'Guardar este costo en el producto',
                     style: TextStyle(color: c.warning, fontSize: AppText.sizeSmall),
                   ),

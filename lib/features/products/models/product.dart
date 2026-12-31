@@ -1,7 +1,17 @@
+import 'pack.dart';
 import 'price_tier.dart';
 import 'product_variant.dart';
 
+/// El único filtro de insumos (0.18.37): lo que se puede vender, mostrar en la tienda o en
+/// un catálogo y ofrecer en promoción. En consultas SQL va [Product.sellableSql].
+extension SellableProducts on Iterable<Product> {
+  Iterable<Product> get sellable => where((p) => !p.isSupply);
+}
+
 class Product {
+  /// El mismo filtro para SQL, con el nombre de la tabla
+  static String sellableSql(String table) => 'COALESCE($table.is_supply, 0) = 0';
+
   final String id;
   final String businessId;
   final String code;
@@ -47,8 +57,44 @@ class Product {
   /// precio propio (que queda en [salePrice]); null = sin precio propio. No se guarda
   final double? businessPrice;
 
-  /// Se avisa si los dos están encendidos (regla en [StockAlerts])
-  bool get alertsOn => stockAlert && categoryAlert;
+  /// El interruptor general «Avisos de stock» del negocio (0.18.37); solo se lee
+  final bool businessAlert;
+
+  /// Viene en paquete (0.18.37): cuántas unidades trae; null = no viene en paquete
+  final int? packUnits;
+
+  /// Precio de venta del paquete completo; null = solo se compra por paquete
+  final double? packPrice;
+
+  /// Código de barras del paquete (opcional)
+  final String? packCode;
+
+  /// El aviso se escribe y se dice en paquetes. [minStock] siempre está en unidades
+  final bool alertInPacks;
+
+  /// Insumo (0.18.37): lo gasta el negocio. No se vende ni tiene ganancia, solo costo
+  final bool isSupply;
+
+  /// Viene en paquete. Un producto con variantes no (surtidos: después)
+  bool get hasPack => Pack.valid(packUnits) && !hasVariants;
+
+  /// Se ofrece el paquete al vender
+  bool get sellsPack => hasPack && !isSupply && (packPrice ?? 0) > 0;
+
+  /// Lo que cuesta un paquete
+  double get packCost => Pack.money(purchasePrice * (packUnits ?? 0));
+
+  /// «3 paquetes y 4 sueltas» o «34 unidades»
+  String get stockText => hasPack ? Pack.stockText(stock, packUnits!) : Pack.unitsText(stock);
+
+  /// El mínimo como se escribió: «2 paquetes» o «20»
+  String get minText => Pack.minText(minStock, packUnits: hasPack ? packUnits : null, inPacks: alertInPacks);
+
+  /// Cuándo avisa, en corto, para las listas
+  String get alertText => !alertsOn ? 'Sin aviso' : (minStock <= 0 ? 'Avisa al agotarse' : 'Mínimo $minText');
+
+  /// Se avisa si los tres están encendidos (regla en [StockAlerts])
+  bool get alertsOn => stockAlert && categoryAlert && businessAlert;
 
   Product({
     required this.id,
@@ -76,6 +122,12 @@ class Product {
     this.stockAlert = true,
     this.categoryAlert = true,
     this.businessPrice,
+    this.businessAlert = true,
+    this.packUnits,
+    this.packPrice,
+    this.packCode,
+    this.alertInPacks = false,
+    this.isSupply = false,
   });
 
   /// Precio de una unidad al llevar [quantity] (sin tallas ni colores): el del escalón
@@ -99,7 +151,7 @@ class Product {
   }
 
   /// Se vende por debajo del costo de compra
-  bool get sellsBelowCost => purchasePrice > 0 && salePrice < purchasePrice;
+  bool get sellsBelowCost => !isSupply && purchasePrice > 0 && salePrice < purchasePrice;
 
   /// Margen con su signo para mostrar: "+21%", "-26%" o "0%"
   String profitMarginLabel({int decimals = 0}) {
@@ -145,6 +197,12 @@ class Product {
     List<PriceTier>? priceTiers,
     bool? stockAlert,
     double? businessPrice,
+    int? packUnits,
+    double? packPrice,
+    String? packCode,
+    bool? alertInPacks,
+    bool clearPack = false,
+    bool? isSupply,
   }) {
     return Product(
       id: id ?? this.id,
@@ -172,6 +230,12 @@ class Product {
       stockAlert: stockAlert ?? this.stockAlert,
       categoryAlert: categoryAlert,
       businessPrice: businessPrice ?? this.businessPrice,
+      businessAlert: businessAlert,
+      packUnits: clearPack ? null : (packUnits ?? this.packUnits),
+      packPrice: clearPack ? null : (packPrice ?? this.packPrice),
+      packCode: clearPack ? null : (packCode ?? this.packCode),
+      alertInPacks: !clearPack && (alertInPacks ?? this.alertInPacks),
+      isSupply: isSupply ?? this.isSupply,
     );
   }
 
@@ -199,6 +263,11 @@ class Product {
       'tracks_expiry': tracksExpiry ? 1 : 0,
       'price_tiers': PriceTier.encode(priceTiers),
       'stock_alert': stockAlert ? 1 : 0,
+      'pack_units': packUnits,
+      'pack_price': packPrice,
+      'pack_code': packCode,
+      'alert_in_packs': alertInPacks ? 1 : 0,
+      'is_supply': isSupply ? 1 : 0,
     };
   }
 
@@ -228,6 +297,12 @@ class Product {
       priceTiers: PriceTier.parse(map['price_tiers']),
       stockAlert: map['stock_alert'] != 0 && map['stock_alert'] != false,
       categoryAlert: map['category_stock_alert'] != 0 && map['category_stock_alert'] != false,
+      businessAlert: map['business_stock_alerts'] != 0 && map['business_stock_alerts'] != false,
+      packUnits: (map['pack_units'] as num?)?.toInt(),
+      packPrice: (map['pack_price'] as num?)?.toDouble(),
+      packCode: (map['pack_code'] as String?)?.trim().isEmpty == true ? null : (map['pack_code'] as String?)?.trim(),
+      alertInPacks: map['alert_in_packs'] == 1 || map['alert_in_packs'] == true,
+      isSupply: map['is_supply'] == 1 || map['is_supply'] == true,
     );
   }
 }

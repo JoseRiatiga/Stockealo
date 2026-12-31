@@ -30,7 +30,7 @@ Future<Database> _db() async {
   await db.execute('''CREATE TABLE customers (id TEXT PRIMARY KEY, business_id TEXT, name TEXT, phone TEXT,
     address TEXT, debt_balance REAL, created_at TEXT)''');
   await db.execute('''CREATE TABLE stock_movements (id TEXT PRIMARY KEY, business_id TEXT, product_id TEXT, type TEXT,
-    quantity INTEGER, resulting_stock INTEGER, reason TEXT, date TEXT)''');
+    quantity INTEGER, resulting_stock INTEGER, reason TEXT, date TEXT, unit_cost REAL)''');
 
   await db.insert('products', {
     'id': 'p1', 'business_id': 'b1', 'code': 'STK-1', 'name': 'Pijama', 'category': 'Ropa',

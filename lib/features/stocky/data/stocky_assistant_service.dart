@@ -1,3 +1,4 @@
+import '../../products/models/product.dart';
 import '../../sales/models/payment_method.dart';
 import 'package:flutter/foundation.dart';
 
@@ -587,7 +588,7 @@ class StockyAssistantService {
     final res = await db.rawQuery('''
       SELECT 
         COUNT(*) as total_prods,
-        COALESCE(SUM(stock * sale_price), 0.0) as total_commercial,
+        COALESCE(SUM(CASE WHEN ${Product.sellableSql('products')} THEN stock * sale_price ELSE 0 END), 0.0) as total_commercial,
         COALESCE(SUM(stock * purchase_price), 0.0) as total_cost,
         COALESCE(SUM(stock), 0) as total_units
       FROM products
@@ -1015,7 +1016,7 @@ class StockyAssistantService {
     if (lowStock.isNotEmpty) {
       buffer.writeln('🟠 **Por agotarse (${lowStock.length}):**');
       for (final p in lowStock.take(4)) {
-        buffer.writeln('• **${p.name}** (${p.stock} un. | Mín: ${p.minStock})');
+        buffer.writeln('• **${p.name}** (${p.stock} un. | Mín: ${p.minText})');
       }
       if (lowStock.length > 4) {
         buffer.writeln('  *y ${lowStock.length - 4} más...*');
@@ -1171,7 +1172,7 @@ class StockyAssistantService {
     final res = await db.rawQuery('''
       SELECT p.id, p.name, p.stock, p.sale_price, p.purchase_price
       FROM products p
-      WHERE p.business_id = ? AND p.is_active = 1 AND p.stock > 0
+      WHERE p.business_id = ? AND p.is_active = 1 AND p.stock > 0 AND ${Product.sellableSql('p')}
         AND p.id NOT IN (
           SELECT DISTINCT product_id FROM sales_here 
           WHERE business_id = ? AND date >= ? AND product_id IS NOT NULL
@@ -1426,9 +1427,9 @@ class StockyAssistantService {
         '• **Nombre:** ${p.name}\n'
         '• **Categoría:** ${p.category}\n'
         '• **Estado de Stock:** $status\n'
-        '• **Precio de Venta:** **${CurrencyFormatter.formatCOP(p.salePrice)}**\n'
-        '• **Costo de Compra:** ${CurrencyFormatter.formatCOP(p.purchasePrice)} *(Ganancia: +$margin%)*\n'
-        '• **Mínimo configurado:** ${p.minStock} unidades';
+        '${p.isSupply ? '• **Insumo:** no se vende' : '• **Precio de Venta:** **${CurrencyFormatter.formatCOP(p.salePrice)}**'}\n'
+        '• **Costo de Compra:** ${CurrencyFormatter.formatCOP(p.purchasePrice)}${p.isSupply ? '' : ' *(Ganancia: +$margin%)*'}\n'
+        '• **Mínimo configurado:** ${p.alertsOn ? '${p.minText}${p.minText == '${p.minStock}' ? ' unidades' : ''}' : 'sin aviso'}';
 
     return StockyAssistantMessage(
       id: appNow().microsecondsSinceEpoch.toString(),

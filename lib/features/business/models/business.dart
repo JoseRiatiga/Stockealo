@@ -43,6 +43,9 @@ class Business {
 
   /// Cada cuántos días cierra la caja (0.18.16): 1 = cada día, 7 = cada semana
   final int cashCloseDays;
+
+  /// «Avisos de stock» en todo el negocio (0.18.37). La regla está en [StockAlerts]
+  final bool stockAlerts;
   final DateTime createdAt;
   final bool isSynced;
   final bool isDeleted;
@@ -66,6 +69,7 @@ class Business {
     this.description,
     this.ticketInfo,
     this.cashCloseDays = 1,
+    this.stockAlerts = true,
     required this.createdAt,
     this.isSynced = false,
     this.isDeleted = false,
@@ -110,6 +114,7 @@ class Business {
     String? description,
     String? ticketInfo,
     int? cashCloseDays,
+    bool? stockAlerts,
     DateTime? createdAt,
     bool? isSynced,
     bool? isDeleted,
@@ -133,6 +138,7 @@ class Business {
       description: description ?? this.description,
       ticketInfo: ticketInfo ?? this.ticketInfo,
       cashCloseDays: cashCloseDays ?? this.cashCloseDays,
+      stockAlerts: stockAlerts ?? this.stockAlerts,
       createdAt: createdAt ?? this.createdAt,
       isSynced: isSynced ?? this.isSynced,
       isDeleted: isDeleted ?? this.isDeleted,
@@ -159,6 +165,7 @@ class Business {
       'description': description,
       'ticket_info': ticketInfo,
       'cash_close_days': cashCloseDays,
+      'stock_alerts': stockAlerts ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
       'is_synced': isSynced ? 1 : 0,
       'is_deleted': isDeleted ? 1 : 0,
@@ -188,6 +195,7 @@ class Business {
       description: map['description'] as String?,
       ticketInfo: map['ticket_info'] as String?,
       cashCloseDays: (map['cash_close_days'] as num?)?.toInt() == 7 ? 7 : 1,
+      stockAlerts: map['stock_alerts'] != 0 && map['stock_alerts'] != false,
       createdAt: DateTime.parse(map['created_at'] as String),
       isSynced: (map['is_synced'] as int?) == 1,
       isDeleted: (map['is_deleted'] as int? ?? 0) == 1,

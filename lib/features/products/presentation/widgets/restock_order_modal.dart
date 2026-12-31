@@ -742,7 +742,7 @@ actions: [
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Text(
-                              out ? 'Agotado' : 'Hay ${p.stock} / mín. ${p.minStock}',
+                              out ? 'Agotado' : 'Hay ${p.stock} / mín. ${p.minText}',
                               style: TextStyle(fontSize: AppText.sizeCaption, fontWeight: FontWeight.bold, color: out ? c.danger : c.warning),
                             ),
                           ),

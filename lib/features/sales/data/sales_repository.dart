@@ -15,6 +15,7 @@ import '../../../core/services/supabase_service.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../auth/data/auth_repository.dart';
 import '../../team/data/activity_repository.dart';
+import '../../products/models/pack.dart';
 import '../../products/models/product.dart';
 import '../../products/models/product_variant.dart';
 import '../../cash/data/cash_register_repository.dart';
@@ -262,6 +263,7 @@ class SalesRepository {
           date: at,
           variantId: items[i].variant?.id,
           variantName: items[i].variant?.label,
+          packUnits: items[i].packUnits,
           invoiceNumber: '#PRACTICA',
           paymentSplit: amounts[i].split,
           promotionId: items[i].promoDiscount > 0 ? items[i].promotion?.id : null,
@@ -326,13 +328,18 @@ class SalesRepository {
       throw Exception('Esta sede no está disponible para vender. Revisa tu plan en Stockealo Pro.');
     }
 
-    // 1. Validar stock de todos los productos y variantes antes de iniciar
+    // 1. Validar stock de todos los productos y variantes antes de iniciar. Las sueltas y
+    // los paquetes del mismo producto son dos líneas de un solo stock (0.18.37)
+    final asked = <String, int>{};
     for (final item in items) {
+      if (item.product.isSupply) throw Exception('"${item.displayName}" es un insumo: no se vende.');
       final available = item.availableStock;
+      final key = '${item.product.id}|${item.variant?.id ?? ''}';
+      asked[key] = (asked[key] ?? 0) + item.quantity;
       if (available <= 0) {
         throw Exception('El producto "${item.displayName}" está agotado.');
       }
-      if (item.quantity > available) {
+      if (asked[key]! > available) {
         throw Exception('Stock insuficiente para "${item.displayName}". Quedan $available unidades.');
       }
       if (item.quantity <= 0) {
@@ -507,6 +514,7 @@ class SalesRepository {
           'discount_amount': itemDiscount + item.lineDiscount + (promo == null ? 0 : item.promoDiscount),
           'variant_id': item.variant?.id,
           'variant_name': item.variant?.label,
+          'pack_units': item.packUnits,
           'payment_split': itemSplit,
           'promotion_id': promo?.id,
           'promotion_name': promo?.name,
@@ -550,6 +558,7 @@ class SalesRepository {
           date: at,
           variantId: item.variant?.id,
           variantName: item.variant?.label,
+          packUnits: item.packUnits,
           invoiceNumber: invoiceNumber,
           paymentSplit: itemSplit,
           promotionId: promo?.id,
@@ -589,7 +598,12 @@ class SalesRepository {
 
     final units = items.fold<int>(0, (sum, i) => sum + i.quantity);
     final who = customerName?.trim().isNotEmpty == true ? ' a ${customerName!.trim()}' : '';
-    final what = items.length == 1 ? '${items.first.quantity} × ${items.first.displayName}' : '$units productos';
+    final first = items.first;
+    final what = items.length > 1
+        ? '$units productos'
+        : first.isPack
+            ? '${Pack.packsText(first.packCount)} de ${first.packUnits} × ${first.displayName}'
+            : '${first.quantity} × ${first.displayName}';
     ActivityRepository.instance.log(
       businessId: businessId,
       action: ActivityAction.sale,
@@ -606,8 +620,8 @@ class SalesRepository {
       ActivityRepository.instance.log(
         businessId: businessId,
         action: ActivityAction.salePrice,
-        summary: 'Vendió ${item.displayName} a ${CurrencyFormatter.format(manual)} c/u '
-            '(precio normal ${CurrencyFormatter.format(list)}) en $invoiceNumber',
+        summary: 'Vendió ${item.displayName} a ${CurrencyFormatter.format(item.perStep(manual))} ${item.isPack ? 'el paquete' : 'c/u'} '
+            '(precio normal ${CurrencyFormatter.format(item.perStep(list))}) en $invoiceNumber',
         data: {'invoice': invoiceNumber, 'product_id': item.product.id, 'from': list, 'to': manual, 'quantity': item.quantity},
       );
     }
@@ -953,7 +967,7 @@ class SalesRepository {
     final quotationNumber = 'COT-${now.millisecondsSinceEpoch.toString().substring(6)}';
     final validUntil = now.add(Duration(days: validDays));
 
-    final totalSubtotal = items.fold(0.0, (sum, i) => sum + (i.manualPrice == null ? i.subtotal : i.manualPrice! * i.quantity));
+    final totalSubtotal = items.fold(0.0, (sum, i) => sum + (i.manualPrice == null ? i.subtotal : Pack.money(i.manualPrice! * i.quantity)));
     final totalAmount = (totalSubtotal - discountAmount).clamp(0.0, double.infinity);
 
     final currentUser = AuthRepository.instance.currentUser;
@@ -990,9 +1004,10 @@ class SalesRepository {
           quantity: item.quantity,
           // «Precio en esta venta» (0.18.11): la cotización lleva el precio pedido
           unitPrice: item.manualPrice ?? item.unitPrice,
-          subtotal: item.manualPrice == null ? item.subtotal : item.manualPrice! * item.quantity,
+          subtotal: item.manualPrice == null ? item.subtotal : Pack.money(item.manualPrice! * item.quantity),
           variantId: item.variant?.id,
           variantName: item.variant?.label,
+          packUnits: item.packUnits,
         );
         quotationItems.add(qItem);
 
@@ -1283,6 +1298,7 @@ class SalesRepository {
       // Sin la talla, anular la venta no le devolvía la unidad a la variante
       variantId: map['variant_id'] as String?,
       variantName: map['variant_name'] as String?,
+      packUnits: (map['pack_units'] as num?)?.toInt(),
       serviceId: map['service_id'] as String?,
       workOrderId: map['work_order_id'] as String?,
       staffIds: map['staff_ids'] as String?,

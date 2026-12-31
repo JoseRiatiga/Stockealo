@@ -256,7 +256,7 @@ class _PromotionEditorState extends State<PromotionEditor> {
     if (!mounted) return;
     setState(() {
       _categories = [for (final c in cats) c.name];
-      _allProducts = products;
+      _allProducts = products.sellable.toList();
     });
   }
 

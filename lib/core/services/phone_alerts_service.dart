@@ -422,7 +422,7 @@ class PhoneAlertsService {
           p.stock <= 0 ? '${p.name} se agotó' : 'Quedan pocas unidades de ${p.name}',
           p.stock <= 0
               ? 'Repónlo para no perder ventas en ${business.name}.'
-              : 'Quedan ${p.stock} y tu mínimo es ${p.minStock}.',
+              : 'Quedan ${p.hasPack ? p.stockText : p.stock} y tu mínimo es ${p.minText}.',
           const NotificationDetails(android: _stockChannel),
         );
       } else if (fresh.length > 1) {
@@ -546,7 +546,8 @@ class PhoneAlertsService {
       }
       await AppDatabase.instance.setSetting(_visitIdsKey, null);
       final business = _business;
-      if (business == null || !await stockAlertsEnabled()) return;
+      // Con los avisos de stock del negocio apagados tampoco hay pedido que preparar (0.18.37)
+      if (business == null || !business.stockAlerts || !await stockAlertsEnabled()) return;
 
       final at = now ?? DateTime.now();
       final ids = <int>[];

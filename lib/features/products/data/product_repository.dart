@@ -13,6 +13,7 @@ import '../models/category.dart';
 import '../models/product.dart';
 import '../models/product_variant.dart';
 import '../../../core/utils/business_clock.dart';
+import 'lots_repository.dart';
 import 'stock_alerts.dart';
 
 class ProductRepository {
@@ -194,6 +195,16 @@ class ProductRepository {
       }
       return (await BranchRepository.withBranchStock([product], BranchRepository.active)).first;
     }
+
+    // Código del paquete (0.18.37)
+    final pack = await db.query(
+      'products',
+      columns: ['id'],
+      where: 'pack_code = ? AND business_id = ? AND is_active = 1',
+      whereArgs: [code, businessId],
+      limit: 1,
+    );
+    if (pack.isNotEmpty) return getProductById(pack.first['id'] as String, businessId);
 
     // Si no coincide con código de producto, buscar en códigos de variantes
     final List<Map<String, dynamic>> variantMaps = await db.query(
@@ -479,6 +490,97 @@ class ProductRepository {
     DataEvents.instance.productsChanged();
   }
 
+  /// «Abrí otro» o «Abrí un paquete» de un insumo (0.18.37): resta [units] de la sede
+  /// elegida y queda como INSUMO en el historial (no es merma ni venta). Devuelve lo que
+  /// queda, o null si no alcanza: nunca se abre lo que no hay.
+  Future<int?> openSupply(String productId, String businessId, int units, {String? variantId}) async {
+    if (units <= 0) return null;
+    final db = await _dbProvider.database;
+    final product = await getProductById(productId, businessId);
+    if (product == null || !product.isSupply) return null;
+    final variant = product.hasVariants ? product.variants.where((v) => v.id == variantId).firstOrNull : null;
+    if (product.hasVariants && variant == null) return null;
+    final branch = BranchRepository.active;
+    final now = appNow().toIso8601String();
+    final left = await db.transaction<int?>((txn) async {
+      if (branch == null) {
+        // La condición va en la misma escritura: dos toques seguidos no dejan negativos
+        if (variant != null) {
+          final n = await txn.rawUpdate('UPDATE product_variants SET stock = stock - ? WHERE id = ? AND stock >= ?', [units, variant.id, units]);
+          if (n == 0) return null;
+        }
+        final n = await txn.rawUpdate(
+            'UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ? AND business_id = ? AND stock >= ?',
+            [units, now, productId, businessId, units]);
+        if (n == 0) return null;
+      } else {
+        final rows = await txn.query('branch_stock',
+            columns: ['stock'],
+            where: 'branch_id = ? AND product_id = ? AND variant_key = ?',
+            whereArgs: [branch, productId, variant?.id ?? ''],
+            limit: 1);
+        if (((rows.firstOrNull?['stock'] as num?) ?? 0) < units) return null;
+        await BranchRepository.addStock(txn,
+            businessId: businessId, branchId: branch, productId: productId, variantId: variant?.id, delta: -units);
+      }
+      final rows = branch == null
+          ? await txn.query('products', columns: ['stock'], where: 'id = ?', whereArgs: [productId])
+          : await txn.rawQuery(
+              "SELECT COALESCE(SUM(stock), 0) AS stock FROM branch_stock WHERE branch_id = ? AND product_id = ? AND ${variant == null ? "variant_key = ''" : "variant_key <> ''"}",
+              [branch, productId]);
+      final rest = (rows.first['stock'] as num).toInt();
+      await txn.insert('stock_movements', {
+        'id': const Uuid().v4(),
+        'business_id': businessId,
+        'product_id': productId,
+        'type': 'INSUMO',
+        'quantity': units,
+        'unit_cost': product.purchasePrice,
+        'resulting_stock': rest,
+        'reason': variant == null ? 'Se abrió para usar' : 'Se abrió para usar (${variant.label})',
+        'date': now,
+        'branch_id': branch,
+      });
+      return rest;
+    });
+    if (left == null) return null;
+    if (branch != null) {
+      SupabaseService.instance.adjustBranchStockInCloud(branch, productId, variant?.id, -units);
+    } else {
+      if (variant != null) SupabaseService.instance.adjustVariantStockInCloud(variant.id, -units);
+      SupabaseService.instance.adjustProductStockInCloud(productId, -units);
+    }
+    final where = branch == null ? '' : ' en ${BranchRepository.instance.nameOf(branch)}';
+    ActivityRepository.instance.log(
+      businessId: businessId,
+      action: ActivityAction.stockAdjust,
+      summary: 'Abrió $units × ${product.name}${variant == null ? '' : ' (${variant.label})'}$where para usar (queda $left)',
+      data: {'product_id': productId, 'diff': -units, if (branch != null) 'branch_id': branch},
+    );
+    if (product.tracksExpiry) await LotsRepository.instance.reconcile(businessId);
+    DataEvents.instance.productsChanged();
+    return left;
+  }
+
+  /// El problema con los códigos de [product], o null (0.18.37): ni su código ni el del
+  /// paquete pueden estar en otro producto, paquete o variante, ni ser el mismo entre sí
+  Future<String?> codeProblem(Product product) async {
+    final own = product.code.trim(), pack = product.packCode?.trim() ?? '';
+    if (pack.isNotEmpty && pack == own) return 'El paquete no puede tener el mismo código de la unidad.';
+    final other = own.isEmpty ? null : await getProductByCode(own, product.businessId);
+    if (other != null && other.id != product.id) return 'Ese código ya lo tiene «${other.name}». Usa otro o genera uno nuevo.';
+    if (pack.isEmpty) return null;
+    final db = await _dbProvider.database;
+    // La búsqueda de siempre mira primero la unidad: aquí interesa cualquiera que no sea este
+    final taken = await getProductByCode(pack, product.businessId) ??
+        await db.query('products', where: 'pack_code = ? AND business_id = ? AND is_active = 1 AND id <> ?', whereArgs: [
+          pack,
+          product.businessId,
+          product.id,
+        ]).then((r) => r.isEmpty ? null : Product.fromMap(r.first));
+    return taken == null || taken.id == product.id ? null : 'El código del paquete ya lo tiene «${taken.name}».';
+  }
+
   /// Ajuste manual de un producto con tallas y colores: fija la cantidad de cada
   /// variante y el total del producto queda como la suma de todas.
   Future<void> adjustVariantStocks(Product product, Map<String, int> newStockByVariant, String reason) async {
@@ -734,6 +836,8 @@ class ProductRepository {
     int toRestock = 0;
     double totalInventoryCost = 0.0;
     double totalInventorySaleValue = 0.0;
+    // Lo invertido en insumos: es costo, no se vende (0.18.37)
+    double suppliesCost = 0.0;
 
     for (final p in products) {
       if (p.isOutOfStock) {
@@ -743,18 +847,24 @@ class ProductRepository {
       }
       if (p.needsRestock) toRestock++;
       totalInventoryCost += (p.purchasePrice * p.stock);
-      totalInventorySaleValue += (p.salePrice * p.stock);
+      if (p.isSupply) {
+        suppliesCost += p.purchasePrice * p.stock;
+      } else {
+        totalInventorySaleValue += (p.salePrice * p.stock);
+      }
     }
 
     return {
       'totalProducts': totalCount,
+      // El interruptor general del negocio (0.18.37)
+      'alertsOn': products.isEmpty || products.first.businessAlert,
       'outOfStock': outOfStock,
       'lowStock': lowStock,
       'toRestock': toRestock,
       'healthyStock': totalCount - outOfStock - lowStock,
       'totalCost': totalInventoryCost,
       'totalValue': totalInventorySaleValue,
-      'estimatedProfit': totalInventorySaleValue - totalInventoryCost,
+      'estimatedProfit': totalInventorySaleValue - (totalInventoryCost - suppliesCost),
     };
   }
 

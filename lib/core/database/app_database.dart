@@ -18,7 +18,7 @@ const String _ownerAuthIdKey = 'db_owner_auth_id';
 const String _ownerEmailKey = 'db_owner_email';
 
 class AppDatabase {
-  static const int _schemaVersion = 41;
+  static const int _schemaVersion = 43;
 
   static final AppDatabase instance = AppDatabase._init();
   static Database? _database;
@@ -627,6 +627,23 @@ class AppDatabase {
     if (oldVersion < 39 && newVersion >= 39) await deliveriesV39(db);
     if (oldVersion < 40 && newVersion >= 40) await heldOrdersV40(db);
     if (oldVersion < 41 && newVersion >= 41) await payoutMethodV41(db);
+    if (oldVersion < 42 && newVersion >= 42) await packsSuppliesAlertsV42(db);
+    if (oldVersion < 43 && newVersion >= 43) await supplyCostV43(db);
+  }
+
+  /// 0.18.37: un insumo abierto guarda lo que costaba ese día
+  static Future<void> supplyCostV43(Database db) => _addColumnIfMissing(db, 'stock_movements', 'unit_cost', 'REAL');
+
+  /// 0.18.37: paquetes, insumos y el interruptor general de avisos de stock
+  static Future<void> packsSuppliesAlertsV42(Database db) async {
+    await _addColumnIfMissing(db, 'products', 'pack_units', 'INTEGER');
+    await _addColumnIfMissing(db, 'products', 'pack_price', 'REAL');
+    await _addColumnIfMissing(db, 'products', 'pack_code', 'TEXT');
+    await _addColumnIfMissing(db, 'products', 'alert_in_packs', 'INTEGER NOT NULL DEFAULT 0');
+    await _addColumnIfMissing(db, 'products', 'is_supply', 'INTEGER NOT NULL DEFAULT 0');
+    await _addColumnIfMissing(db, 'sales', 'pack_units', 'INTEGER');
+    await _addColumnIfMissing(db, 'quotation_items', 'pack_units', 'INTEGER');
+    await _addColumnIfMissing(db, 'businesses', 'stock_alerts', 'INTEGER NOT NULL DEFAULT 1');
   }
 
   /// 0.18.35: con qué se le pagó a cada empleado y cuánto salió por ese medio
@@ -1292,6 +1309,8 @@ class AppDatabase {
     await deliveriesV39(db);
     await heldOrdersV40(db);
     await payoutMethodV41(db);
+    await packsSuppliesAlertsV42(db);
+    await supplyCostV43(db);
 
     // NOTA: NO se inserta ninguna empresa ni categoría por defecto.
     // El usuario crea todo desde cero.

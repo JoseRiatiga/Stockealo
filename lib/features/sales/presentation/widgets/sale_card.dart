@@ -9,6 +9,7 @@ import '../../../../core/design/danger_button.dart';
 import '../../../../core/design/status_pill.dart';
 import '../../../../core/theme/app_tokens.dart';
 import '../../../../core/utils/currency_formatter.dart';
+import '../../../products/models/pack.dart';
 import '../../../products/presentation/widgets/product_image_view.dart';
 import '../../models/payment_method.dart';
 import '../../models/transfer_info.dart';
@@ -314,8 +315,13 @@ class SaleCard extends StatelessWidget {
             _exchangeNote(ctx),
             const SizedBox(height: AppSpace.md),
           ],
-          row('Cantidad', '${sale.quantity}'),
-          row('Precio unitario', CurrencyFormatter.format(sale.unitPrice)),
+          if (sale.isPack) ...[
+            row('Cantidad', '${Pack.packsText(sale.packCount)} de ${sale.packUnits}'),
+            row('Precio del paquete', CurrencyFormatter.format(sale.asSold('').unitPrice)),
+          ] else ...[
+            row('Cantidad', '${sale.quantity}'),
+            row('Precio unitario', CurrencyFormatter.format(sale.unitPrice)),
+          ],
           row('Forma de pago', PaymentMethod.label(sale.paymentMethod)),
           // Banco y referencia de la transferencia (0.18.12)
           if (TransferInfo.describe(sale.transferBank, sale.transferRef) != null)
@@ -391,7 +397,7 @@ class SaleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final credit = PaymentMethod.creditPart(sale.paymentMethod, sale.totalAmount, sale.paymentSplit) != 0;
     return _SaleRow(
-      title: sale.quantity.abs() > 1 ? '$_title  ×${sale.quantity.abs()}' : _title,
+      title: switch (sale.asSold(_title)) { final l => l.count.abs() > 1 ? '${l.name}  ×${l.count.abs()}' : l.name },
       date: sale.date,
       details: [
         if (_exchangeText case final text?) text,
@@ -489,7 +495,8 @@ class SaleGroupCard extends StatelessWidget {
                     Expanded(
                       child: Text(
                         '${l.listName}${(l.variantName ?? '').isEmpty ? '' : ' · ${l.variantName}'}'
-                        '${l.quantity > 1 ? '  ×${l.quantity}' : ''}',
+                        '${l.isPack ? ' · paquete de ${l.packUnits}' : ''}'
+                        '${switch (l.isPack ? l.packCount : l.quantity) { final n => n > 1 ? '  ×$n' : '' }}',
                         style: AppText.body(ctx, color: l.isVoided ? c.inkMuted : null),
                       ),
                     ),

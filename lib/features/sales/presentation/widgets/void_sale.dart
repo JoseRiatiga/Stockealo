@@ -14,6 +14,7 @@ import '../../../cash/data/cash_register_repository.dart';
 import '../../../team/presentation/widgets/authorization_gate.dart';
 import '../../data/sales_repository.dart';
 import '../../models/sale.dart';
+import 'hand_back_notice.dart';
 
 /// Anular una venta: el límite del rol, el motivo y qué se anula. Lo usan Ventas y el
 /// aviso de un pedido vendido dos veces (0.18.27).
@@ -128,8 +129,14 @@ abstract final class VoidSale {
       if (choice == null) return false;
       onlyThis = choice;
     }
-    await SalesRepository.instance.voidSale(sale, reason: reason, onlyThisLine: onlyThis, voidAuthRequestId: voidAuth);
-    if (context.mounted) AppToast.showSuccess(context, 'Venta anulada. El stock volvió al inventario.');
+    var handBack = 0.0;
+    await SalesRepository.instance
+        .voidSale(sale, reason: reason, onlyThisLine: onlyThis, voidAuthRequestId: voidAuth, onHandBack: (v) => handBack += v);
+    if (context.mounted) {
+      handBack > 0
+          ? showHandBack(context, handBack, title: 'Venta anulada')
+          : AppToast.showSuccess(context, 'Venta anulada. El stock volvió al inventario.');
+    }
     return true;
   }
 

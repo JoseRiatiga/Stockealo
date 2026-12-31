@@ -15,6 +15,7 @@ import '../../../../core/utils/clock_text.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../../core/utils/join_names.dart';
 import '../../../../core/widgets/app_toast.dart';
+import '../../../sales/presentation/widgets/hand_back_notice.dart';
 import '../../../business/models/business.dart';
 import '../../../sales/data/sales_repository.dart';
 import '../../../sales/models/payment_method.dart';
@@ -203,8 +204,13 @@ class _HistoryViewState extends State<HistoryView> {
     if (ok != true || _busy) return false;
     _busy = true;
     try {
-      await _repo.reopenPaid(o, note: text);
-      if (mounted) AppToast.showSuccess(this.context, 'Cobro anulado. ${o.title} volvió a Hoy.');
+      var handBack = 0.0;
+      await _repo.reopenPaid(o, note: text, onHandBack: (v) => handBack += v);
+      if (mounted) {
+        handBack > 0
+            ? showHandBack(this.context, handBack, title: 'Cobro anulado. ${o.title} volvió a Hoy.')
+            : AppToast.showSuccess(this.context, 'Cobro anulado. ${o.title} volvió a Hoy.');
+      }
       await _load();
       return true;
     } catch (e) {

@@ -2,6 +2,7 @@ import '../widgets/sales_summary_card.dart';
 import '../widgets/exchange_sheet.dart';
 import '../widgets/return_pieces.dart';
 import '../widgets/void_sale.dart';
+import '../widgets/hand_back_notice.dart';
 import '../../../../core/design/app_date_range_picker.dart';
 import '../widgets/quotations_list_modal.dart';
 import '../../../../core/design/app_dialog.dart';
@@ -301,9 +302,13 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with ActiveBusi
     reason.dispose();
     if (ok != true || !mounted) return;
     try {
-      await _salesRepo.returnSale(sale, quantity: qty, restock: restock, reason: why, refundMethod: refund);
+      var handBack = 0.0;
+      await _salesRepo.returnSale(sale,
+          quantity: qty, restock: restock, reason: why, refundMethod: refund, onHandBack: (v) => handBack += v);
       if (!mounted) return;
-      AppToast.showSuccess(context, 'Devolución registrada.');
+      handBack > 0
+          ? showHandBack(context, handBack, title: 'Devolución registrada')
+          : AppToast.showSuccess(context, 'Devolución registrada.');
       await _loadSales();
     } on StateError catch (e) {
       if (mounted) AppToast.showWarning(context, e.message);

@@ -839,7 +839,8 @@ class ServicesRepository {
   }
 
   /// Anula el cobro de un trabajo (sus ventas y el fiado) y lo deja otra vez listo
-  Future<WorkOrder> reopenPaid(WorkOrder order, {String? note, DateTime? now}) async {
+  /// [onHandBack] recibe lo que hay que entregarle al cliente, por cada venta anulada (0.18.38)
+  Future<WorkOrder> reopenPaid(WorkOrder order, {String? note, DateTime? now, void Function(double amount)? onHandBack}) async {
     if (!order.isPaid) return order;
     final sales = SalesRepository.instance;
     // También los productos que se cobraron con él (0.18.30). Si a alguno le cambiaron la
@@ -855,10 +856,10 @@ class ServicesRepository {
     if (charged.contains(null)) throw StateError('Ese cobro todavía no llega a este equipo. Intenta en un momento.');
     // Y si quedó con dos cobros, los dos (0.18.34)
     for (final sale in {for (final s in [...charged.nonNulls, ...await sales.serviceSalesOf(order.id)]) s.id: s}.values) {
-      await sales.voidSale(sale, reason: note, waitForCloud: false);
+      await sales.voidSale(sale, reason: note, waitForCloud: false, onHandBack: onHandBack);
     }
     for (final p in products) {
-      await sales.voidSale(p, reason: note, waitForCloud: false);
+      await sales.voidSale(p, reason: note, waitForCloud: false, onHandBack: onHandBack);
     }
     ServiceCloud.instance.releaseCharge(order);
     await CommissionsRepository.instance.onOrderReopened(order.id, now: now);

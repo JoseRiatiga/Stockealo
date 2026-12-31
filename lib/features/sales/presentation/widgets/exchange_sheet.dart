@@ -21,6 +21,7 @@ import '../../data/sales_repository.dart';
 import '../../models/payment_method.dart';
 import '../../models/sale.dart';
 import 'digital_ticket_modal.dart';
+import 'hand_back_notice.dart';
 import 'return_pieces.dart';
 import 'transfer_fields.dart';
 import 'variant_picker.dart';
@@ -158,7 +159,7 @@ class _ExchangeFormState extends State<ExchangeForm> {
       );
       if (!mounted) return;
       if (done.handBack > 0) {
-        AppToast.showInfo(context, 'Entrégale ${CurrencyFormatter.format(done.handBack)} y anótalo en Caja como salida.');
+        showHandBack(context, done.handBack);
       }
       Navigator.pop(context, done);
     } on StateError catch (e) {

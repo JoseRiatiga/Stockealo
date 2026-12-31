@@ -23,6 +23,7 @@ import 'package:stockealo/features/business/data/business_repository.dart';
 import 'package:stockealo/features/cash/data/cash_register_repository.dart';
 import 'package:stockealo/features/cash/models/cash_session.dart';
 import 'package:stockealo/features/cash/presentation/widgets/close_cash.dart';
+import 'package:stockealo/features/customers/data/customer_repository.dart';
 import 'package:stockealo/features/pro/data/pro_service.dart';
 import 'package:stockealo/features/sales/data/sales_repository.dart';
 import 'package:stockealo/features/sales/models/payment_method.dart';
@@ -229,6 +230,30 @@ void main() {
       expect(find.text('Anular cobro'), findsOneWidget);
       await tester.tapAt(const Offset(2, 2));
       await settle(tester);
+      await done(tester);
+    });
+
+    testWidgets('Anular un cobro fiado con abono dice cuánto entregarle ($name)', (tester) async {
+      await tester.runAsync(() async {
+        final o = await finish(await receive('JKL23H', ['Lavado completo'], who: 'Diego Ruiz', phone: '3005550142', ago: 90));
+        await SalesRepository.instance.recordServiceSale(order: o, paymentMethod: PaymentMethod.credit, customerName: 'Diego Ruiz');
+        final diego = (await CustomerRepository.instance.findByName(biz, 'Diego Ruiz'))!;
+        await CustomerRepository.instance.recordPayment(customerId: diego.id, businessId: biz, amount: 4000, paymentMethod: 'EFECTIVO');
+      });
+      await open(tester, width, brightness: brightness);
+      await go(tester, 'Historial');
+      await tester.tap(find.text('Diego Ruiz').first);
+      await settle(tester);
+      await tester.tap(find.byTooltip('Más opciones').hitTestable());
+      await settle(tester);
+      await tester.tap(find.text('Anular cobro'));
+      await settle(tester);
+      await tester.tap(find.text('Anular cobro').hitTestable().last);
+      await settle(tester);
+      expect(find.textContaining(RegExp(r'^Entrégale .*4\.000 y anótalo en Caja como salida\.$')), findsOneWidget);
+      expect(find.textContaining('Cobro anulado.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pump(const Duration(seconds: 11));
       await done(tester);
     });
 

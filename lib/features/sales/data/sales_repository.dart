@@ -1353,6 +1353,9 @@ class SalesRepository {
     String? reason,
     String? refundMethod,
     DateTime? now,
+
+    /// Lo que hay que entregarle al cliente: había abonado más de lo que queda debiendo (0.18.38)
+    void Function(double amount)? onHandBack,
   }) async {
     if (line.isVoided || line.isReturn || line.isService) throw StateError('Esa venta no se puede devolver.');
     final method = refundMethodFor(line, refundMethod);
@@ -1368,6 +1371,7 @@ class SalesRepository {
     final id = const Uuid().v4();
     final original = (await db.query('sales', where: 'id = ?', whereArgs: [line.id], limit: 1)).first;
     final customerId = await _customerOf(db, original);
+    var handBack = 0.0;
 
     await db.transaction((txn) async {
       await txn.insert('sales', {
@@ -1400,10 +1404,13 @@ class SalesRepository {
       if (restock) await _moveStock(txn, line, delta: quantity, at: at, reason: 'Devolución ${line.invoiceNumber ?? ''}'.trim());
       // Fiado: lo devuelto baja la deuda (en la sede de la venta, 0.18.12)
       if (method == PaymentMethod.credit && customerId != null) {
+        final c = await txn.query('customers', columns: ['debt_balance'], where: 'id = ?', whereArgs: [customerId], limit: 1);
+        if (c.isNotEmpty) handBack = _overpaid(c.first, amount);
         await txn.rawUpdate('UPDATE customers SET debt_balance = MAX(0, debt_balance - ?) WHERE id = ?', [amount, customerId]);
         await BranchDebts.add(txn, businessId: line.businessId, customerId: customerId, branchId: line.branchId, delta: -amount);
       }
     });
+    if (handBack > 0) onHandBack?.call(handBack);
 
     final sale = Sale(
       id: id,
@@ -1443,6 +1450,13 @@ class SalesRepository {
     );
     DataEvents.instance.salesChanged();
     return sale;
+  }
+
+  /// Lo que sobra al bajarle [credit] a la deuda de [customer]: ya lo había abonado y la deuda
+  /// no baja de cero (0.18.38). Lo que deba de otras compras se descuenta primero.
+  static double _overpaid(Map<String, Object?> customer, double credit) {
+    final extra = _round(credit - (customer['debt_balance'] as num).toDouble());
+    return extra > 0 ? extra : 0;
   }
 
   /// Suma o resta unidades de una línea en el inventario de su sede y deja el movimiento
@@ -1891,7 +1905,8 @@ class SalesRepository {
   /// error) y deja cobrado lo demás de la venta, incluida la propina.
   /// Con [waitForCloud] en false no espera a que suba (queda anotado): lo usa «Anular
   /// cobro», que anula varias ventas y después devuelve el trabajo al tablero (0.18.30)
-  Future<void> voidSale(Sale sale, {String? reason, bool onlyThisLine = false, String? voidAuthRequestId, bool waitForCloud = true}) async {
+  /// [onHandBack] recibe lo que hay que entregarle al cliente si ya había abonado (0.18.38)
+  Future<void> voidSale(Sale sale, {String? reason, bool onlyThisLine = false, String? voidAuthRequestId, bool waitForCloud = true, void Function(double amount)? onHandBack}) async {
     // Una devolución sola no: no se sabe si volvió al inventario (0.16.6)
     if (sale.isReturn) throw StateError('Una devolución se anula junto con su venta.');
     final db = await _dbProvider.database;
@@ -1904,6 +1919,7 @@ class SalesRepository {
     final stock = <String, int>{};
     final variants = <String, int>{};
     final debts = <String, double>{};
+    var handBack = 0.0;
     var lines = <Sale>[];
     final businessOf = <String, String>{};
 
@@ -1998,6 +2014,7 @@ class SalesRepository {
         );
         if (c.isEmpty || e.value == 0) continue;
         final id = c.first['id'] as String;
+        handBack += _overpaid(c.first, e.value);
         await txn.rawUpdate('UPDATE customers SET debt_balance = MAX(0, debt_balance - ?) WHERE id = ?', [e.value, id]);
         await BranchDebts.add(txn, businessId: sale.businessId, customerId: id, branchId: voidBranch, delta: -e.value);
         debts[id] = (debts[id] ?? 0) + e.value;
@@ -2014,6 +2031,7 @@ class SalesRepository {
     });
 
     if (lines.isEmpty) return;
+    if (handBack > 0) onHandBack?.call(handBack);
     // En la nube la venta queda marcada como anulada (no se borra). Todos los pasos se
     // anotan de una: si se esperara a que suba uno para anotar el siguiente, al cerrar la
     // app a mitad faltarían el inventario o la deuda (0.18.30)
